@@ -51,6 +51,14 @@ struct ActionEntry: Identifiable, Hashable {
     let started: Date
 }
 
+/// A topic of the meeting and where it starts (chapters.json).
+struct ChapterItem: Identifiable, Hashable {
+    var id: Double { start }
+    let start: Double
+    let title: String
+    let gist: String
+}
+
 enum MeetingFiles {
     static func first(_ folder: URL, _ names: [String]) -> URL? {
         names.map { folder.appendingPathComponent($0) }.first { FileManager.default.fileExists(atPath: $0.path) }
@@ -60,6 +68,17 @@ enum MeetingFiles {
     static func notes(_ f: URL) -> URL? { first(f, ["Notes.md", f.lastPathComponent + ".md"]) }
     static func audio(_ f: URL) -> URL? { first(f, ["recording.wav", "recording.flac", "recording.m4a"]) }
     static func followup(_ f: URL) -> URL? { first(f, ["Follow-up.md"]) }
+    static func chapters(_ f: URL) -> [ChapterItem] {
+        guard let data = try? Data(contentsOf: f.appendingPathComponent("chapters.json")),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let rows = json["chapters"] as? [[String: Any]] else { return [] }
+        return rows.compactMap { row -> ChapterItem? in
+            guard let title = row["title"] as? String, !title.isEmpty else { return nil }
+            let start = (row["start"] as? NSNumber)?.doubleValue ?? 0
+            return ChapterItem(start: start, title: title, gist: (row["gist"] as? String) ?? "")
+        }
+        .sorted { $0.start < $1.start }
+    }
 
     /// The summary template recorded in meeting.json ("project", "one-on-one", ...).
     static func template(_ f: URL) -> String? {
@@ -223,6 +242,13 @@ enum TranscriptParser {
         }
         return (turns.filter { $0.isBookmark || !$0.lines.isEmpty }, duration, languages)
     }
+}
+
+/// Seconds from "1:02:03", "12:34" or "01:05".
+func parseClock(_ text: String?) -> Double? {
+    guard let parts = text?.trimmingCharacters(in: .whitespaces).split(separator: ":").map({ Int($0) }),
+          (2...3).contains(parts.count), parts.allSatisfy({ $0 != nil }) else { return nil }
+    return Double(parts.compactMap { $0 }.reduce(0) { $0 * 60 + $1 })
 }
 
 func clockString(_ seconds: Double) -> String {
@@ -437,7 +463,7 @@ final class LibraryModel: ObservableObject {
 
     /// Runs ownscribe in the background, then reloads. With *follow*, stays on that meeting
     /// even if ownscribe renamed its folder (Create Summary retitles it).
-    func run(_ args: [String], message: String, follow: MeetingItem? = nil) {
+    func run(_ args: [String], message: String, follow: MeetingItem? = nil, then done: (() -> Void)? = nil) {
         guard busyMessage == nil, FileManager.default.isExecutableFile(atPath: ownscribePath) else { return }
         busyMessage = message
         let before = Set(meetings.map(\.id))
@@ -459,6 +485,7 @@ final class LibraryModel: ObservableObject {
                 self.busyMessage = nil
                 self.revision += 1
                 self.reload { [weak self] in
+                    done?()
                     guard let self, let follow, !self.meetings.contains(where: { $0.id == follow.id }) else { return }
                     let sameTime = self.meetings.filter { $0.started == follow.started }
                     if let moved = sameTime.first(where: { !before.contains($0.id) }) ?? sameTime.first {
@@ -493,6 +520,13 @@ final class AudioPlayback: ObservableObject {
     func stop() {
         player?.stop()
         playing = false
+    }
+
+    /// Lets go of the file, so it is read again next time (after its audio was changed).
+    func release() {
+        stop()
+        player = nil
+        folder = nil
     }
 }
 
@@ -632,6 +666,10 @@ struct MeetingDetailView: View {
     @State private var languages: String?
     @State private var summary: String?
     @State private var template: String?
+    @State private var chapters: [ChapterItem] = []
+    /// After part of the transcript was removed: offer to rewrite the summary.
+    @State private var justCut = false
+    @State private var notice: String?
 
     private static let format: DateFormatter = {
         let f = DateFormatter()
@@ -693,6 +731,11 @@ struct MeetingDetailView: View {
         .onAppear(perform: load)
         .onChange(of: meeting.hasSummary) { _, _ in load() }
         .onChange(of: model.revision) { _, _ in load() }
+        .onChange(of: meeting.id) { _, _ in
+            justCut = false
+            notice = nil
+            load()
+        }
     }
 
     private var languageNames: String? {
@@ -713,6 +756,7 @@ struct MeetingDetailView: View {
         }
         summary = MeetingFiles.summary(meeting.folder).flatMap { try? String(contentsOf: $0, encoding: .utf8) }
         template = MeetingFiles.template(meeting.folder)
+        chapters = MeetingFiles.chapters(meeting.folder)
         if model.tab == .speakers && !meeting.hasSpeakers { model.tab = .summary }
     }
 
@@ -721,6 +765,7 @@ struct MeetingDetailView: View {
             let query = model.searchText.trimmingCharacters(in: .whitespaces).lowercased()
             let text = NSMutableAttributedString(attributedString:
                 DocumentBuilder.summary(summary.replacingOccurrences(of: "# Meeting Summary", with: "")))
+            let _ = text.append(DocumentBuilder.chapters(chapters))
             let _ = DocumentBuilder.highlight(text, query)
             VStack(spacing: 0) {
                 HStack {
@@ -740,7 +785,13 @@ struct MeetingDetailView: View {
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 8)
-                DocumentText(text: text, contentKey: "summary|\(meeting.id)|\(summary.count)|\(query)")
+                DocumentText(text: text, contentKey: "summary|\(meeting.id)|\(summary.count)|\(chapters.count)|\(query)",
+                             onLink: { url in
+                                 guard url.scheme == "tw-chapter",
+                                       let seconds = Double(url.absoluteString.dropFirst("tw-chapter:".count))
+                                 else { return }
+                                 model.show(meetingID: meeting.id, at: seconds)
+                             })
             }
         } else {
             VStack(alignment: .leading, spacing: 10) {
@@ -766,14 +817,196 @@ struct MeetingDetailView: View {
         } else {
             let audioURL = MeetingFiles.audio(meeting.folder)
             let query = model.searchText.trimmingCharacters(in: .whitespaces).lowercased()
-            let (text, anchors) = DocumentBuilder.transcript(turns, query: query, hasAudio: audioURL != nil)
-            DocumentText(text: text, contentKey: "transcript|\(meeting.id)|\(turns.count)|\(query)",
-                         scrollRequest: scrollRequest(anchors),
-                         onLink: { url in
-                             guard let audioURL, let seconds = Double(url.absoluteString.dropFirst("tw-play:".count))
-                             else { return }
-                             audio.play(audioURL, at: seconds)
-                         })
+            let (text, anchors) = DocumentBuilder.transcript(turns, query: query, hasAudio: audioURL != nil,
+                                                             chapters: chapters)
+            VStack(spacing: 0) {
+                timelineBar
+                if justCut {
+                    banner("Removed. The summary, action items and follow-up email may still mention it.",
+                           action: rewriteAction)
+                } else if let notice {
+                    banner(notice, action: nil)
+                }
+                DocumentText(text: text,
+                             contentKey: "transcript|\(meeting.id)|\(turns.count)|\(chapters.count)|\(model.revision)|\(query)",
+                             scrollRequest: scrollRequest(anchors),
+                             onLink: { url in
+                                 guard url.scheme == "tw-play", let audioURL,
+                                       let seconds = Double(url.absoluteString.dropFirst("tw-play:".count))
+                                 else { return }
+                                 audio.play(audioURL, at: seconds)
+                             },
+                             selectionMenu: { selectionItems($0, audioURL: audioURL) })
+            }
+        }
+    }
+
+    /// The meeting end to end: one block per chapter, a tick per bookmark. Click to jump.
+    @ViewBuilder private var timelineBar: some View {
+        let marks = turns.filter(\.isBookmark).map(\.start)
+        if !chapters.isEmpty {
+            ChapterTimeline(chapters: chapters, bookmarks: marks, total: totalSeconds) { seconds in
+                model.scrollTarget = seconds
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            Divider()
+        } else if MeetingFiles.transcript(meeting.folder) != nil {
+            HStack(spacing: 8) {
+                Image(systemName: "list.bullet.indent").foregroundColor(.secondary)
+                Text("No chapters yet.").font(.caption).foregroundColor(.secondary)
+                Button("Find Chapters") {
+                    model.run(["chapters", meeting.folder.path], message: "Finding the chapters…")
+                }
+                .controlSize(.small)
+                .disabled(model.busyMessage != nil)
+                Spacer()
+                Text("Select lines and right-click to quote, clip or remove them.")
+                    .font(.caption).foregroundColor(.secondary)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 6)
+            Divider()
+        }
+    }
+
+    private var rewriteAction: (String, () -> Void)? {
+        guard summary != nil else { return nil }
+        return ("Rewrite Summary", { rewriteSummary(template ?? "meeting") })
+    }
+
+    private func banner(_ message: String, action: (String, () -> Void)?) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "info.circle").foregroundColor(.secondary)
+            Text(message).font(.caption)
+            Spacer()
+            if let action { Button(action.0, action: action.1).controlSize(.small) }
+            Button { justCut = false; notice = nil } label: { Image(systemName: "xmark") }
+                .buttonStyle(.borderless)
+                .help("Dismiss")
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 6)
+        .background(Color.accentColor.opacity(0.08))
+    }
+
+    /// How long the meeting is: the Duration line, else a little past the last line.
+    private var totalSeconds: Double {
+        let last = turns.flatMap { $0.lines.map(\.start) }.max() ?? turns.last?.start ?? 0
+        return max(parseClock(duration) ?? 0, last + 15, chapters.last.map { $0.start + 15 } ?? 0)
+    }
+
+    /// When each transcript line starts, in order.
+    private var lineStarts: [Double] {
+        Array(Set(turns.filter { !$0.isBookmark }.flatMap { $0.lines.map(\.start) })).sorted()
+    }
+
+    /// The lines in the selection: (start, end, who said what). The end is where the next
+    /// line starts, or the end of the meeting.
+    private func selectedLines(_ selection: NSAttributedString)
+        -> (start: Double, end: Double, lines: [(speaker: String, text: String)])? {
+        var lines: [(speaker: String, text: String)] = []
+        var first = Double.infinity, last = -Double.infinity
+        selection.enumerateAttributes(in: NSRange(location: 0, length: selection.length)) { attrs, range, _ in
+            guard let start = attrs[.twStart] as? Double else { return }
+            first = min(first, start)
+            last = max(last, start)
+            let text = (selection.string as NSString).substring(with: range).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { return }
+            let speaker = (attrs[.twSpeaker] as? String) ?? ""
+            if let previous = lines.last, previous.speaker == speaker {
+                lines[lines.count - 1].text += " " + text
+            } else {
+                lines.append((speaker, text))
+            }
+        }
+        guard first.isFinite, !lines.isEmpty else { return nil }
+        let end = lineStarts.first { $0 > last } ?? totalSeconds
+        return (first, end, lines)
+    }
+
+    private func selectionItems(_ selection: NSAttributedString, audioURL: URL?) -> [NSMenuItem] {
+        guard let picked = selectedLines(selection) else { return [] }
+        let span = "\(clockString(picked.start))–\(clockString(picked.end))"
+        var items: [NSMenuItem] = [
+            ClosureMenuItem("Copy as Quote", symbol: "quote.opening") { copyQuote(picked.lines, at: picked.start) },
+        ]
+        if let audioURL {
+            items.append(ClosureMenuItem("Save Audio Clip (\(span))", symbol: "waveform") {
+                saveClip(audioURL, from: picked.start, to: picked.end)
+            })
+        }
+        items.append(ClosureMenuItem("Remove from Transcript (\(span))…", symbol: "scissors") {
+            confirmRemove(from: picked.start, to: picked.end)
+        })
+        return items
+    }
+
+    private func copyQuote(_ lines: [(speaker: String, text: String)], at start: Double) {
+        let date = DateFormatter.localizedString(from: meeting.started, dateStyle: .medium, timeStyle: .none)
+        let source = "\(meeting.title), \(date) at \(clockString(start))"
+        let text: String
+        if lines.count == 1 {
+            let who = lines[0].speaker.isEmpty ? "" : "\(lines[0].speaker), "
+            text = "“\(lines[0].text)”\n— \(who)\(source)"
+        } else {
+            let body = lines.map { $0.speaker.isEmpty ? $0.text : "\($0.speaker): \($0.text)" }
+            text = body.joined(separator: "\n") + "\n— \(source)"
+        }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        notice = "Quote copied."
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+            if notice == "Quote copied." { notice = nil }
+        }
+    }
+
+    /// Saves that stretch of the audio as an .m4a in the meeting's Clips folder.
+    private func saveClip(_ audioURL: URL, from start: Double, to end: Double) {
+        let folder = meeting.folder.appendingPathComponent("Clips", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let stamp = { (s: Double) in clockString(s).replacingOccurrences(of: ":", with: ".") }
+        var name = "\(meeting.title) \(stamp(start))–\(stamp(end))"
+        name = name.replacingOccurrences(of: "/", with: "-")
+        var target = folder.appendingPathComponent(name + ".m4a")
+        var n = 2
+        while FileManager.default.fileExists(atPath: target.path) {
+            target = folder.appendingPathComponent("\(name) (\(n)).m4a")
+            n += 1
+        }
+        let asset = AVURLAsset(url: audioURL)
+        guard let export = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetAppleM4A) else {
+            notice = "Couldn't save the clip."
+            return
+        }
+        let from = max(0, start - 0.5)
+        export.outputURL = target
+        export.outputFileType = .m4a
+        export.timeRange = CMTimeRange(start: CMTime(seconds: from, preferredTimescale: 600),
+                                       end: CMTime(seconds: end + 0.5, preferredTimescale: 600))
+        notice = "Saving the clip…"
+        export.exportAsynchronously {
+            let ok = export.status == .completed
+            DispatchQueue.main.async {
+                notice = ok ? "Clip saved in the meeting's Clips folder." : "Couldn't save the clip."
+                if ok { NSWorkspace.shared.activateFileViewerSelecting([target]) }
+            }
+        }
+    }
+
+    private func confirmRemove(from start: Double, to end: Double) {
+        let alert = NSAlert()
+        alert.messageText = "Remove \(clockString(start))–\(clockString(end)) from this meeting?"
+        alert.informativeText = "What was said goes from the transcript and the notes file, and the recording is "
+            + "silenced there. This can't be undone. The summary isn't changed, but you can rewrite it afterwards."
+        alert.addButton(withTitle: "Remove")
+        alert.addButton(withTitle: "Cancel")
+        alert.buttons.first?.hasDestructiveAction = true
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        audio.release()
+        notice = nil
+        model.run(["cut", meeting.folder.path, String(start), String(end)], message: "Removing…") {
+            justCut = true
         }
     }
 
@@ -789,6 +1022,61 @@ struct MeetingDetailView: View {
         let location = anchors.last { $0.0 <= target + 1 }?.1 ?? 0
         DispatchQueue.main.async { model.scrollTarget = nil }
         return (location, UUID())
+    }
+}
+
+/// The meeting as a bar: one block per chapter, sized by how long it ran, with a tick per
+/// bookmark. Hover for the chapter's gist; click to jump there in the transcript.
+struct ChapterTimeline: View {
+    let chapters: [ChapterItem]
+    let bookmarks: [Double]
+    let total: Double
+    let onPick: (Double) -> Void
+    @State private var hovered: Double?
+
+    private static let colors: [Color] = [.blue, .orange, .purple, .green, .pink, .teal, .indigo, .brown]
+
+    var body: some View {
+        GeometryReader { geo in
+            let width = geo.size.width
+            let scale = total > 0 ? width / total : 0
+            ZStack(alignment: .topLeading) {
+                ForEach(Array(chapters.enumerated()), id: \.element.id) { index, chapter in
+                    let end = index + 1 < chapters.count ? chapters[index + 1].start : total
+                    let x = chapter.start * scale
+                    let w = max(3, (end - chapter.start) * scale - 2)
+                    let color = Self.colors[index % Self.colors.count]
+                    RoundedRectangle(cornerRadius: 4)
+                        .fill(color.opacity(hovered == chapter.start ? 0.38 : 0.2))
+                        .overlay(alignment: .leading) {
+                            Text(chapter.title)
+                                .font(.caption)
+                                .lineLimit(1)
+                                .padding(.horizontal, 5)
+                                .opacity(w > 40 ? 1 : 0)
+                        }
+                        .frame(width: w, height: 24)
+                        .offset(x: x)
+                        .onHover { hovered = $0 ? chapter.start : (hovered == chapter.start ? nil : hovered) }
+                        .onTapGesture { onPick(chapter.start) }
+                        .help("\(clockString(chapter.start))  \(chapter.title)" + (chapter.gist.isEmpty ? "" : "\n\(chapter.gist)"))
+                        .accessibilityElement()
+                        .accessibilityLabel("\(chapter.title), at \(clockString(chapter.start))")
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityAction { onPick(chapter.start) }
+                }
+                ForEach(bookmarks, id: \.self) { mark in
+                    Image(systemName: "star.fill")
+                        .font(.system(size: 7))
+                        .foregroundColor(.orange)
+                        .offset(x: min(max(0, mark * scale - 3.5), width - 7), y: 26)
+                        .help("Bookmark at \(clockString(mark))")
+                        .onTapGesture { onPick(mark) }
+                }
+            }
+            .animation(.easeOut(duration: 0.15), value: hovered)
+        }
+        .frame(height: bookmarks.isEmpty ? 24 : 36)
     }
 }
 
@@ -1010,28 +1298,64 @@ struct ActionList: View {
 // SwiftUI Text only selects within one view at a time, so the summary and transcript
 // are rendered into one NSTextView: drag-select across everything, ⌘A, ⌘C, ⌘F.
 
+extension NSAttributedString.Key {
+    /// On each transcript line: when it was said (seconds) and who said it.
+    static let twStart = NSAttributedString.Key("TWStart")
+    static let twSpeaker = NSAttributedString.Key("TWSpeaker")
+}
+
+/// A menu item that runs a closure.
+final class ClosureMenuItem: NSMenuItem {
+    private let handler: () -> Void
+
+    init(_ title: String, symbol: String? = nil, handler: @escaping () -> Void) {
+        self.handler = handler
+        super.init(title: title, action: #selector(fire), keyEquivalent: "")
+        target = self
+        if let symbol { image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) }
+    }
+
+    required init(coder: NSCoder) { fatalError("not used") }
+
+    @objc private func fire() { handler() }
+}
+
 struct DocumentText: NSViewRepresentable {
     let text: NSAttributedString
     /// Changes when the content should be replaced (so typing elsewhere doesn't reset selection).
     let contentKey: String
     /// Character location to scroll to; a new id asks again.
     var scrollRequest: (location: Int, id: UUID)?
+    /// Our own links (tw-play:, tw-chapter:); web links open in the browser.
     var onLink: ((URL) -> Void)?
+    /// Items put at the top of the right-click menu for the selected text.
+    var selectionMenu: ((NSAttributedString) -> [NSMenuItem])?
 
     final class Coordinator: NSObject, NSTextViewDelegate {
         var contentKey = ""
         var scrollID: UUID?
         var onLink: ((URL) -> Void)?
+        var selectionMenu: ((NSAttributedString) -> [NSMenuItem])?
 
         func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
             let url = (link as? URL) ?? (link as? String).flatMap(URL.init(string:))
             guard let url else { return false }
-            if url.scheme == "tw-play" {
+            if url.scheme?.hasPrefix("tw-") == true {
                 onLink?(url)
                 return true
             }
             NSWorkspace.shared.open(url)
             return true
+        }
+
+        func textView(_ view: NSTextView, menu: NSMenu, for event: NSEvent, at charIndex: Int) -> NSMenu? {
+            let range = view.selectedRange()
+            guard range.length > 0, let storage = view.textStorage, let selectionMenu else { return menu }
+            let items = selectionMenu(storage.attributedSubstring(from: range))
+            guard !items.isEmpty else { return menu }
+            for (i, item) in items.enumerated() { menu.insertItem(item, at: i) }
+            menu.insertItem(.separator(), at: items.count)
+            return menu
         }
     }
 
@@ -1060,6 +1384,7 @@ struct DocumentText: NSViewRepresentable {
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         guard let textView = scroll.documentView as? NSTextView else { return }
         context.coordinator.onLink = onLink
+        context.coordinator.selectionMenu = selectionMenu
         if context.coordinator.contentKey != contentKey {
             context.coordinator.contentKey = contentKey
             textView.textStorage?.setAttributedString(text)
@@ -1172,9 +1497,38 @@ enum DocumentBuilder {
         return palette[hash % palette.count]
     }
 
-    /// The transcript, plus where each turn starts (seconds → character location).
-    static func transcript(_ turns: [TranscriptTurn], query: String, hasAudio: Bool)
-        -> (NSAttributedString, [(Double, Int)]) {
+    /// "Chapters" under the summary: each topic's time links to it in the transcript.
+    static func chapters(_ chapters: [ChapterItem]) -> NSAttributedString {
+        let out = NSMutableAttributedString()
+        guard !chapters.isEmpty else { return out }
+        let heading = inline("Chapters", size: bodySize + 3, weight: .semibold)
+        heading.append(NSAttributedString(string: "\n"))
+        heading.addAttribute(.paragraphStyle, value: paragraph(before: 14, after: 6),
+                             range: NSRange(location: 0, length: heading.length))
+        out.append(heading)
+        for chapter in chapters {
+            let line = NSMutableAttributedString(string: clockString(chapter.start), attributes: [
+                .font: NSFont.monospacedDigitSystemFont(ofSize: bodySize - 1, weight: .regular),
+                .link: URL(string: "tw-chapter:\(chapter.start)")!,
+                .toolTip: "Show in the transcript"])
+            line.append(NSAttributedString(string: "\t"))
+            line.append(inline(chapter.title, size: bodySize, weight: .semibold))
+            if !chapter.gist.isEmpty {
+                line.append(inline(" — " + chapter.gist, size: bodySize, color: .secondaryLabelColor))
+            }
+            line.append(NSAttributedString(string: "\n"))
+            line.addAttribute(.paragraphStyle, value: paragraph(indent: 4, hanging: 56, after: 4),
+                              range: NSRange(location: 0, length: line.length))
+            out.append(line)
+        }
+        return out
+    }
+
+    /// The transcript, plus where each turn starts (seconds → character location). Each
+    /// chapter gets a heading before the turn it starts in.
+    static func transcript(_ turns: [TranscriptTurn], query: String, hasAudio: Bool,
+                           chapters: [ChapterItem] = []) -> (NSAttributedString, [(Double, Int)]) {
+        var nextChapter = 0
         let out = NSMutableAttributedString()
         var anchors: [(Double, Int)] = []
         let body = NSFont.systemFont(ofSize: bodySize)
@@ -1202,6 +1556,23 @@ enum DocumentBuilder {
                 out.append(line)
                 continue
             }
+            var due: ChapterItem?
+            while nextChapter < chapters.count, chapters[nextChapter].start <= turn.start + 0.5 {
+                due = chapters[nextChapter]
+                nextChapter += 1
+            }
+            if let chapter = due {
+                let heading = NSMutableAttributedString(string: chapter.title, attributes: [
+                    .font: NSFont.systemFont(ofSize: bodySize + 3, weight: .semibold), .foregroundColor: NSColor.labelColor])
+                if !chapter.gist.isEmpty {
+                    heading.append(NSAttributedString(string: "\n" + chapter.gist, attributes: [
+                        .font: NSFont.systemFont(ofSize: bodySize - 1), .foregroundColor: NSColor.secondaryLabelColor]))
+                }
+                heading.append(NSAttributedString(string: "\n"))
+                heading.addAttribute(.paragraphStyle, value: paragraph(before: out.length == 0 ? 0 : 22, after: 4),
+                                     range: NSRange(location: 0, length: heading.length))
+                out.append(heading)
+            }
             anchors.append((turn.start, start))
             let header = NSMutableAttributedString(string: turn.speaker ?? "Unknown", attributes: [
                 .font: NSFont.systemFont(ofSize: bodySize, weight: .semibold), .foregroundColor: speakerColor(turn.speaker)])
@@ -1214,7 +1585,7 @@ enum DocumentBuilder {
             for line in turn.lines {
                 let text = NSMutableAttributedString(string: line.text + "\n", attributes: [
                     .font: body, .foregroundColor: NSColor.labelColor, .paragraphStyle: paragraph(after: 3),
-                    .toolTip: clockString(line.start)])
+                    .toolTip: clockString(line.start), .twStart: line.start, .twSpeaker: turn.speaker ?? ""])
                 if let translation = line.translation {
                     let italic = NSFontManager.shared.convert(NSFont.systemFont(ofSize: bodySize - 0.5),
                                                               toHaveTrait: .italicFontMask)

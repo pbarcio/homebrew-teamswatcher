@@ -168,6 +168,8 @@ class ExportConfig:
     action_items: bool = True
     # After each summary, draft a follow-up email to the other people (Follow-up.md).
     followup_email: bool = True
+    # After each call, split it into chapters (topics with where each starts), chapters.json.
+    chapters: bool = True
     dir: str = ""  # deprecated: earlier name for copy_to
 
     @property

@@ -66,3 +66,4 @@ notes = true
 include_transcript = true
 copy_to = ""               # also copy each notes file here; "auto" = "Meeting Notes" in your work OneDrive
 followup_email = true      # with a summary, draft a follow-up email to the others (Follow-up.md)
+chapters = true            # split each call into topics with where each starts (chapters.json)
