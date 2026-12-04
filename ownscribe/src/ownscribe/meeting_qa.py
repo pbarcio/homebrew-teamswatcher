@@ -498,7 +498,10 @@ def ask(
         return 2
 
     context = config.summarization.context_size or 8192
-    budget = max(1500, min(7000, context - 2500))
+    # Passages the model reads. A large window (the 32k default) lets it see more of the
+    # matching meetings, which matters more for good answers than anything else here.
+    cap = 16000 if context >= 32768 else 7000
+    budget = max(1500, min(cap, context - 2500))
     out.emit("status", message="Searching your meetings…")
     prepared = prepare(config, question, budget, since=since, until=until)
 

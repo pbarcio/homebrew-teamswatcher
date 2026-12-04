@@ -259,7 +259,7 @@ struct GeneralTab: View {
                 Toggle("Save recording (keep the audio files)", isOn: $model.saveRecording)
                 Toggle("Create summary", isOn: $model.createSummary)
                 if model.createSummary {
-                    Text("Made by a local AI model. The first summary downloads it (about 5 GB).")
+                    Text("Made by a local AI model (Qwen 3.6), downloaded by setup (about 21 GB). Nothing leaves the Mac.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

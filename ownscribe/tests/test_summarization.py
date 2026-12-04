@@ -1052,3 +1052,41 @@ class TestReduceIsTemplateAgnostic:
         # ... and never names the built-in meeting template's sections.
         for builtin_section in ("Key Points", "Action Items", "Decisions"):
             assert builtin_section not in reduce_user
+
+
+class TestDisableThinking:
+    def test_wraps_the_template_handler(self):
+        from ownscribe.summarization.llama_cpp_summarizer import _disable_thinking
+
+        calls = []
+
+        class FakeLlama:
+            chat_handler = None
+            chat_format = "chat_template.default"
+            _chat_handlers = {"chat_template.default": lambda **kw: calls.append(kw) or "ok"}  # noqa: RUF012
+
+        llm = FakeLlama()
+        _disable_thinking(llm)
+        assert llm.chat_handler(llama=llm, messages=[]) == "ok"
+        assert calls[0]["enable_thinking"] is False
+
+    def test_leaves_an_explicit_handler_alone(self):
+        from ownscribe.summarization.llama_cpp_summarizer import _disable_thinking
+
+        class FakeLlama:
+            chat_handler = object()
+
+        llm = FakeLlama()
+        before = llm.chat_handler
+        _disable_thinking(llm)
+        assert llm.chat_handler is before
+
+
+def test_large_windows_leave_more_room_for_the_answer():
+    from ownscribe.config import SummarizationConfig
+    from ownscribe.summarization.ollama_summarizer import OllamaSummarizer
+
+    for size, reserve in ((4096, 1024), (16384, 1024), (32768, 2048), (65536, 3072)):
+        summarizer = OllamaSummarizer.__new__(OllamaSummarizer)
+        summarizer._config = SummarizationConfig(context_size=size)
+        assert summarizer.completion_reserve() == reserve

@@ -708,7 +708,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         saveRecordingItem = item("Save Recording", #selector(toggleSaveRecording))
         createSummaryItem = item("Create Summary", #selector(toggleCreateSummary))
         saveRecordingItem.toolTip = "Keep the audio files after transcription."
-        createSummaryItem.toolTip = "Summarize each call with the local model (downloads about 5 GB the first time)."
+        createSummaryItem.toolTip = "Summarize each call with the local model (setup downloads it, about 21 GB)."
         menu.addItem(saveRecordingItem)
         menu.addItem(createSummaryItem)
 

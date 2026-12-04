@@ -31,10 +31,15 @@ enabled = false            # not needed: [speakers] already separates you from e
 [summarization]
 enabled = false            # off by default; turn on with "Create Summary" in the TeamsWatcher menu
 backend = "local"          # built-in llama.cpp; never calls an external service
-# Mid-size local model: Llama 3.1 8B Instruct, Q4_K_M (~4.9GB file, ~6GB in use with 16k context).
-# Downloads once, the first time a summary is made; inference stays on the Mac.
-model = "hf:bartowski/Meta-Llama-3.1-8B-Instruct-GGUF/Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf"
-context_size = 16384
+# Qwen 3.6 35B-A3B, Q4_K_M: a mixture-of-experts model (35B parameters, about 3B used per
+# word), so it writes like a large model at the speed of a small one. ~21 GB file, ~24 GB in
+# use with a 32k context: sized for Macs with 32 GB or more (TeamsWatcher's Macs have 48 GB).
+# It's loaded only while summarizing, titling or answering, then freed. Setup downloads it;
+# inference stays on the Mac. On a 16 GB Mac use the previous default instead:
+#   model = "hf:bartowski/Meta-Llama-3.1-8B-Instruct-GGUF/Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf"
+#   context_size = 16384
+model = "hf:bartowski/Qwen_Qwen3.6-35B-A3B-GGUF/Qwen_Qwen3.6-35B-A3B-Q4_K_M.gguf"
+context_size = 32768       # about two hours of conversation in one pass
 
 [output]
 dir = "~/ownscribe"

@@ -228,8 +228,8 @@ struct AskIntro: View {
     static let blurb = """
         Answers come from the local model on this Mac and cite the meetings they're based on. \
         Each question is answered on its own, so say what you mean in full. You can name a time, \
-        like "yesterday", "last week" or "on Monday". The first question downloads the model \
-        (about 5 GB) unless Create Summary already has.
+        like "yesterday", "last week" or "on Monday". If setup couldn't download the model, \
+        the first question does (about 21 GB).
         """
 
     var body: some View {

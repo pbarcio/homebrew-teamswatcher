@@ -639,6 +639,27 @@ def run_warmup(config: Config) -> None:
         click.echo(f"Summarization model ready: {config.summarization.model}")
 
 
+def run_summary_model_warmup(config: Config) -> None:
+    """Download the local summary model, whether or not summaries are turned on: it also
+    titles recordings and answers `ask`."""
+    if config.summarization.backend != "local":
+        click.echo(f"Summaries use {config.summarization.backend}; nothing to download.")
+        return
+    model = config.summarization.model
+    with PipelineProgress(
+        diarize=False, summarize=False, transcribe=False, download_summarizer=True
+    ) as progress:
+        progress.begin("downloading_model")
+        try:
+            _download_summarization_model(model, progress, "downloading_model")
+            progress.complete("downloading_model")
+        except Exception as exc:
+            progress.fail("downloading_model")
+            click.echo(f"Error: could not download {model}: {exc}", err=True)
+            raise SystemExit(1) from None
+    click.echo(f"Summarization model ready: {model}")
+
+
 def _load_transcript_text(transcript_path: Path) -> str:
     """Read a saved transcript back as the text the summarizer expects.
 
