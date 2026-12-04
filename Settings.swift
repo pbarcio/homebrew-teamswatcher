@@ -54,6 +54,10 @@ final class SettingsModel: ObservableObject {
     @Published var myName = ""
     @Published var myNamePlaceholder = "Your macOS name"
     @Published var theirLabel = "Them"
+    @Published var splitThem = true
+    @Published var rememberVoices = false
+    /// Set by the app: confirms, then forgets every remembered voice.
+    var forgetAllVoices: (() -> Void)?
     @Published var english = true
     @Published var spanish = false
     @Published var otherLanguages = ""
@@ -95,6 +99,8 @@ final class SettingsModel: ObservableObject {
             myNamePlaceholder = fallback
         }
         theirLabel = values["speakers.them"] as? String ?? "Them"
+        splitThem = values["speakers.split_them"] as? Bool ?? true
+        rememberVoices = values["speakers.remember_voices"] as? Bool ?? false
 
         var languages = values["transcription.languages"] as? [String] ?? []
         if languages.isEmpty, let single = values["transcription.language"] as? String, !single.isEmpty {
@@ -185,6 +191,8 @@ final class SettingsModel: ObservableObject {
         let wanted: [String: Any] = [
             "speakers.me": myName.trimmingCharacters(in: .whitespaces),
             "speakers.them": theirLabel.trimmingCharacters(in: .whitespaces).isEmpty ? "Them" : theirLabel,
+            "speakers.split_them": splitThem,
+            "speakers.remember_voices": rememberVoices,
             "transcription.languages": codes,
             // One language: fix it, so Whisper never guesses wrong. Several: detect per stretch.
             "transcription.language": codes.count == 1 ? codes[0] : "",
@@ -368,6 +376,21 @@ struct TranscriptionTab: View {
                 Section("Speaker labels") {
                     TextField("Your name", text: $model.myName, prompt: Text(model.myNamePlaceholder))
                     TextField("Everyone else", text: $model.theirLabel, prompt: Text("Them"))
+                }
+                Section {
+                    Toggle("Tell the other people apart by voice", isOn: $model.splitThem)
+                    Toggle("Remember voices I name", isOn: $model.rememberVoices)
+                        .disabled(!model.splitThem)
+                    Button("Forget All Remembered Voices…") { model.forgetAllVoices?() }
+                } header: {
+                    Text("Other people on the call")
+                } footer: {
+                    Text("Voices are labeled Speaker 1, Speaker 2… and you can name them after the call "
+                         + "(Name Speakers… in the menu). With Remember voices on, TeamsWatcher keeps a "
+                         + "voiceprint of each person you name, only on this Mac, and labels them in later "
+                         + "calls. Voiceprints are biometric data: tell people, and follow your company's rules.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
                 Section {
                     Toggle("English", isOn: $model.english)

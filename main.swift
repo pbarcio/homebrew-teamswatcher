@@ -588,6 +588,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     var bookmarkFlashUntil = Date.distantPast
     var askWindow: NSWindow?
     var askModel: AskModel?
+    var speakersWindow: NSWindow?
+    var speakersModel: SpeakersModel?
+    var namePeopleItem: NSMenuItem!
+    /// The latest recording whose speakers can be named.
+    var latestSpeakersFolder: String?
     var settingsWindow: NSWindow?
     var settingsModel: SettingsModel?
     var checkingForUpdates = false
@@ -646,7 +651,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     /// Shows a notification. With `open`, clicking it opens that file, folder or URL;
     /// with `reveal`, it shows the file selected in its Finder folder instead.
-    func notify(_ title: String, _ body: String, open path: String? = nil, reveal: Bool = false) {
+    func notify(_ title: String, _ body: String, open path: String? = nil, reveal: Bool = false,
+                nameSpeakersIn speakersFolder: String? = nil) {
         guard config.notifications else { return }
         guard clickableNotifications else {
             notifyViaAppleScript(title, body)
@@ -656,6 +662,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         content.title = title
         content.body = body
         if let path { content.userInfo = ["path": path, "reveal": reveal] }
+        if let speakersFolder { content.userInfo["speakers"] = speakersFolder }
         let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
         UNUserNotificationCenter.current().add(request) { error in
             guard let error else { return }
@@ -676,7 +683,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                                 didReceive response: UNNotificationResponse,
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
         let info = response.notification.request.content.userInfo
-        if let path = info["path"] as? String {
+        if let folder = info["speakers"] as? String {
+            DispatchQueue.main.async { self.openSpeakers(folder: folder) }
+        } else if let path = info["path"] as? String {
             let reveal = info["reveal"] as? Bool ?? false
             DispatchQueue.main.async { openOrReveal(path, reveal: reveal) }
         }
@@ -718,6 +727,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         menu.addItem(askItem)
         latestNotesItem = item("Open Latest Notes", #selector(openLatestNotes))
         menu.addItem(latestNotesItem)
+        namePeopleItem = item("Name Speakers…", #selector(openSpeakersForLatest))
+        namePeopleItem.toolTip = "Put names on the voices in the latest call (or pick another recording)."
+        menu.addItem(namePeopleItem)
         menu.addItem(item("Open Transcripts Folder", #selector(openTranscripts)))
         tidyItem = item("Tidy Transcripts Folder…", #selector(tidyTranscripts))
         tidyItem.toolTip = "Moves older recordings into year and month folders and renames them and their files."
@@ -789,6 +801,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         saveRecordingItem.state = config.saveRecording ? .on : .off
         createSummaryItem.state = config.createSummary ? .on : .off
         latestNotesItem.isEnabled = latestNotesPath != nil
+        namePeopleItem.title = latestSpeakersFolder != nil ? "Name Speakers in Latest Call…" : "Name Speakers…"
         updateItem.isEnabled = !checkingForUpdates
         tidyItem.isEnabled = current == nil && processing.isEmpty
         updateItem.title = checkingForUpdates ? "Checking for Updates…" : "Check for Updates…"
@@ -980,10 +993,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             latestNotesPath = notes
             // The folder carries the date, time and title; the file is just Notes.md.
             let name = ((notes as NSString).deletingLastPathComponent as NSString).lastPathComponent
+            let speakersFolder = results["speakers"].map { ($0 as NSString).deletingLastPathComponent }
+            if let speakersFolder { latestSpeakersFolder = speakersFolder }
+            let unnamed = Int(results["unnamed_speakers"] ?? "") ?? 0
             if results["system_audio"] == "silent" {
                 notify("Meeting notes ready (your mic only)",
                        "No call audio was captured; check Screen & System Audio Recording permission. Click to show \(name)",
                        open: notes, reveal: true)
+            } else if unnamed > 0, let speakersFolder {
+                let voices = unnamed == 1 ? "1 voice" : "\(unnamed) voices"
+                notify("Meeting notes ready", "\(name): \(voices) to name. Click to name them.",
+                       open: notes, reveal: true, nameSpeakersIn: speakersFolder)
             } else {
                 notify("Meeting notes ready", "Click to show \(name) in Finder", open: notes, reveal: true)
             }
@@ -1115,6 +1135,84 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         askWindow = window
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
+    }
+
+    // MARK: Name speakers
+
+    @objc func openSpeakersForLatest() {
+        if let folder = latestSpeakersFolder, FileManager.default.fileExists(atPath: folder) {
+            openSpeakers(folder: folder)
+        } else {
+            chooseSpeakersRecording()
+        }
+    }
+
+    func chooseSpeakersRecording() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Name Speakers"
+        panel.message = "Choose a recording's folder."
+        panel.directoryURL = URL(fileURLWithPath: latestSpeakersFolder.map { ($0 as NSString).deletingLastPathComponent }
+                                 ?? expand(config.transcriptsDir))
+        NSApp.activate()
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        openSpeakers(folder: url.path)
+    }
+
+    func openSpeakers(folder: String) {
+        let model = speakersModel ?? SpeakersModel()
+        model.ownscribePath = expand(config.ownscribePath)
+        model.onSaved = { [weak self] folder in
+            self?.latestSpeakersFolder = folder
+            self?.updateUI()
+        }
+        model.load(folder: folder)
+        speakersModel = model
+        let window = speakersWindow ?? {
+            let view = SpeakersView(
+                model: model,
+                openNotes: { [weak self] in self?.openNotes(in: model.folder) },
+                chooseRecording: { [weak self] in self?.chooseSpeakersRecording() },
+                close: { [weak self] in self?.speakersWindow?.close() })
+            let w = NSWindow(contentViewController: NSHostingController(rootView: view))
+            w.title = "Name Speakers"
+            w.styleMask = [.titled, .closable, .resizable, .miniaturizable]
+            w.isReleasedWhenClosed = false
+            w.setContentSize(NSSize(width: 600, height: 620))
+            w.center()
+            return w
+        }()
+        speakersWindow = window
+        NSApp.activate()
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    func forgetAllVoices() {
+        NSApp.activate()
+        let alert = NSAlert()
+        alert.messageText = "Forget all remembered voices?"
+        alert.informativeText = "Later calls won't recognize anyone until you name them again. "
+            + "Names already in your transcripts stay."
+        alert.addButton(withTitle: "Forget")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        runShell("\"$TW_OWNSCRIBE\" voices forget --all", env: ["TW_OWNSCRIBE": expand(config.ownscribePath)]) { status, output in
+            log("Forgot all voices (status \(status))")
+            if status != 0 {
+                self.showAlert("Couldn't forget the voices", output.trimmingCharacters(in: .whitespacesAndNewlines))
+            } else {
+                self.showAlert("Remembered voices forgotten", "")
+            }
+        }
+    }
+
+    func openNotes(in folder: String) {
+        let notes = ["Notes.md", "\((folder as NSString).lastPathComponent).md", "Transcript.md", "transcript.md"]
+            .map { (folder as NSString).appendingPathComponent($0) }
+            .first { FileManager.default.fileExists(atPath: $0) }
+        if let notes { openInTextEditor(notes) } else { openOrReveal(folder, reveal: false) }
     }
 
     // MARK: Updates
@@ -1308,6 +1406,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         }
         let model = SettingsModel()
         model.load(from: config)
+        model.forgetAllVoices = { [weak self] in self?.forgetAllVoices() }
         settingsModel = model
         loadTranscriptionSettings(into: model)
 
