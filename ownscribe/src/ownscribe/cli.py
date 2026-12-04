@@ -439,9 +439,17 @@ def actions_list(ctx: click.Context, open_only: bool, as_json: bool) -> None:
 @actions.command("extract")
 @click.argument("folders", nargs=-1, type=click.Path(exists=True, file_okay=False))
 @click.option("--missing", is_flag=True, help="Every recording that has no action items list yet.")
+@click.option("--days", type=int, default=None, help="Recordings from the last N days (with --missing: only those).")
+@click.option("--since", default=None, help="Recordings on or after YYYY-MM-DD (with --missing: only those).")
 @click.pass_context
-def actions_extract(ctx: click.Context, folders: tuple[str, ...], missing: bool) -> None:
-    """List the action items of older recordings (uses the local summary model)."""
+def actions_extract(
+    ctx: click.Context, folders: tuple[str, ...], missing: bool, days: int | None, since: str | None,
+) -> None:
+    """List the action items of older recordings (uses the local summary model).
+
+    Extracting again keeps items you ticked off.
+    """
+    from datetime import date, timedelta
     from pathlib import Path
 
     from ownscribe.actions import ACTIONS_FILE, extract_actions, write_actions
@@ -452,10 +460,28 @@ def actions_extract(ctx: click.Context, folders: tuple[str, ...], missing: bool)
 
     config = ctx.obj["config"]
     targets = [Path(f).resolve() for f in folders]
-    if missing:
-        targets += [f for f, _ in recording_folders(config.output.resolved_dir) if not (f / ACTIONS_FILE).exists()]
+    first_day = None
+    if since:
+        try:
+            first_day = date.fromisoformat(since)
+        except ValueError:
+            raise click.BadParameter("use YYYY-MM-DD", param_hint="--since") from None
+    if days is not None:
+        first_day = max(first_day or date.min, date.today() - timedelta(days=max(0, days - 1)))
+    if missing or first_day:
+        for f, parsed in recording_folders(config.output.resolved_dir):
+            if missing and (f / ACTIONS_FILE).exists():
+                continue
+            if first_day:
+                try:
+                    if parsed.started.date() < first_day:
+                        continue
+                except ValueError:
+                    continue
+            if f not in targets:
+                targets.append(f)
     if not targets:
-        click.echo("Nothing to do: name recording folders, or use --missing.")
+        click.echo("Nothing to do: name recording folders, or use --missing, --days or --since.")
         return
     summarizer = create_summarizer(config)
     try:

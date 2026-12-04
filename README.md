@@ -150,7 +150,7 @@ Choose **Live Captions** from the menu during a call (or turn on **Settings › 
 After each call, the local model (once it's downloaded) lists the call's action items: what, who, by when, and the moment it was agreed. They're saved in `actions.json` in the recording's folder.
 
 - From Terminal: `ownscribe actions list` (`--open` for just the ones not done), `ownscribe actions done <folder> <id>` to tick one off.
-- For recordings made before this: `ownscribe actions extract --missing` (about 30 seconds per hour of meeting).
+- For recordings made before this: `ownscribe actions extract --missing` (about 30 seconds per hour of meeting). Add `--days 7` (or `--since 2026-11-27`) for just recent ones; without `--missing` it redoes those, keeping what you ticked off.
 - Naming speakers also renames who owns each item.
 - In the app: the Action Items list in the meetings window.
 

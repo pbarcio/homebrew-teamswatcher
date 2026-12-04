@@ -123,3 +123,36 @@ def test_cli_list_and_done(tmp_path):
         assert done.exit_code == 0 and read_actions(folder)[0].done
         text = runner.invoke(cli, ["actions", "list"]).output
         assert "[x] Book the room (Pierce, Friday)" in text
+
+
+def test_cli_extract_since_picks_recent_recordings(tmp_path):
+    from unittest import mock
+
+    from ownscribe.cli import cli
+    from ownscribe.config import Config
+
+    transcript = "# Transcript\n\n**Them** [01:05]\nCan you send the runbook?\n"
+    folders = {}
+    for name in ("2026-11-20 Fri 09.00 – Old call", "2026-11-28 Sat 09.00 – Recent call",
+                 "2026-12-03 Thu 10.00 – Done already"):
+        folder = tmp_path / name
+        folder.mkdir()
+        (folder / "Transcript.md").write_text(transcript)
+        folders[name] = folder
+    write_actions(folders["2026-12-03 Thu 10.00 – Done already"], [ActionItem("Old item")])
+    config = Config()
+    config.output.dir = str(tmp_path)
+    model = FakeModel('{"items": [{"task": "Send the runbook", "owner": null, "due": null, '
+                      '"due_date": null, "at": "1:05"}]}')
+    model.is_available = lambda: True
+    model.close = lambda: None
+    runner = CliRunner()
+    with mock.patch("ownscribe.cli.Config.load", return_value=config), \
+         mock.patch("ownscribe.pipeline.create_summarizer", return_value=model):
+        out = runner.invoke(cli, ["actions", "extract", "--since", "2026-11-27", "--missing"])
+        assert out.exit_code == 0, out.output
+        assert "Recent call" in out.output and "Old call" not in out.output and "Done already" not in out.output
+        out = runner.invoke(cli, ["actions", "extract", "--since", "2026-11-27"])
+        assert "Done already" in out.output and "Old call" not in out.output
+        bad = runner.invoke(cli, ["actions", "extract", "--since", "last week"])
+        assert bad.exit_code != 0
