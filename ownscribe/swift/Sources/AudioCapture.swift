@@ -17,6 +17,116 @@ private let kSystemLoudThreshold: Float = 1e-4
 /// System audio capture and merge output sample rate (mono float32).
 private let kSystemAudioSampleRate: Double = 24000
 
+// MARK: - Live feed
+
+/// Streams 16 kHz mono audio to TeamsWatcher's Live Captions window when the environment
+/// variable OWNSCRIBE_LIVE_SOCKET names a Unix socket. Each frame is
+/// [source: UInt8 (0 mic, 1 system)][count: UInt32 little-endian][count × Float32].
+/// It never holds up capture: conversion is quick and done in the callback, writes happen
+/// on their own queue, and frames are dropped if the reader falls behind or goes away.
+final class LiveFeed {
+    static let shared: LiveFeed? = LiveFeed(path: ProcessInfo.processInfo.environment["OWNSCRIBE_LIVE_SOCKET"])
+
+    enum Source: UInt8 { case mic = 0, system = 1 }
+
+    private let fd: Int32
+    private let queue = DispatchQueue(label: "ownscribe.live-feed")
+    private var lock = os_unfair_lock()
+    private var pending = 0
+    private var dead = false
+    private var converters: [UInt8: AVAudioConverter] = [:]
+    private let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16000,
+                                       channels: 1, interleaved: false)!
+
+    init?(path: String?) {
+        guard let path, !path.isEmpty else { return nil }
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard fd >= 0 else { return nil }
+        var on: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+        var addr = sockaddr_un()
+        addr.sun_family = sa_family_t(AF_UNIX)
+        let bytes = Array(path.utf8)
+        guard bytes.count < MemoryLayout.size(ofValue: addr.sun_path) else {
+            close(fd)
+            return nil
+        }
+        withUnsafeMutableBytes(of: &addr.sun_path) { $0.copyBytes(from: bytes) }
+        let result = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        guard result == 0 else {
+            fputs("Live captions: couldn't connect to \(path)\n", stderr)
+            close(fd)
+            return nil
+        }
+        self.fd = fd
+    }
+
+    func send(_ source: Source, _ buffer: AVAudioPCMBuffer) {
+        guard buffer.frameLength > 0 else { return }
+        os_unfair_lock_lock(&lock)
+        if dead || pending > 64 {
+            os_unfair_lock_unlock(&lock)
+            return
+        }
+        var converter = converters[source.rawValue]
+        if converter?.inputFormat != buffer.format {
+            converter = AVAudioConverter(from: buffer.format, to: format)
+            converter?.downmix = true
+            converters[source.rawValue] = converter
+        }
+        os_unfair_lock_unlock(&lock)
+        guard let converter else { return }
+
+        let ratio = format.sampleRate / buffer.format.sampleRate
+        let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 64
+        guard let out = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity) else { return }
+        var supplied = false
+        var error: NSError?
+        converter.convert(to: out, error: &error) { _, status in
+            if supplied {
+                status.pointee = .noDataNow
+                return nil
+            }
+            supplied = true
+            status.pointee = .haveData
+            return buffer
+        }
+        guard error == nil, out.frameLength > 0, let samples = out.floatChannelData?[0] else { return }
+
+        var frame = Data(capacity: 5 + Int(out.frameLength) * 4)
+        frame.append(source.rawValue)
+        var count = UInt32(out.frameLength).littleEndian
+        withUnsafeBytes(of: &count) { frame.append(contentsOf: $0) }
+        frame.append(UnsafeBufferPointer(start: samples, count: Int(out.frameLength)))
+
+        os_unfair_lock_lock(&lock)
+        pending += 1
+        os_unfair_lock_unlock(&lock)
+        queue.async { [self] in
+            let ok = frame.withUnsafeBytes { raw -> Bool in
+                var offset = 0
+                while offset < raw.count {
+                    let n = write(fd, raw.baseAddress! + offset, raw.count - offset)
+                    if n <= 0 { return false }
+                    offset += n
+                }
+                return true
+            }
+            os_unfair_lock_lock(&lock)
+            pending -= 1
+            if !ok && !dead {
+                dead = true
+                close(fd)
+            }
+            os_unfair_lock_unlock(&lock)
+        }
+    }
+}
+
 /// Compute peak amplitude across all channels of float audio data.
 func computePeakLevel(in channelData: UnsafePointer<UnsafeMutablePointer<Float>>,
                channels: Int, frames: Int) -> Float {
@@ -176,6 +286,7 @@ class MicCapture {
                 }
             }
             self.writeBuffer(buffer)
+            LiveFeed.shared?.send(.mic, buffer)
         }
         return true
     }
@@ -565,6 +676,7 @@ class SystemAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate, SCContentS
             into: pcmBuffer.mutableAudioBufferList
         )
         guard status == noErr else { return }
+        LiveFeed.shared?.send(.system, pcmBuffer)
 
         // Convert non-interleaved → interleaved if needed, then write
         do {

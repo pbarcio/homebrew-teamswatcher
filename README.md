@@ -14,6 +14,7 @@ Requires an Apple Silicon Mac with macOS 14.2 or later.
 - **A notes file ready to upload to Glean.** It holds the title, date, duration, app and speakers, then the summary (if on) and the transcript.
 - **The real meeting name.** Teams names its meeting window after the meeting, and TeamsWatcher uses that for the folder and notes, so you get "Weekly cutover sync" instead of "Microsoft Teams call". No calendar access is needed.
 - **Bookmarks.** Press **⌃⌥B** (Control-Option-B) in any app during a call to mark something important. You hear a short sound and the menu bar icon briefly turns into a bookmark. Bookmarks show up as ★ lines in the transcript and in a **Bookmarks** list at the top of the notes, and the summary (if on) makes sure to cover them.
+- **Live captions, if you want them.** A floating window shows what you and the others are saying as it's said, and can translate each line (for example Spanish to English). See [Live Captions](#live-captions).
 - **Ask My Meetings.** Ask questions across all your transcripts, like "what did we decide about the go-live date?" or "what was I asked to do last week?". The local model answers and lists the meetings it used; click one to open its notes.
 - **A notification when it's done.** Clicking it opens Finder at that recording's folder, with the notes selected, or the Name Speakers window when there are voices to name.
 
@@ -120,6 +121,16 @@ Your own lines always carry your name. Everyone else comes from the call audio, 
 
 From Terminal: `ownscribe speakers name "<recording folder>" "Speaker 1=Sarah" "Speaker 2=Dev"`.
 
+## Live Captions
+
+Choose **Live Captions** from the menu during a call (or turn on **Settings › General › Show live captions when a recording starts**). A floating window shows each line as it's spoken, labeled You or Them, and stays on top of the meeting.
+
+- **Spoken:** the language of the call. Live captions follow one language at a time; switch it mid-call if the conversation changes language.
+- **Translate to:** adds a translation under each finished line. The first time you pick a language pair, macOS asks to download it.
+- The text buttons change the size; the trash button clears the window.
+- It all runs on this Mac with Apple's built-in speech recognition and translation (macOS 26 or later). The first use of a language downloads its speech model, once.
+- Live captions are a preview. They're less accurate than the saved transcript, which Whisper still makes after the call with speakers told apart and names. Nothing in the window is saved, and closing it doesn't affect the recording.
+
 ## Meeting apps
 
 Teams, Zoom and Webex are on by default. To change the list, open **Settings… › Meeting Apps** and check or uncheck apps.
@@ -154,7 +165,7 @@ Choose **Settings…** from the menu (or press ⌘, while the menu is open). Cha
 
 | Tab | What you can change |
 |---|---|
-| **General** | Save Recording and Create Summary; naming recordings after the meeting's window title; the ⌃⌥B bookmark shortcut; record only the meeting app's audio or everything the Mac plays; how long the mic must be in use before recording starts (10 s) and released before it stops (30 s); notifications |
+| **General** | Save Recording and Create Summary; naming recordings after the meeting's window title; the ⌃⌥B bookmark shortcut; showing live captions when a recording starts; record only the meeting app's audio or everything the Mac plays; how long the mic must be in use before recording starts (10 s) and released before it stops (30 s); notifications |
 | **Meeting Apps** | Which apps start a recording; add or remove other apps |
 | **Transcription** | Your name and the label for everyone else; telling the other people apart by voice, remembering voices and forgetting them; the languages spoken in your calls; the Whisper model; vocabulary hints such as product, system and client names |
 | **Notes** | The recordings folder; titles written from the transcript; whether to write a notes file and include the transcript in it; an extra copy of each notes file in your work OneDrive or another folder |
@@ -210,7 +221,7 @@ Tell people when you're transcribing a call, especially clients. Some places and
 
 | Path | What it is |
 |---|---|
-| `main.swift`, `Settings.swift`, `Ask.swift`, `Speakers.swift`, `Info.plist`, `build.sh` | The TeamsWatcher menu bar app, its Settings window, the Ask My Meetings window and the Name Speakers window |
+| `main.swift`, `Settings.swift`, `Ask.swift`, `Speakers.swift`, `LiveCaptions.swift`, `Info.plist`, `build.sh` | The TeamsWatcher menu bar app, its Settings window, the Ask My Meetings, Name Speakers and Live Captions windows |
 | `AppIcon.png`, `tools/make_icon.py` | The app icon and the script that draws it (`python3 tools/make_icon.py AppIcon.png`, needs Pillow) |
 | `ownscribe/` | The ownscribe fork: transcription, labels, speakers by voice, notes, bookmarks, `ask`, `tidy`. See `ownscribe/FORK.md` for how it differs from upstream. |
 | `ownscribe-config.toml` | Default transcription settings installed by setup |

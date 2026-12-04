@@ -1,0 +1,583 @@
+// Live Captions: what's being said on the call, as it's said, optionally translated.
+//
+// While recording, ownscribe's audio helper streams your mic and the call audio (16 kHz mono)
+// to a Unix socket that LiveAudioServer listens on. When the Live Captions window is open,
+// each side goes to its own on-device SpeechTranscriber (macOS 26), and finished lines can be
+// translated on-device with the Translation framework. Nothing leaves the Mac, and none of
+// this changes the saved transcript, which Whisper still makes after the call.
+
+import AppKit
+import AVFAudio
+import Speech
+import SwiftUI
+import Translation
+
+/// Languages offered for live captions (spoken) and translation (target).
+let liveLanguages: [(id: String, name: String)] = [
+    ("en-US", "English"), ("es-US", "Spanish"), ("pt-BR", "Portuguese"),
+    ("fr-FR", "French"), ("de-DE", "German"), ("it-IT", "Italian"),
+]
+
+func liveLanguageName(_ id: String) -> String {
+    liveLanguages.first { $0.id == id || $0.id.hasPrefix(id + "-") }?.name ?? id
+}
+
+/// The base language code ("es" for "es-US").
+func liveLanguageCode(_ id: String) -> String {
+    String(id.split(separator: "-").first ?? Substring(id))
+}
+
+// MARK: - Audio from the helper
+
+/// Listens on a Unix socket for the audio helper's frames:
+/// [source: UInt8 (0 mic, 1 system)][count: UInt32 little-endian][count × Float32 at 16 kHz].
+final class LiveAudioServer {
+    let path: String
+    /// Called on the server's own thread.
+    var onAudio: ((UInt8, [Float]) -> Void)?
+
+    private let listenFD: Int32
+    private let lock = NSLock()
+    private var stopped = false
+
+    init?() {
+        path = (NSTemporaryDirectory() as NSString)
+            .appendingPathComponent("tw-live-\(UUID().uuidString.prefix(8)).sock")
+        unlink(path)
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard fd >= 0 else { return nil }
+        var addr = sockaddr_un()
+        addr.sun_family = sa_family_t(AF_UNIX)
+        let bytes = Array(path.utf8)
+        guard bytes.count < MemoryLayout.size(ofValue: addr.sun_path) else {
+            close(fd)
+            return nil
+        }
+        withUnsafeMutableBytes(of: &addr.sun_path) { $0.copyBytes(from: bytes) }
+        let bound = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        guard bound == 0, listen(fd, 2) == 0 else {
+            close(fd)
+            unlink(path)
+            return nil
+        }
+        listenFD = fd
+        let thread = Thread { [self] in acceptLoop() }
+        thread.name = "TeamsWatcher live audio"
+        thread.start()
+    }
+
+    func stop() {
+        lock.lock()
+        stopped = true
+        lock.unlock()
+    }
+
+    private var isStopped: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return stopped
+    }
+
+    /// Waits until *fd* has data, checking twice a second whether we've been stopped.
+    private func waitReadable(_ fd: Int32) -> Bool {
+        var pfd = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+        while !isStopped {
+            let r = poll(&pfd, 1, 500)
+            if r > 0 { return true }
+            if r < 0 && errno != EINTR { return false }
+        }
+        return false
+    }
+
+    private func readFully(_ fd: Int32, _ pointer: UnsafeMutableRawPointer, _ count: Int) -> Bool {
+        var offset = 0
+        while offset < count {
+            guard waitReadable(fd) else { return false }
+            let n = read(fd, pointer + offset, count - offset)
+            if n <= 0 { return false }
+            offset += n
+        }
+        return true
+    }
+
+    private func acceptLoop() {
+        defer {
+            close(listenFD)
+            unlink(path)
+        }
+        while waitReadable(listenFD) {
+            let client = accept(listenFD, nil, nil)
+            if client < 0 { continue }
+            readLoop(client)
+            close(client)
+        }
+    }
+
+    private func readLoop(_ fd: Int32) {
+        var header = [UInt8](repeating: 0, count: 5)
+        while header.withUnsafeMutableBytes({ readFully(fd, $0.baseAddress!, 5) }) {
+            let count = Int(UInt32(header[1]) | UInt32(header[2]) << 8 | UInt32(header[3]) << 16
+                            | UInt32(header[4]) << 24)
+            guard count > 0, count < 1_000_000 else { return }
+            var samples = [Float](repeating: 0, count: count)
+            guard samples.withUnsafeMutableBytes({ readFully(fd, $0.baseAddress!, count * 4) }) else { return }
+            onAudio?(header[0], samples)
+        }
+    }
+}
+
+// MARK: - Speech
+
+/// One side of the call (your mic, or everyone else) going through an on-device transcriber.
+@available(macOS 26.0, *)
+final class LiveTranscriber: @unchecked Sendable {
+    private let inputFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16000,
+                                            channels: 1, interleaved: false)!
+    private let lock = NSLock()
+    private var continuation: AsyncStream<AnalyzerInput>.Continuation?
+    private var converter: AVAudioConverter?
+    private var analyzerFormat: AVAudioFormat?
+    private var analyzer: SpeechAnalyzer?
+    private var resultsTask: Task<Void, Never>?
+
+    /// Prepares the model (downloading it the first time) and starts listening.
+    func start(locale: Locale,
+               onDownload: @escaping @Sendable () -> Void,
+               onResult: @escaping @Sendable (String, Bool) -> Void) async throws {
+        let transcriber = SpeechTranscriber(locale: locale, transcriptionOptions: [],
+                                            reportingOptions: [.volatileResults, .fastResults],
+                                            attributeOptions: [])
+        if let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
+            onDownload()
+            try await request.downloadAndInstall()
+        }
+        let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber],
+                                                                   considering: inputFormat) ?? inputFormat
+        let (stream, continuation) = AsyncStream<AnalyzerInput>.makeStream(bufferingPolicy: .bufferingNewest(200))
+        let analyzer = SpeechAnalyzer(modules: [transcriber],
+                                      options: .init(priority: .userInitiated, modelRetention: .whileInUse))
+        resultsTask = Task {
+            do {
+                for try await result in transcriber.results {
+                    onResult(String(result.text.characters), result.isFinal)
+                }
+            } catch {}
+        }
+        try await analyzer.start(inputSequence: stream)
+        let converter = format == inputFormat ? nil : AVAudioConverter(from: inputFormat, to: format)
+        lock.withLock {
+            self.analyzerFormat = format
+            self.converter = converter
+            self.continuation = continuation
+            self.analyzer = analyzer
+        }
+    }
+
+    /// Called from the audio server's thread; dropped until the transcriber is ready.
+    func feed(_ samples: [Float]) {
+        lock.lock()
+        let continuation = self.continuation
+        let converter = self.converter
+        let format = self.analyzerFormat
+        lock.unlock()
+        guard let continuation, let format,
+              let buffer = AVAudioPCMBuffer(pcmFormat: inputFormat, frameCapacity: AVAudioFrameCount(samples.count))
+        else { return }
+        buffer.frameLength = AVAudioFrameCount(samples.count)
+        samples.withUnsafeBufferPointer { buffer.floatChannelData![0].update(from: $0.baseAddress!, count: samples.count) }
+
+        guard let converter else {
+            continuation.yield(AnalyzerInput(buffer: buffer))
+            return
+        }
+        let capacity = AVAudioFrameCount(Double(samples.count) * format.sampleRate / inputFormat.sampleRate) + 64
+        guard let out = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity) else { return }
+        var supplied = false
+        var error: NSError?
+        converter.convert(to: out, error: &error) { _, status in
+            if supplied {
+                status.pointee = .noDataNow
+                return nil
+            }
+            supplied = true
+            status.pointee = .haveData
+            return buffer
+        }
+        if error == nil, out.frameLength > 0 {
+            continuation.yield(AnalyzerInput(buffer: out))
+        }
+    }
+
+    func stop() {
+        lock.lock()
+        let continuation = self.continuation
+        let analyzer = self.analyzer
+        self.continuation = nil
+        self.analyzer = nil
+        lock.unlock()
+        continuation?.finish()
+        let resultsTask = self.resultsTask
+        Task {
+            try? await analyzer?.finalizeAndFinishThroughEndOfInput()
+            // Results end once the analyzer finishes; don't wait forever if it doesn't.
+            try? await Task.sleep(for: .seconds(5))
+            resultsTask?.cancel()
+        }
+    }
+}
+
+// MARK: - Model
+
+@available(macOS 26.0, *)
+final class LiveCaptionsModel: ObservableObject {
+    struct Line: Identifiable {
+        let id = UUID()
+        let isMe: Bool
+        let text: String
+        var translation: String?
+    }
+
+    @Published var lines: [Line] = []
+    /// Words still being recognized, per side (0 you, 1 them).
+    @Published var partial: [UInt8: String] = [:]
+    @Published var status = ""
+    @Published var recording = false
+    @Published var language: String {
+        didSet { if language != oldValue { onLanguageChange?() } }
+    }
+    @Published var translateTo: String {
+        didSet {
+            if translateTo != oldValue {
+                session = nil
+                needsDownload = false
+                onTranslateChange?()
+            }
+        }
+    }
+    @Published var needsDownload = false
+    @Published var downloadConfig: TranslationSession.Configuration?
+    /// Bumped on every change, so the view can scroll to the newest line.
+    @Published var revision = 0
+
+    var onLanguageChange: (() -> Void)?
+    var onTranslateChange: (() -> Void)?
+    var meLabel = "You"
+    var themLabel = "Them"
+
+    private var session: TranslationSession?
+    private var sessionKey = ""
+
+    init(language: String, translateTo: String) {
+        self.language = language
+        self.translateTo = translateTo
+    }
+
+    var sourceCode: String { liveLanguageCode(language) }
+    var translating: Bool { !translateTo.isEmpty && translateTo != sourceCode }
+
+    func update(source: UInt8, text: String, final: Bool) {
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if final {
+            partial[source] = nil
+            if !clean.isEmpty {
+                lines.append(Line(isMe: source == 0, text: clean))
+                if lines.count > 1000 { lines.removeFirst(lines.count - 1000) }
+                translate(lines[lines.count - 1].id)
+            }
+        } else {
+            partial[source] = clean.isEmpty ? nil : clean
+        }
+        revision += 1
+    }
+
+    func clear() {
+        lines = []
+        partial = [:]
+        revision += 1
+    }
+
+    private func translate(_ id: UUID) {
+        guard translating, !needsDownload, let line = lines.first(where: { $0.id == id }) else { return }
+        let source = Locale.Language(identifier: sourceCode)
+        let target = Locale.Language(identifier: translateTo)
+        let key = "\(sourceCode)>\(translateTo)"
+        if session == nil || sessionKey != key {
+            session = TranslationSession(installedSource: source, target: target)
+            sessionKey = key
+        }
+        guard let session else { return }
+        Task { @MainActor in
+            do {
+                let response = try await session.translate(line.text)
+                if let index = lines.firstIndex(where: { $0.id == id }) {
+                    lines[index].translation = response.targetText
+                    revision += 1
+                }
+            } catch {
+                let availability = await LanguageAvailability().status(from: source, to: target)
+                switch availability {
+                case .supported:
+                    needsDownload = true
+                case .unsupported:
+                    status = "Translating \(liveLanguageName(sourceCode)) to \(liveLanguageName(translateTo)) isn't available."
+                default:
+                    status = "Couldn't translate: \(error.localizedDescription)"
+                }
+            }
+        }
+    }
+
+    /// Shows macOS's download prompt for the language pair.
+    func downloadLanguages() {
+        downloadConfig = TranslationSession.Configuration(source: Locale.Language(identifier: sourceCode),
+                                                          target: Locale.Language(identifier: translateTo))
+    }
+
+    func downloadFinished() {
+        downloadConfig = nil
+        needsDownload = false
+        session = nil
+        status = ""
+        // Translate what's already on screen.
+        for line in lines.suffix(30) where line.translation == nil { translate(line.id) }
+    }
+}
+
+// MARK: - Window
+
+@available(macOS 26.0, *)
+final class LiveCaptionsController: NSObject, NSWindowDelegate {
+    let model: LiveCaptionsModel
+    /// Saves the language choices to TeamsWatcher's config.
+    var onSettingsChanged: ((_ language: String, _ translateTo: String) -> Void)?
+
+    private var panel: NSPanel?
+    private let lock = NSLock()
+    private var transcribers: [UInt8: LiveTranscriber] = [:]
+
+    init(language: String, translateTo: String) {
+        model = LiveCaptionsModel(language: language, translateTo: translateTo)
+        super.init()
+        model.onLanguageChange = { [weak self] in
+            guard let self else { return }
+            self.onSettingsChanged?(self.model.language, self.model.translateTo)
+            self.stopTranscribers()
+            self.startIfNeeded()
+        }
+        model.onTranslateChange = { [weak self] in
+            guard let self else { return }
+            self.onSettingsChanged?(self.model.language, self.model.translateTo)
+        }
+    }
+
+    var isOpen: Bool { panel?.isVisible ?? false }
+
+    func toggle() {
+        if isOpen { panel?.close() } else { show() }
+    }
+
+    func show() {
+        if panel == nil {
+            let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 560, height: 360),
+                                styleMask: [.titled, .closable, .resizable, .utilityWindow],
+                                backing: .buffered, defer: false)
+            panel.title = "Live Captions"
+            panel.isFloatingPanel = true
+            panel.level = .floating
+            panel.hidesOnDeactivate = false
+            panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+            panel.isReleasedWhenClosed = false
+            panel.contentView = NSHostingView(rootView: LiveCaptionsView(model: model))
+            panel.delegate = self
+            panel.center()
+            panel.setFrameAutosaveName("LiveCaptions")
+            self.panel = panel
+        }
+        panel?.orderFrontRegardless()
+        startIfNeeded()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        stopTranscribers()
+    }
+
+    func recordingStarted() {
+        model.recording = true
+        model.status = ""
+        if isOpen { startIfNeeded() }
+    }
+
+    func recordingEnded() {
+        model.recording = false
+        stopTranscribers()
+    }
+
+    /// Called from the audio server's thread.
+    func feed(source: UInt8, samples: [Float]) {
+        lock.lock()
+        let transcriber = transcribers[source]
+        lock.unlock()
+        transcriber?.feed(samples)
+    }
+
+    private func startIfNeeded() {
+        lock.lock()
+        let alreadyRunning = !transcribers.isEmpty
+        lock.unlock()
+        guard model.recording, !alreadyRunning else { return }
+
+        let me = LiveTranscriber()
+        let them = LiveTranscriber()
+        lock.lock()
+        transcribers = [0: me, 1: them]
+        lock.unlock()
+
+        let requested = Locale(identifier: model.language)
+        let name = liveLanguageName(model.language)
+        model.status = "Starting live captions…"
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            guard let locale = await SpeechTranscriber.supportedLocale(equivalentTo: requested) else {
+                self.model.status = "Live captions aren't available in \(name) on this Mac."
+                self.stopTranscribers()
+                return
+            }
+            do {
+                for (source, transcriber) in [(UInt8(0), me), (UInt8(1), them)] {
+                    try await transcriber.start(
+                        locale: locale,
+                        onDownload: { Task { @MainActor in self.model.status = "Downloading the \(name) speech model (once)…" } },
+                        onResult: { text, final in
+                            Task { @MainActor in self.model.update(source: source, text: text, final: final) }
+                        })
+                }
+                self.model.status = ""
+            } catch {
+                self.model.status = "Live captions couldn't start: \(error.localizedDescription)"
+                self.stopTranscribers()
+            }
+        }
+    }
+
+    private func stopTranscribers() {
+        lock.lock()
+        let running = transcribers.values
+        transcribers = [:]
+        lock.unlock()
+        running.forEach { $0.stop() }
+        model.partial = [:]
+    }
+}
+
+@available(macOS 26.0, *)
+struct LiveCaptionsView: View {
+    @ObservedObject var model: LiveCaptionsModel
+    @AppStorage("liveCaptionsTextSize") private var textSize = 15.0
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                Picker("Spoken", selection: $model.language) {
+                    ForEach(liveLanguages, id: \.id) { Text($0.name).tag($0.id) }
+                }
+                .fixedSize()
+                Picker("Translate to", selection: $model.translateTo) {
+                    Text("Off").tag("")
+                    ForEach(liveLanguages, id: \.id) { Text($0.name).tag(liveLanguageCode($0.id)) }
+                }
+                .fixedSize()
+                Spacer()
+                Button { textSize = max(11, textSize - 2) } label: { Image(systemName: "textformat.size.smaller") }
+                    .help("Smaller text")
+                Button { textSize = min(32, textSize + 2) } label: { Image(systemName: "textformat.size.larger") }
+                    .help("Larger text")
+                Button(action: model.clear) { Image(systemName: "trash") }
+                    .help("Clear the window (the saved transcript isn't affected)")
+            }
+            .buttonStyle(.borderless)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            Divider()
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 10) {
+                        if model.lines.isEmpty && model.partial.isEmpty {
+                            Text(model.recording ? "Listening…" : "Live captions appear here while a call is being recorded.")
+                                .foregroundColor(.secondary)
+                        }
+                        ForEach(model.lines) { line in
+                            row(isMe: line.isMe, text: line.text, translation: line.translation, live: false)
+                        }
+                        ForEach(model.partial.keys.sorted(), id: \.self) { source in
+                            row(isMe: source == 0, text: model.partial[source] ?? "", translation: nil, live: true)
+                        }
+                        Color.clear.frame(height: 1).id("bottom")
+                    }
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .onChange(of: model.revision) { _, _ in
+                    proxy.scrollTo("bottom", anchor: .bottom)
+                }
+            }
+            if !model.status.isEmpty || model.needsDownload {
+                Divider()
+                HStack {
+                    if model.needsDownload {
+                        Text("Translating \(liveLanguageName(model.sourceCode)) to \(liveLanguageName(model.translateTo)) "
+                             + "needs a one-time download.")
+                        Spacer()
+                        Button("Download") { model.downloadLanguages() }
+                    } else {
+                        Text(model.status)
+                        Spacer()
+                    }
+                }
+                .font(.callout)
+                .foregroundColor(.secondary)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+            }
+        }
+        .frame(minWidth: 380, minHeight: 200)
+        .translationTask(model.downloadConfig) { session in
+            do {
+                try await session.prepareTranslation()
+                await MainActor.run { model.downloadFinished() }
+            } catch {
+                await MainActor.run {
+                    model.downloadConfig = nil
+                    model.status = "The translation languages weren't downloaded."
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func row(isMe: Bool, text: String, translation: String?, live: Bool) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(isMe ? model.meLabel : model.themLabel)
+                .font(.system(size: textSize * 0.8, weight: .semibold))
+                .foregroundColor(isMe ? .accentColor : .orange)
+                .frame(width: textSize * 3.6, alignment: .trailing)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(text)
+                    .font(.system(size: textSize))
+                    .foregroundColor(live ? .secondary : .primary)
+                    .textSelection(.enabled)
+                if let translation {
+                    Text(translation)
+                        .font(.system(size: textSize * 0.9))
+                        .italic()
+                        .foregroundColor(.secondary)
+                        .textSelection(.enabled)
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}

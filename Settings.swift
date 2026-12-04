@@ -42,6 +42,7 @@ final class SettingsModel: ObservableObject {
     @Published var captureAppAudioOnly = true
     @Published var useWindowTitles = true
     @Published var bookmarkShortcut = true
+    @Published var liveCaptions = false
     @Published var startDebounceSeconds = 10.0
     @Published var stopGraceSeconds = 30.0
     @Published var meetingApps: [EditableApp] = []
@@ -85,6 +86,7 @@ final class SettingsModel: ObservableObject {
         captureAppAudioOnly = config.captureAppAudioOnly
         useWindowTitles = config.useWindowTitles
         bookmarkShortcut = config.bookmarkShortcut
+        liveCaptions = config.liveCaptions
         startDebounceSeconds = config.startDebounceSeconds
         stopGraceSeconds = config.stopGraceSeconds
         let builtInNames = Set(MeetingApp.defaults.map { $0.name })
@@ -286,6 +288,9 @@ struct GeneralTab: View {
             Section {
                 Toggle("Name recordings after the meeting's window title", isOn: $model.useWindowTitles)
                 Toggle("Bookmark shortcut: \(bookmarkShortcutLabel)", isOn: $model.bookmarkShortcut)
+                if #available(macOS 26, *) {
+                    Toggle("Show live captions when a recording starts", isOn: $model.liveCaptions)
+                }
             } header: {
                 Text("During a call")
             } footer: {
