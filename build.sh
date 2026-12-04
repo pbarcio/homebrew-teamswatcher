@@ -4,7 +4,9 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-APP="build/TeamsWatcher.app"
+# ".noindex" keeps Spotlight from listing this build as a second TeamsWatcher.
+BUILD="build.noindex"
+APP="$BUILD/TeamsWatcher.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
@@ -17,7 +19,7 @@ swiftc -O -swift-version 5 \
 cp Info.plist "$APP/Contents/Info.plist"
 
 # App icon: scale AppIcon.png (1024x1024) into an iconset and compile it to .icns.
-ICONSET="build/AppIcon.iconset"
+ICONSET="$BUILD/AppIcon.iconset"
 rm -rf "$ICONSET"
 mkdir -p "$ICONSET"
 for size in 16 32 128 256 512; do
