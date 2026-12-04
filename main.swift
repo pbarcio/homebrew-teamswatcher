@@ -133,6 +133,11 @@ struct Config: Codable {
     var useWindowTitles = true
     /// ⌃⌥B marks the current moment of a recording as important.
     var bookmarkShortcut = true
+    /// Open the Live Captions window when a recording starts (macOS 26+).
+    var liveCaptions = false
+    /// Language spoken, for live captions ("en-US"), and the language to translate into ("" = off).
+    var liveLanguage = "en-US"
+    var liveTranslateTo = ""
     var transcriptsDir = "~/ownscribe"
     var logDir = "~/Library/Logs/TeamsWatcher"
 
@@ -154,6 +159,9 @@ struct Config: Codable {
         if let v = try c.decodeIfPresent(Bool.self, forKey: .notifications) { notifications = v }
         if let v = try c.decodeIfPresent(Bool.self, forKey: .useWindowTitles) { useWindowTitles = v }
         if let v = try c.decodeIfPresent(Bool.self, forKey: .bookmarkShortcut) { bookmarkShortcut = v }
+        if let v = try c.decodeIfPresent(Bool.self, forKey: .liveCaptions) { liveCaptions = v }
+        if let v = try c.decodeIfPresent(String.self, forKey: .liveLanguage) { liveLanguage = v }
+        if let v = try c.decodeIfPresent(String.self, forKey: .liveTranslateTo) { liveTranslateTo = v }
         if let v = try c.decodeIfPresent(String.self, forKey: .transcriptsDir) { transcriptsDir = v }
         if let v = try c.decodeIfPresent(String.self, forKey: .logDir) { logDir = v }
         // Settings from the Teams-only version.
@@ -531,6 +539,8 @@ final class Session {
     var titleVotes: [String: Int] = [:]
     var lastTitleSample = Date.distantPast
     var bookmarks: [Date] = []
+    /// Receives live audio from the helper for Live Captions.
+    var liveServer: LiveAudioServer?
 
     var meetingTitle: String? {
         titleVotes.max { a, b in a.value == b.value ? a.key.count < b.key.count : a.value < b.value }?.key
@@ -587,6 +597,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     /// The menu bar icon shows a bookmark until then, confirming a bookmark.
     var bookmarkFlashUntil = Date.distantPast
     var askWindow: NSWindow?
+    /// LiveCaptionsController (macOS 26+), kept untyped so the app still runs on macOS 14.
+    var liveCaptionsController: AnyObject?
+    var liveCaptionsItem: NSMenuItem!
     var askModel: AskModel?
     var speakersWindow: NSWindow?
     var speakersModel: SpeakersModel?
@@ -711,7 +724,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         bookmarkItem.keyEquivalent = "b"
         bookmarkItem.keyEquivalentModifierMask = [.control, .option]
         bookmarkItem.toolTip = "Mark this moment of the call as important (\(bookmarkShortcutLabel) works in any app)."
-        [startItem, stopItem, bookmarkItem, skipItem, pauseItem].forEach { menu.addItem($0) }
+        liveCaptionsItem = item("Live Captions", #selector(toggleLiveCaptions))
+        liveCaptionsItem.toolTip = "Show what's being said as it's said, optionally translated (on this Mac)."
+        if #unavailable(macOS 26) { liveCaptionsItem.isHidden = true }
+        [startItem, stopItem, bookmarkItem, liveCaptionsItem, skipItem, pauseItem].forEach { menu.addItem($0) }
 
         menu.addItem(.separator())
         saveRecordingItem = item("Save Recording", #selector(toggleSaveRecording))
@@ -900,6 +916,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         env["OWNSCRIBE_RESULT_FILE"] = resultURL.path
         env["OWNSCRIBE_SOURCE_APP"] = appName
         env["OWNSCRIBE_OPTIONS_FILE"] = optionsURL.path
+        var liveServer: LiveAudioServer?
+        if #available(macOS 26, *), let server = LiveAudioServer() {
+            let controller = live
+            server.onAudio = { source, samples in controller.feed(source: source, samples: samples) }
+            env["OWNSCRIBE_LIVE_SOCKET"] = server.path
+            liveServer = server
+        }
         process.environment = env
         let stdinPipe = Pipe() // held open so `script` never sends EOF to ownscribe
         process.standardInput = stdinPipe
@@ -909,6 +932,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         let session = Session(process: process, stdinPipe: stdinPipe, logURL: sessionLog, resultURL: resultURL,
                               optionsURL: optionsURL, automatic: automatic, appName: appName, appOnly: appOnly)
         session.appBundlePrefixes = app?.bundlePrefixes ?? []
+        session.liveServer = liveServer
         session.writeOptions(saveRecording: config.saveRecording, createSummary: config.createSummary)
         process.terminationHandler = { [weak self] proc in
             let status = proc.terminationStatus
@@ -918,12 +942,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         do {
             try process.run()
         } catch {
+            liveServer?.stop()
             log("Failed to launch ownscribe: \(error)")
             notify("TeamsWatcher", "Couldn't launch ownscribe. See the log.")
             return
         }
 
         current = session
+        if #available(macOS 26, *) {
+            live.recordingStarted()
+            if config.liveCaptions { live.show() }
+        }
         sampleMeetingTitle(session)
         log("Started ownscribe (\(automatic ? "auto" : "manual"), \(appName)) args=\(args) log=\(sessionLog.lastPathComponent)")
         notify("Recording \(appName) call",
@@ -945,6 +974,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             kill(scriptPID, SIGINT)
         }
         current = nil
+        endLiveCaptions(session)
         processing.append(session)
         log("Stop requested: \(reason)")
         if skipCurrentCall {
@@ -963,6 +993,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         if current === session {
             // ownscribe stopped by itself (silence timeout or error).
             current = nil
+            endLiveCaptions(session)
             if runtime < 60 {
                 try? FileManager.default.removeItem(at: session.optionsURL)
                 paused = true
@@ -1187,6 +1218,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         speakersWindow = window
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
+    }
+
+    // MARK: Live Captions
+
+    @available(macOS 26, *)
+    var live: LiveCaptionsController {
+        if let controller = liveCaptionsController as? LiveCaptionsController { return controller }
+        let controller = LiveCaptionsController(language: config.liveLanguage, translateTo: config.liveTranslateTo)
+        controller.onSettingsChanged = { [weak self] language, translateTo in
+            guard let self else { return }
+            self.config.liveLanguage = language
+            self.config.liveTranslateTo = translateTo
+            saveConfig(self.config)
+        }
+        liveCaptionsController = controller
+        return controller
+    }
+
+    @objc func toggleLiveCaptions() {
+        guard #available(macOS 26, *) else { return }
+        live.toggle()
+    }
+
+    func endLiveCaptions(_ session: Session) {
+        session.liveServer?.stop()
+        session.liveServer = nil
+        if #available(macOS 26, *), let controller = liveCaptionsController as? LiveCaptionsController {
+            controller.recordingEnded()
+        }
     }
 
     func forgetAllVoices() {
@@ -1471,6 +1531,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         config.captureAppAudioOnly = model.captureAppAudioOnly
         config.useWindowTitles = model.useWindowTitles
         config.bookmarkShortcut = model.bookmarkShortcut
+        config.liveCaptions = model.liveCaptions
         config.startDebounceSeconds = model.startDebounceSeconds
         config.stopGraceSeconds = model.stopGraceSeconds
         config.meetingApps = model.meetingApps.map { $0.app }
