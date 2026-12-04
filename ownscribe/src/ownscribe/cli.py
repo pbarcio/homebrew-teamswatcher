@@ -138,10 +138,12 @@ def cli(
 @click.option("--limit", default=None, type=int, help="Max number of recent meetings to search (--classic only).")
 @click.option("--json", "as_json", is_flag=True, help="Print JSON lines (status, token, answer, sources) for apps.")
 @click.option("--classic", is_flag=True, help="Upstream search: needs summaries, reads whole transcripts.")
+@click.option("--folder", default=None, type=click.Path(exists=True, file_okay=False),
+              help="Ask about this one recording only.")
 @click.pass_context
 def ask(
     ctx: click.Context, question: str, since: str | None, until: str | None, limit: int | None,
-    as_json: bool, classic: bool,
+    as_json: bool, classic: bool, folder: str | None,
 ) -> None:
     """Ask a question across your meetings, answered by the local model with sources.
 
@@ -161,7 +163,7 @@ def ask(
                 date.fromisoformat(value)
             except ValueError:
                 raise click.BadParameter("use YYYY-MM-DD", param_hint=name) from None
-    ctx.exit(run_ask(config, question, since=since, until=until, as_json=as_json))
+    ctx.exit(run_ask(config, question, since=since, until=until, as_json=as_json, folder=folder))
 
 
 @cli.command()

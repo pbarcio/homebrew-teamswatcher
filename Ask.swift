@@ -40,12 +40,20 @@ final class AskModel: ObservableObject {
     @Published var input = ""
     @Published var busy = false
     var ownscribePath = ""
+    /// When set, questions are about this one meeting's folder.
+    var folder: String?
     private var process: Process?
 
     static let examples = [
         "What did we decide in yesterday's meetings?",
         "What was I asked to do last week?",
         "When is the go-live date?",
+    ]
+
+    static let meetingExamples = [
+        "What was decided?",
+        "What was I asked to do?",
+        "What questions were left open?",
     ]
 
     func ask(_ text: String? = nil) {
@@ -78,7 +86,7 @@ final class AskModel: ObservableObject {
 
         let process = Process()
         process.executableURL = URL(fileURLWithPath: ownscribePath)
-        process.arguments = ["ask", "--json", question]
+        process.arguments = ["ask", "--json"] + (folder.map { ["--folder", $0] } ?? []) + [question]
         var env = ProcessInfo.processInfo.environment
         env["PATH"] = shellPath
         env["PYTHONUNBUFFERED"] = "1"
@@ -232,14 +240,19 @@ struct AskIntro: View {
         the first question does (about 21 GB).
         """
 
+    static let meetingBlurb = """
+        Answers come from the local model on this Mac, using only this meeting's transcript and summary.
+        """
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Ask questions across your meeting transcripts.")
+            Text(model.folder == nil ? "Ask questions across your meeting transcripts."
+                                     : "Ask about this meeting.")
                 .font(.headline)
-            Text(Self.blurb)
+            Text(model.folder == nil ? Self.blurb : Self.meetingBlurb)
                 .foregroundColor(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            ForEach(AskModel.examples, id: \.self) { example in
+            ForEach(model.folder == nil ? AskModel.examples : AskModel.meetingExamples, id: \.self) { example in
                 Button(example) { model.ask(example) }
                     .buttonStyle(.link)
             }

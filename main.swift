@@ -597,6 +597,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     /// The menu bar icon shows a bookmark until then, confirming a bookmark.
     var bookmarkFlashUntil = Date.distantPast
     var askWindow: NSWindow?
+    var libraryWindow: NSWindow?
+    var libraryModel: LibraryModel?
     /// LiveCaptionsController (macOS 26+), kept untyped so the app still runs on macOS 14.
     var liveCaptionsController: AnyObject?
     var liveCaptionsItem: NSMenuItem!
@@ -738,6 +740,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         menu.addItem(createSummaryItem)
 
         menu.addItem(.separator())
+        let libraryItem = item("Open TeamsWatcher", #selector(openLibrary))
+        libraryItem.keyEquivalent = "o"
+        libraryItem.toolTip = "All your meetings: summaries, transcripts, action items, speakers and questions."
+        menu.addItem(libraryItem)
         let askItem = item("Ask My Meetings…", #selector(openAsk))
         askItem.toolTip = "Ask questions across your transcripts, answered by the local model."
         menu.addItem(askItem)
@@ -1011,6 +1017,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         try? FileManager.default.removeItem(at: session.resultURL)
         try? FileManager.default.removeItem(at: session.optionsURL)
         log("ownscribe finished with status \(status); results=\(results); log=\(session.logURL.lastPathComponent)")
+        reloadLibraryIfOpen()
 
         // The recording's folder, with its notes file selected (or the next best file).
         let notes = results["notes"] ?? results["summary"] ?? results["transcript"] ?? results["output_dir"]
@@ -1141,6 +1148,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         bookmarkFlashUntil = now.addingTimeInterval(1.5)
         updateUI()
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { [weak self] in self?.updateUI() }
+    }
+
+    // MARK: Meetings window
+
+    @objc func openLibrary() {
+        let model = libraryModel ?? LibraryModel()
+        model.rootPath = expand(config.transcriptsDir)
+        model.ownscribePath = expand(config.ownscribePath)
+        model.openNotes = { [weak self] folder in self?.openNotes(in: folder) }
+        libraryModel = model
+        model.reload()
+        let window = libraryWindow ?? {
+            let w = NSWindow(contentViewController: NSHostingController(rootView: LibraryView(model: model)))
+            w.title = "TeamsWatcher"
+            w.styleMask = [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView]
+            w.isReleasedWhenClosed = false
+            w.setContentSize(NSSize(width: 1080, height: 720))
+            w.setFrameAutosaveName("TeamsWatcherLibrary")
+            if !w.setFrameUsingName("TeamsWatcherLibrary") { w.center() }
+            return w
+        }()
+        libraryWindow = window
+        NSApp.activate()
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    /// Refreshes the meetings window after a recording is processed.
+    func reloadLibraryIfOpen() {
+        if let window = libraryWindow, window.isVisible { libraryModel?.reload() }
     }
 
     // MARK: Ask my meetings

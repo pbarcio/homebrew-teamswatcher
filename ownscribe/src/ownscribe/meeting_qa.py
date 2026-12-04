@@ -456,8 +456,18 @@ def prepare(
     since: str | None = None,
     until: str | None = None,
     today: date | None = None,
+    folder: str | None = None,
 ) -> Prepared:
     meetings = discover_meetings(config.output.resolved_dir)
+    if folder:
+        # One meeting: no dates or "last meeting" filtering, and the whole meeting if nothing matches.
+        target = Path(folder).resolve()
+        meetings = [m for m in meetings if m.folder.resolve() == target]
+        passages = [p for doc in meetings for p in build_passages(doc)]
+        chosen = select_passages(rank_passages(question, passages), token_budget)
+        if len(chosen) < 3:
+            chosen = overview_passages(meetings, token_budget)
+        return Prepared(order_for_prompt(chosen), len(meetings), None)
     date_range = parse_date_range(question, today)
     start = date.fromisoformat(since) if since else (date_range.start if date_range else None)
     end = date.fromisoformat(until) if until else (date_range.end if date_range else None)
@@ -546,6 +556,7 @@ def ask(
     until: str | None = None,
     as_json: bool = False,
     summarizer=None,
+    folder: str | None = None,
 ) -> int:
     """Answer *question* from the meetings in the output folder. Returns an exit status."""
     out = _Output(as_json)
@@ -560,7 +571,7 @@ def ask(
     cap = 16000 if context >= 32768 else 7000
     budget = max(1500, min(cap, context - 2500))
     out.emit("status", message="Searching your meetings…")
-    prepared = prepare(config, question, budget, since=since, until=until)
+    prepared = prepare(config, question, budget, since=since, until=until, folder=folder)
 
     if not prepared.passages:
         if prepared.meetings_searched == 0:
