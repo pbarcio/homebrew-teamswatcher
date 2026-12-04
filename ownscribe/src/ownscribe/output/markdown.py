@@ -12,6 +12,8 @@ _TIME = r"(?:(?P<h>\d{1,2}):)?(?P<m>\d{1,2}):(?P<s>\d{2})"
 _SPEAKER_LINE_RE = re.compile(rf"^\*\*(?P<speaker>[^*]+)\*\*\s+\[{_TIME}\]\s*$")
 _STAMPED_LINE_RE = re.compile(rf"^\[{_TIME}\]\s*(?P<text>.*)$")
 _METADATA_RE = re.compile(r"^\*\*(?:Language|Duration):\*\*")
+# A translation goes on its own quoted line under what was said.
+_TRANSLATION_PREFIX = "> ↳ "
 
 
 def _format_time(seconds: float) -> str:
@@ -50,11 +52,11 @@ def format_transcript(result: TranscriptResult, bookmarks: list[float] | None = 
             current_speaker = seg.speaker
             speaker_label = seg.speaker or "Unknown"
             lines.append(f"\n**{speaker_label}** {timestamp}")
+            lines.append(f"{seg.text.strip()}")
         else:
             lines.append(f"{timestamp} {seg.text.strip()}")
-            continue
-
-        lines.append(f"{seg.text.strip()}")
+        if seg.translation and seg.translation.strip():
+            lines.append(f"{_TRANSLATION_PREFIX}{seg.translation.strip()}")
 
     return "\n".join(lines) + "\n"
 
@@ -78,6 +80,10 @@ def parse_transcript(text: str) -> TranscriptResult | None:
     for raw_line in text.splitlines():
         line = raw_line.strip()
         if not line or line.startswith("# ") or line.startswith("> ★"):
+            continue
+        if line.startswith(_TRANSLATION_PREFIX.strip()):
+            if segments:
+                segments[-1].translation = line.removeprefix(_TRANSLATION_PREFIX.strip()).strip()
             continue
 
         if line.startswith("**Language:**"):

@@ -108,7 +108,7 @@ def annotated_speaker_text(result: TranscriptResult, offsets: list[float], me: s
         return result.speaker_text
     marked = anchors(result.segments, offsets)
     if not result.has_speakers:
-        parts = [("★ " if i in marked else "") + seg.text.strip() for i, seg in enumerate(result.segments)]
+        parts = [("★ " if i in marked else "") + seg.reading_text for i, seg in enumerate(result.segments)]
         body = " ".join(p for p in parts if p.strip("★ "))
     else:
         lines: list[str] = []
@@ -116,7 +116,7 @@ def annotated_speaker_text(result: TranscriptResult, offsets: list[float], me: s
         parts: list[str] = []
         starred = False
         for i, seg in enumerate(result.segments):
-            text = seg.text.strip()
+            text = seg.reading_text
             if not text:
                 continue
             # A bookmark starts a new line so the ★ sits right before what was marked.

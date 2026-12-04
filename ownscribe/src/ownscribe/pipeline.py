@@ -328,6 +328,56 @@ def _suggest_names(summarizer, result, speakers: list) -> None:
             info.suggestion_source = "conversation"
 
 
+_LANGUAGE_NAMES = {
+    "en": "English", "es": "Spanish", "pt": "Portuguese", "fr": "French", "de": "German",
+    "it": "Italian", "nl": "Dutch", "hi": "Hindi", "zh": "Chinese", "ja": "Japanese",
+}
+
+
+def _translate_segments(config: Config, result) -> int:
+    """Adds a translation to every segment spoken in another language than
+    [transcription] translate_to. Uses the local summary model if it's downloaded (never
+    downloads it for this) and never fails the run. Returns how many lines were translated."""
+    target = (config.transcription.translate_to or "").strip().lower()
+    if not target:
+        return 0
+    from ownscribe.transcription.textlang import tag_languages
+
+    tag_languages(result.segments, target)
+    found = list(dict.fromkeys(seg.language for seg in result.segments if seg.language))
+    if len(found) > 1:
+        result.language = ", ".join(found)
+    todo = [seg for seg in result.segments
+            if seg.text.strip() and seg.language and seg.language.lower() != target]
+    if not todo:
+        return 0
+    from ownscribe.summarization import model_is_cached
+
+    if config.summarization.backend == "local" and not model_is_cached(config.summarization.model):
+        return 0
+    try:
+        summarizer = create_summarizer(config)
+    except ImportError:
+        return 0
+    try:
+        if not summarizer.is_available():
+            return 0
+        name = _LANGUAGE_NAMES.get(target, target)
+        click.echo(f"Translating {len(todo)} lines into {name}...")
+        translations = summarizer.translate_lines([seg.text.strip() for seg in todo], name)
+        done = 0
+        for seg, text in zip(todo, translations, strict=False):
+            if text and text.strip().lower() != seg.text.strip().lower():
+                seg.translation = text
+                done += 1
+        return done
+    except Exception:
+        logging.getLogger(__name__).warning("Could not translate the transcript", exc_info=True)
+        return 0
+    finally:
+        summarizer.close()
+
+
 def _title_from_transcript(config: Config, result, speakers: list | None = None, want_title: bool = True) -> str:
     """A title written by the summary model from the transcript, or "".
 
@@ -881,6 +931,8 @@ def _do_transcribe_and_summarize(
         result = _transcribe(config, transcriber, audio_path)
         no_speech = not any(seg.text.strip() for seg in result.segments)
         speakers = [] if no_speech else _split_voices(config, result, audio_path)
+        if not no_speech:
+            _translate_segments(config, result)
         names_suggested = False
         system_silent = config.speakers.mode == "channels" and _system_audio_was_silent(audio_path)
 

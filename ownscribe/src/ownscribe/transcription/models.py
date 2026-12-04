@@ -22,6 +22,12 @@ class Segment:
     speaker: str | None = None
     words: list[Word] = field(default_factory=list)
     language: str | None = None  # set when a recording mixes languages
+    translation: str | None = None  # English (or [transcription] translate_to) for other languages
+
+    @property
+    def reading_text(self) -> str:
+        """The translation when there is one, else what was said: what models should read."""
+        return (self.translation or self.text).strip()
 
 
 @dataclass
@@ -32,7 +38,7 @@ class TranscriptResult:
 
     @property
     def full_text(self) -> str:
-        return " ".join(seg.text.strip() for seg in self.segments)
+        return " ".join(seg.reading_text for seg in self.segments)
 
     @property
     def speaker_text(self) -> str:
@@ -50,7 +56,7 @@ class TranscriptResult:
         parts: list[str] = []
 
         for seg in self.segments:
-            text = seg.text.strip()
+            text = seg.reading_text
             if not text:
                 continue
             if parts and seg.speaker != current_speaker:
