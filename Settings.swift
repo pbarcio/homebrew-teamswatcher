@@ -43,6 +43,8 @@ final class SettingsModel: ObservableObject {
     @Published var useWindowTitles = true
     @Published var bookmarkShortcut = true
     @Published var liveCaptions = false
+    @Published var liveLanguage = "en-US"
+    @Published var liveTranslateTo = ""
     @Published var startDebounceSeconds = 10.0
     @Published var stopGraceSeconds = 30.0
     @Published var meetingApps: [EditableApp] = []
@@ -70,6 +72,11 @@ final class SettingsModel: ObservableObject {
     @Published var writeNotes = true
     @Published var includeTranscript = true
     @Published var titlesFromTranscript = true
+    @Published var actionItems = true
+    @Published var chapters = true
+    @Published var followupEmail = true
+    /// "" picks the summary style from the meeting's name.
+    @Published var summaryTemplate = ""
     @Published var copyMode: CopyMode = .none
     @Published var copyFolder = ""
 
@@ -88,6 +95,8 @@ final class SettingsModel: ObservableObject {
         useWindowTitles = config.useWindowTitles
         bookmarkShortcut = config.bookmarkShortcut
         liveCaptions = config.liveCaptions
+        liveLanguage = config.liveLanguage
+        liveTranslateTo = config.liveTranslateTo
         startDebounceSeconds = config.startDebounceSeconds
         stopGraceSeconds = config.stopGraceSeconds
         let builtInNames = Set(MeetingApp.defaults.map { $0.name })
@@ -121,6 +130,11 @@ final class SettingsModel: ObservableObject {
         writeNotes = values["export.notes"] as? Bool ?? true
         includeTranscript = values["export.include_transcript"] as? Bool ?? true
         titlesFromTranscript = values["export.titles_from_transcript"] as? Bool ?? true
+        actionItems = values["export.action_items"] as? Bool ?? true
+        chapters = values["export.chapters"] as? Bool ?? true
+        followupEmail = values["export.followup_email"] as? Bool ?? true
+        let template = values["summarization.template"] as? String ?? ""
+        summaryTemplate = template == "auto" ? "" : template
 
         let copyTo = (values["export.copy_to"] as? String ?? "").trimmingCharacters(in: .whitespaces)
         switch copyTo.lowercased() {
@@ -209,6 +223,10 @@ final class SettingsModel: ObservableObject {
             "export.include_transcript": includeTranscript,
             "export.copy_to": copyTo,
             "export.titles_from_transcript": titlesFromTranscript,
+            "export.action_items": actionItems,
+            "export.chapters": chapters,
+            "export.followup_email": followupEmail,
+            "summarization.template": summaryTemplate,
         ]
         var changes: [String: Any] = [:]
         for (key, value) in wanted {
@@ -268,14 +286,41 @@ struct GeneralTab: View {
 
     var body: some View {
         Form {
-            Section("For each call") {
-                Toggle("Save recording (keep the audio files)", isOn: $model.saveRecording)
-                Toggle("Create summary", isOn: $model.createSummary)
-                if model.createSummary {
-                    Text("Made by a local AI model (Qwen 3.6), downloaded by setup (about 21 GB). Nothing leaves the Mac.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+            Section {
+                Toggle("Write a summary", isOn: $model.createSummary)
+                Picker("Summary style", selection: $model.summaryTemplate) {
+                    Text("Automatic, from the meeting's name").tag("")
+                    Divider()
+                    ForEach(summaryTemplates, id: \.name) { Text($0.label).tag($0.name) }
+                    if !model.summaryTemplate.isEmpty,
+                       !summaryTemplates.contains(where: { $0.name == model.summaryTemplate }) {
+                        Text(model.summaryTemplate).tag(model.summaryTemplate)
+                    }
                 }
+                .disabled(!model.createSummary || !model.transcriptionLoaded)
+                Toggle("List action items (who, what, by when)", isOn: $model.actionItems)
+                    .disabled(!model.transcriptionLoaded)
+                Toggle("Split the meeting into chapters", isOn: $model.chapters)
+                    .disabled(!model.transcriptionLoaded)
+                Toggle("Draft a follow-up email", isOn: $model.followupEmail)
+                    .disabled(!model.createSummary || !model.transcriptionLoaded)
+            } header: {
+                Text("After each call")
+            } footer: {
+                Text("Written on this Mac by a local AI model (Qwen 3.6). The first call downloads it, about 21 GB; "
+                     + "nothing leaves the Mac. Automatic style uses one-on-one, stand-up, client or project "
+                     + "summaries when the meeting's name says so. The follow-up email is drafted from the summary, "
+                     + "and never sent by itself.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Section {
+                Toggle("Save the recording (keep the audio)", isOn: $model.saveRecording)
+            } footer: {
+                Text("Needed to play back from the transcript and to save audio clips. "
+                     + "When it's off, the audio is deleted once it's transcribed.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
             Section("Recording") {
                 Toggle("Record only the meeting app's audio, plus your mic", isOn: $model.captureAppAudioOnly)
@@ -292,7 +337,14 @@ struct GeneralTab: View {
                 Toggle("Name recordings after the meeting's window title", isOn: $model.useWindowTitles)
                 Toggle("Bookmark shortcut: \(bookmarkShortcutLabel)", isOn: $model.bookmarkShortcut)
                 if #available(macOS 26, *) {
-                    Toggle("Show live captions when a recording starts", isOn: $model.liveCaptions)
+                    Toggle("Show the caption strip when a recording starts", isOn: $model.liveCaptions)
+                    Picker("Live captions language", selection: $model.liveLanguage) {
+                        ForEach(liveLanguages, id: \.id) { Text($0.name).tag($0.id) }
+                    }
+                    Picker("Translate live captions to", selection: $model.liveTranslateTo) {
+                        Text("Don't translate").tag("")
+                        ForEach(liveLanguages, id: \.id) { Text($0.name).tag(liveLanguageCode($0.id)) }
+                    }
                 }
             } header: {
                 Text("During a call")
@@ -489,19 +541,31 @@ struct AdvancedTab: View {
     var openTeamsWatcherFile: () -> Void
     var openTranscriptionFile: () -> Void
     var reload: () -> Void
+    @State private var showFiles = false
 
     var body: some View {
         Form {
             Section {
-                Button("Open TeamsWatcher settings file", action: openTeamsWatcherFile)
-                Button("Open transcription settings file", action: openTranscriptionFile)
-                Button("Reload settings files", action: reload)
+                Button("Open Logs") {
+                    NSWorkspace.shared.open(URL(fileURLWithPath: logDirectory, isDirectory: true))
+                }
             } header: {
-                Text("Settings files")
+                Text("Troubleshooting")
             } footer: {
-                Text("For settings not shown in this window. After editing a file by hand, choose Reload.")
+                Text("Every setting is in this window; you don't need to edit any files. "
+                     + "If something goes wrong, the logs show what happened.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+            }
+            Section {
+                DisclosureGroup("Settings files", isExpanded: $showFiles) {
+                    Button("Open TeamsWatcher settings file", action: openTeamsWatcherFile)
+                    Button("Open transcription settings file", action: openTranscriptionFile)
+                    Button("Reload settings files", action: reload)
+                    Text("Only for support. After editing a file by hand, choose Reload.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
         }
         .formStyle(.grouped)
@@ -528,7 +592,7 @@ struct SettingsView: View {
                 AdvancedTab(openTeamsWatcherFile: openTeamsWatcherFile,
                             openTranscriptionFile: openTranscriptionFile,
                             reload: reload)
-                    .tabItem { Text("Advanced") }
+                    .tabItem { Text("Troubleshooting") }
             }
             .padding([.top, .horizontal])
 
@@ -549,6 +613,6 @@ struct SettingsView: View {
             }
             .padding()
         }
-        .frame(width: 620, height: 580)
+        .frame(width: 640, height: 640)
     }
 }
