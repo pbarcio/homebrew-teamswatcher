@@ -40,16 +40,49 @@ if [[ -d "$BREW_PREFIX/$APP_NAME.app" ]]; then
 else
   MODE="source"
   SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-  SRC_APP="$SRC_DIR/build/$APP_NAME.app"
+  SRC_APP="$SRC_DIR/build.noindex/$APP_NAME.app"
   CONFIG_TEMPLATE="$SRC_DIR/ownscribe-config.toml"
   OWNSCRIBE_SRC="$SRC_DIR/ownscribe"
 fi
 [[ -f "$CONFIG_TEMPLATE" ]] || die "Config template not found at $CONFIG_TEMPLATE"
 [[ -f "$OWNSCRIBE_SRC/pyproject.toml" ]] || die "ownscribe source not found at $OWNSCRIBE_SRC"
 
-# Install to /Applications when we can write there, otherwise ~/Applications (no admin needed).
-if [[ -w /Applications ]]; then APP_DIR="/Applications"; else APP_DIR="$HOME/Applications"; fi
-APP_DEST="$APP_DIR/$APP_NAME.app"
+# One copy of the app only. Update the copy that's already installed, wherever it is;
+# a new install goes to /Applications when we can write there, else ~/Applications
+# (no admin needed). Installing to a different folder than last time is what used to
+# leave two copies, each with its own login item and permissions.
+SYSTEM_APP="/Applications/$APP_NAME.app"
+USER_APP="$HOME/Applications/$APP_NAME.app"
+login_paths="$(osascript -e "tell application \"System Events\" to get the path of every login item whose name is \"$APP_NAME\"" 2>/dev/null || true)"
+if [[ -d "$SYSTEM_APP" && -d "$USER_APP" ]]; then
+  # Both: keep the one that starts at login (the one in use, with its permissions).
+  if [[ "$login_paths" == *"$USER_APP"* || ! -w /Applications ]]; then APP_DEST="$USER_APP"; else APP_DEST="$SYSTEM_APP"; fi
+elif [[ -d "$SYSTEM_APP" && -w /Applications ]]; then
+  APP_DEST="$SYSTEM_APP"
+elif [[ -d "$USER_APP" ]]; then
+  APP_DEST="$USER_APP"
+elif [[ -w /Applications ]]; then
+  APP_DEST="$SYSTEM_APP"
+else
+  APP_DEST="$USER_APP"
+fi
+APP_DIR="$(dirname "$APP_DEST")"
+LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+
+# The executable path of the running TeamsWatcher, if any.
+running_path() {
+  local pid
+  for pid in $(pgrep -x "$APP_NAME" 2>/dev/null); do ps -o comm= -p "$pid" 2>/dev/null; done
+}
+
+quit_app() {
+  if pgrep -x "$APP_NAME" >/dev/null 2>&1; then
+    osascript -e "quit app \"$APP_NAME\"" >/dev/null 2>&1 || pkill -x "$APP_NAME" || true
+    sleep 1
+    pgrep -x "$APP_NAME" >/dev/null 2>&1 && { pkill -x "$APP_NAME" || true; sleep 1; }
+  fi
+  return 0
+}
 
 # ---------------------------------------------------------------------------
 step "Checking this Mac"
@@ -185,21 +218,43 @@ if [[ "$src_hash" == "$installed_hash" ]] && (( ! FORCE_REBUILD )); then
   echo "$APP_NAME is up to date; leaving it alone so your macOS permissions stay granted."
 else
   if [[ "$MODE" == "source" ]]; then "$SRC_DIR/build.sh"; fi
-  if pgrep -x "$APP_NAME" >/dev/null 2>&1; then
-    osascript -e "quit app \"$APP_NAME\"" >/dev/null 2>&1 || pkill -x "$APP_NAME" || true
-    sleep 1
-  fi
+  quit_app
   mkdir -p "$APP_DIR"
   rm -rf "$APP_DEST"
   cp -R "$SRC_APP" "$APP_DEST"
   echo "Installed to $APP_DEST"
   replaced=1
 fi
+
+# Remove any other copy, so Spotlight, Launchpad and Login Items show just one.
+for other in "$SYSTEM_APP" "$USER_APP"; do
+  [[ "$other" == "$APP_DEST" || ! -d "$other" ]] && continue
+  [[ "$(running_path)" == *"$other/"* ]] && quit_app
+  if rm -rf "$other" 2>/dev/null; then
+    "$LSREGISTER" -u "$other" >/dev/null 2>&1 || true
+    echo "Removed the other copy at $other"
+  else
+    warn "There's another copy at $other that needs an administrator to remove. Run: sudo rm -rf \"$other\""
+  fi
+done
+# The copy setup installed from (the build folder or Homebrew's) isn't an app to open.
+"$LSREGISTER" -u "$SRC_APP" >/dev/null 2>&1 || true
+if [[ "$MODE" == "source" && -d "$SRC_DIR/build/$APP_NAME.app" ]]; then
+  "$LSREGISTER" -u "$SRC_DIR/build/$APP_NAME.app" >/dev/null 2>&1 || true
+  rm -rf "$SRC_DIR/build"  # old build folder, before build.noindex
+fi
+"$LSREGISTER" -f "$APP_DEST" >/dev/null 2>&1 || true
+
+# A copy running from somewhere else is replaced by the installed one.
+running="$(running_path)"
+if [[ -n "$running" && "$running" != *"$APP_DEST/"* ]]; then quit_app; fi
 pgrep -x "$APP_NAME" >/dev/null 2>&1 || open "$APP_DEST"
 
 # ---------------------------------------------------------------------------
 step "Adding $APP_NAME to Login Items"
-if osascript -e 'tell application "System Events" to get the name of every login item' 2>/dev/null | grep -q "$APP_NAME"; then
+# Drop login items for any other copy (or a removed one), then add this copy if needed.
+osascript -e "tell application \"System Events\" to delete (every login item whose name is \"$APP_NAME\" and path is not \"$APP_DEST\")" >/dev/null 2>&1 || true
+if osascript -e "tell application \"System Events\" to get the path of every login item whose name is \"$APP_NAME\"" 2>/dev/null | grep -qF "$APP_DEST"; then
   echo "Already a login item."
 elif osascript -e "tell application \"System Events\" to make login item at end with properties {path:\"$APP_DEST\", hidden:true}" >/dev/null 2>&1; then
   echo "Added. It will start automatically when you log in."

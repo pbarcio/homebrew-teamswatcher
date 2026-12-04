@@ -16,7 +16,7 @@ if pgrep -x "$APP_NAME" >/dev/null 2>&1; then
   osascript -e "quit app \"$APP_NAME\"" >/dev/null 2>&1 || pkill -x "$APP_NAME" || true
   sleep 1
 fi
-osascript -e "tell application \"System Events\" to delete login item \"$APP_NAME\"" >/dev/null 2>&1 || true
+osascript -e "tell application \"System Events\" to delete (every login item whose name is \"$APP_NAME\")" >/dev/null 2>&1 || true
 rm -rf "/Applications/$APP_NAME.app" "$HOME/Applications/$APP_NAME.app"
 rm -rf "$HOME/.config/teamswatcher" "$HOME/Library/Logs/TeamsWatcher"
 echo "$APP_NAME removed. You can also remove its entries under Privacy & Security in System Settings."
