@@ -156,3 +156,41 @@ def test_cli_extract_since_picks_recent_recordings(tmp_path):
         assert "Done already" in out.output and "Old call" not in out.output
         bad = runner.invoke(cli, ["actions", "extract", "--since", "last week"])
         assert bad.exit_code != 0
+
+
+def test_empty_model_reply_is_a_failure_not_zero_items():
+    import pytest
+
+    with pytest.raises(RuntimeError):
+        extract_actions(FakeModel(""), _result(), "Pierce")
+    assert extract_actions(FakeModel('{"items": []}'), _result(), "Pierce") == []
+
+
+def test_local_model_retries_transient_decode_failures(monkeypatch):
+    import pytest
+
+    from ownscribe.config import SummarizationConfig
+    from ownscribe.summarization import llama_cpp_summarizer as mod
+
+    class FlakyLlm:
+        def __init__(self, failures):
+            self.failures, self.calls, self.resets = failures, 0, 0
+
+        def create_chat_completion(self, **kwargs):
+            self.calls += 1
+            if self.calls <= self.failures:
+                raise RuntimeError("llama_decode returned -3")
+            return {"choices": [{"message": {"content": '{"items": []}'}}]}
+
+        def reset(self):
+            self.resets += 1
+
+    monkeypatch.setattr(mod.time, "sleep", lambda s: None)
+    summarizer = mod.LlamaCppSummarizer(SummarizationConfig())
+    summarizer._llm = FlakyLlm(2)
+    assert summarizer.chat("s", "u") == '{"items": []}'
+    assert summarizer._llm.calls == 3 and summarizer._llm.resets == 2
+    summarizer._llm = FlakyLlm(5)
+    with pytest.raises(RuntimeError):
+        summarizer._completion(messages=[])
+    summarizer._llm = None

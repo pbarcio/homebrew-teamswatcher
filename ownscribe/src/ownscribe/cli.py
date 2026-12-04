@@ -484,6 +484,7 @@ def actions_extract(
         click.echo("Nothing to do: name recording folders, or use --missing, --days or --since.")
         return
     summarizer = create_summarizer(config)
+    failed: list[str] = []
     try:
         if not summarizer.is_available():
             click.echo("Error: the summary model isn't available.", err=True)
@@ -494,11 +495,19 @@ def actions_extract(
             if result is None:
                 click.echo(f"Skipped (no transcript): {folder.name}")
                 continue
-            items = extract_actions(summarizer, result, config.speakers.me_label, started_at(folder).date())
+            try:
+                items = extract_actions(summarizer, result, config.speakers.me_label, started_at(folder).date())
+            except Exception as exc:  # model failure: leave any existing list alone
+                failed.append(folder.name)
+                click.echo(f"Failed ({exc}): {folder.name}", err=True)
+                continue
             write_actions(folder, items)
             click.echo(f"{len(items)} action item(s): {folder.name}")
     finally:
         summarizer.close()
+    if failed:
+        click.echo(f"{len(failed)} recording(s) failed; run the same command again to retry them.", err=True)
+        raise SystemExit(1)
 
 
 @actions.command("done")
