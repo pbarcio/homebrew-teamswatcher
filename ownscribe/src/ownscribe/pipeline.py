@@ -534,13 +534,15 @@ class RuntimeExtras:
 
     title: str = ""  # the meeting's name, e.g. from the meeting app's window
     bookmarks: list[float] = field(default_factory=list)  # Unix times the user marked
+    notes: list[tuple[float, str]] = field(default_factory=list)  # (Unix time, text) typed during the call
 
 
 def _apply_runtime_options(config: Config) -> RuntimeExtras:
     """Apply choices a launcher may change while recording (OWNSCRIBE_OPTIONS_FILE).
 
     The file is JSON with optional booleans "summarize" and "keep_recording", plus an
-    optional "title" (string) and "bookmarks" (Unix timestamps). It is read once
+    optional "title" (string), "bookmarks" (Unix timestamps) and "notes" (a list of
+    {"at": Unix timestamp, "text": "..."} typed during the call). It is read once
     recording stops, so e.g. TeamsWatcher's menu toggles count for the call in progress.
     """
     extras = RuntimeExtras()
@@ -563,6 +565,13 @@ def _apply_runtime_options(config: Config) -> RuntimeExtras:
         extras.bookmarks = [
             float(v) for v in data["bookmarks"] if isinstance(v, int | float) and not isinstance(v, bool)
         ]
+    if isinstance(data.get("notes"), list):
+        for note in data["notes"]:
+            if not isinstance(note, dict):
+                continue
+            at, text = note.get("at"), note.get("text")
+            if isinstance(at, int | float) and not isinstance(at, bool) and isinstance(text, str) and text.strip():
+                extras.notes.append((float(at), text.strip()))
     return extras
 
 
@@ -686,7 +695,10 @@ def run_pipeline(config: Config) -> None:
 
     recorder.stop()
     extras = _apply_runtime_options(config)
+    from ownscribe.output.bookmarks import Mark
+
     bookmarks = [stamp - start_time for stamp in extras.bookmarks]
+    bookmarks += [Mark(stamp - start_time, text) for stamp, text in extras.notes]
     if getattr(recorder, "silence_timed_out", False):
         click.echo("\n\nRecording auto-stopped after silence timeout.")
     else:

@@ -214,3 +214,33 @@ def test_prepare_for_one_folder(tmp_path):
     folder = tmp_path / "2026-10-13 0930 - Cutover planning"
     prepared = prepare(_config(tmp_path), "what was this about?", 5000, today=TODAY, folder=str(folder))
     assert prepared.passages and {p.meeting.title for p in prepared.passages} == {"Cutover planning"}
+
+
+def test_ask_live_answers_from_the_live_transcript(tmp_path, capsys):
+    from ownscribe.meeting_qa import CATCH_UP_QUESTION, ask_live
+
+    model = FakeModel("They asked you to send the plan by Friday [1:05].")
+    transcript = "[0:10] Them: Hola a todos (→ Hi everyone)\n[1:05] Them: Can you send the plan by Friday?\n"
+    assert ask_live(_config(tmp_path), "", transcript, as_json=True, summarizer=model) == 0
+    events = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert events[-2]["event"] == "answer" and "Friday" in events[-2]["text"]
+    system, prompt = model.prompts[0]
+    assert "right now" in system
+    assert "send the plan by Friday?" in prompt and CATCH_UP_QUESTION in prompt
+
+
+def test_ask_live_with_nothing_captioned_skips_the_model(tmp_path, capsys):
+    from ownscribe.meeting_qa import ask_live
+
+    model = FakeModel("unused")
+    assert ask_live(_config(tmp_path), "what?", "  \n", as_json=True, summarizer=model) == 0
+    assert not model.prompts
+    assert "Nothing has been captioned" in capsys.readouterr().out
+
+
+def test_recent_transcript_keeps_the_end_at_a_line_break():
+    from ownscribe.meeting_qa import recent_transcript
+
+    text = "\n".join(f"[0:{i:02d}] line {i}" for i in range(50))
+    tail = recent_transcript(text, 60)
+    assert tail.startswith("…\n[0:") and tail.endswith("line 49") and len(tail) <= 62

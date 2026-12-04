@@ -158,3 +158,37 @@ def test_pipeline_uses_window_title_and_bookmarks(tmp_path):
     assert "> ★ Bookmark [00:13]" in (final_dir / "Transcript.md").read_text()
     notes = (final_dir / "Notes.md").read_text()
     assert "# Weekly cutover sync" in notes and "## Bookmarks" in notes
+
+
+def test_typed_note_rides_on_the_bookmark():
+    from ownscribe.output.bookmarks import Mark, annotated_speaker_text, format_bookmarks_section
+
+    marks = [Mark(13.0, "  confirm  date with legal "), 32.0]
+    md = format_transcript(_result(), marks)
+    assert "> ★ Bookmark [00:13] — confirm date with legal" in md
+    assert "> ★ Bookmark [00:32]\n" in md
+    assert parse_transcript(md).segments[1].text == "The cutover moves to March 15th."
+    section = format_bookmarks_section(_result(), marks)
+    assert "on Friday. — *confirm date with legal*" in section
+    summary_input = annotated_speaker_text(_result(), marks, "Pierce")
+    assert "★ [note: confirm date with legal] Them: The cutover" in summary_input
+    assert "what Pierce typed" in summary_input
+
+
+def test_clean_offsets_keeps_notes_when_merging():
+    from ownscribe.output.bookmarks import Mark, note_of
+
+    cleaned = clean_offsets([20.0, Mark(21.0, "ask Ana"), Mark(22.0, "budget")])
+    assert cleaned == [20.0]
+    assert note_of(cleaned[0]) == "ask Ana budget"
+
+
+def test_runtime_options_carry_typed_notes(tmp_path, monkeypatch):
+    from ownscribe.config import Config
+    from ownscribe.pipeline import _apply_runtime_options
+
+    options = tmp_path / "options.json"
+    notes = [{"at": 1700000010, "text": " follow up "}, {"at": "x", "text": "bad"}, {"at": 5, "text": " "}, "x"]
+    options.write_text(json.dumps({"notes": notes}))
+    monkeypatch.setenv("OWNSCRIBE_OPTIONS_FILE", str(options))
+    assert _apply_runtime_options(Config()).notes == [(1700000010.0, "follow up")]

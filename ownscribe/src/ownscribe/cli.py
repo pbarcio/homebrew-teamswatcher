@@ -140,16 +140,25 @@ def cli(
 @click.option("--classic", is_flag=True, help="Upstream search: needs summaries, reads whole transcripts.")
 @click.option("--folder", default=None, type=click.Path(exists=True, file_okay=False),
               help="Ask about this one recording only.")
+@click.option("--transcript-file", default=None, type=click.Path(exists=True, dir_okay=False),
+              help="Ask about this live transcript (a call in progress) instead of saved meetings. "
+                   "An empty question catches you up on the last few minutes.")
 @click.pass_context
 def ask(
     ctx: click.Context, question: str, since: str | None, until: str | None, limit: int | None,
-    as_json: bool, classic: bool, folder: str | None,
+    as_json: bool, classic: bool, folder: str | None, transcript_file: str | None,
 ) -> None:
     """Ask a question across your meetings, answered by the local model with sources.
 
     Questions can name a time: "yesterday", "last week", "on Monday", "past 10 days".
     """
     config = ctx.obj["config"]
+    if transcript_file:
+        from ownscribe.meeting_qa import ask_live
+
+        with open(transcript_file, errors="replace") as f:
+            text = f.read()
+        ctx.exit(ask_live(config, question, text, as_json=as_json))
     if classic:
         from ownscribe.search import ask as run_classic
 

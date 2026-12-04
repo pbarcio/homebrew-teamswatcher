@@ -591,27 +591,39 @@ def ask(
         f"meeting{'s' if meetings_used != 1 else ''}…",
     )
 
-    owns_summarizer = summarizer is None
-    if owns_summarizer:
-        from ownscribe.summarization import create_summarizer
-
-        if config.summarization.backend == "local" and not _model_cached(config.summarization.model):
-            out.emit("status", message="Downloading the local model (about 5 GB, first time only)…")
-        try:
-            summarizer = create_summarizer(config)
-        except ImportError as exc:
-            out.emit("error", message=str(exc))
-            return 1
-        if not summarizer.is_available():
-            out.emit("error", message="The local model isn't available. Check the summarization settings.")
-            return 1
-
     system = ANSWER_SYSTEM.format(
         me=config.speakers.me_label or "the user",
         them=config.speakers.them_label or "Them",
         today=f"{date.today():%A %Y-%m-%d}",
     )
     prompt = ANSWER_PROMPT.format(question=question, excerpts=format_excerpts(prepared.passages))
+    answer = _answer(config, out, system, prompt, summarizer)
+    if answer is None:
+        return 1
+
+    numbers = cited_numbers(answer, len(prepared.passages))
+    sources = [source_entry(n, prepared.passages[n - 1]) for n in numbers]
+    out.emit("answer", text=answer or "The model returned no answer.")
+    out.emit("sources", sources=sources)
+    return 0
+
+
+def _answer(config: Config, out: _Output, system: str, prompt: str, summarizer=None) -> str | None:
+    """Streams the local model's answer as "token" events; None (after an "error") on failure."""
+    owns_summarizer = summarizer is None
+    if owns_summarizer:
+        from ownscribe.summarization import create_summarizer
+
+        if config.summarization.backend == "local" and not _model_cached(config.summarization.model):
+            out.emit("status", message="Downloading the local model (first time only)…")
+        try:
+            summarizer = create_summarizer(config)
+        except ImportError as exc:
+            out.emit("error", message=str(exc))
+            return None
+        if not summarizer.is_available():
+            out.emit("error", message="The local model isn't available. Check the summarization settings.")
+            return None
 
     first = True
 
@@ -623,16 +635,63 @@ def ask(
         out.emit("token", text=text)
 
     try:
-        answer = _stream_answer(summarizer, system, prompt, on_token).strip()
+        return _stream_answer(summarizer, system, prompt, on_token).strip()
     except Exception as exc:  # model load or generation failure
         out.emit("error", message=f"The local model failed: {exc}")
-        return 1
+        return None
     finally:
         if owns_summarizer:
             summarizer.close()
 
-    numbers = cited_numbers(answer, len(prepared.passages))
-    sources = [source_entry(n, prepared.passages[n - 1]) for n in numbers]
+
+LIVE_SYSTEM = """You help {me} follow a call that is happening right now, using only the live transcript provided.
+The transcript comes from live captions: "{me}" is {me}'s microphone and "{them}" is everyone else on the call. \
+Captions can have recognition mistakes; read past them. Lines may end with an English translation in (→ ...).
+Answer briefly and directly, in English, in a few sentences or short bullets. Mention the time [m:ss] of the lines \
+you rely on. When the transcript doesn't cover the question, say so in one sentence. Don't comment on the \
+transcript itself."""
+
+LIVE_PROMPT = """Live transcript so far (oldest first, the end is what was just said):
+
+{transcript}
+
+Question: {question}"""
+
+# Asked by "What did I miss?" in TeamsWatcher.
+CATCH_UP_QUESTION = (
+    "Catch me up on the last few minutes: what's being discussed, anything decided, "
+    "and anything I was asked or need to respond to."
+)
+
+
+def recent_transcript(text: str, max_chars: int) -> str:
+    """The end of *text*, cut at a line boundary, at most *max_chars* long."""
+    text = text.strip()
+    if len(text) <= max_chars:
+        return text
+    tail = text[-max_chars:]
+    newline = tail.find("\n")
+    return ("…\n" + tail[newline + 1 :]) if 0 <= newline < len(tail) - 1 else tail
+
+
+def ask_live(config: Config, question: str, transcript: str, as_json: bool = False, summarizer=None) -> int:
+    """Answer *question* from the live transcript of a call in progress. Returns an exit status."""
+    out = _Output(as_json)
+    question = question.strip() or CATCH_UP_QUESTION
+    if not transcript.strip():
+        out.emit("answer", text="Nothing has been captioned yet.", final_only=True)
+        return 0
+    context = config.summarization.context_size or 8192
+    # About 4 characters a token; leave room for the prompt and the answer.
+    max_chars = max(4000, (context - 2500) * 3)
+    out.emit("status", message="Reading the call so far…")
+    me = config.speakers.me_label or "Me"
+    them = config.speakers.them_label or "Them"
+    system = LIVE_SYSTEM.format(me=me, them=them)
+    prompt = LIVE_PROMPT.format(transcript=recent_transcript(transcript, max_chars), question=question)
+    answer = _answer(config, out, system, prompt, summarizer)
+    if answer is None:
+        return 1
     out.emit("answer", text=answer or "The model returned no answer.")
-    out.emit("sources", sources=sources)
+    out.emit("sources", sources=[])
     return 0
