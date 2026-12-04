@@ -9,7 +9,9 @@ from ownscribe.meeting_qa import (
     build_passages,
     cited_numbers,
     discover_meetings,
+    overview_passages,
     parse_date_range,
+    parse_recent,
     prepare,
     rank_passages,
     tokenize,
@@ -133,6 +135,38 @@ def test_prepare_overview_when_question_has_no_search_words(tmp_path):
     _setup(tmp_path)
     prepared = prepare(_config(tmp_path), "what happened yesterday?", 5000, today=TODAY)
     assert prepared.passages and prepared.passages[0].kind == "summary"
+
+
+def test_parse_recent():
+    assert parse_recent("What was the last meeting about?").count == 1
+    assert parse_recent("summarize my latest call").count == 1
+    assert parse_recent("what came up in my last 3 meetings").count == 3
+    assert parse_recent("decisions in the last two calls").count == 2
+    assert parse_recent("recent meetings with the vendor").count == 3
+    assert parse_recent("what did we decide last week?") is None
+    assert parse_recent("the last step of the cutover") is None
+
+
+def test_last_meeting_uses_only_the_newest_recording(tmp_path):
+    _setup(tmp_path)
+    prepared = prepare(_config(tmp_path), "What was the last meeting about?", 5000, today=TODAY)
+    assert {p.meeting.title for p in prepared.passages} == {"Standup"}
+
+
+def test_last_meeting_with_topic_words_searches_within_it(tmp_path):
+    _setup(tmp_path)
+    prepared = prepare(_config(tmp_path), "what about the cutover in the last 2 meetings?", 5000, today=TODAY)
+    assert {p.meeting.title for p in prepared.passages} == {"Vendor sync"}
+
+
+def test_overview_spreads_across_a_long_meeting(tmp_path):
+    lines = [("Them", f"{m:02d}:00", f"Topic number {m} " + "word " * 150) for m in range(40)]
+    _meeting(tmp_path, "2026-10-21 1000 - Long review", lines)
+    doc = discover_meetings(tmp_path)[0]
+    picked = overview_passages([doc], 2000)
+    starts = [p.start for p in picked]
+    assert len(picked) < len(build_passages(doc))
+    assert min(starts) < 300 and max(starts) > 1800  # covers the start and the end
 
 
 def test_cited_numbers():

@@ -232,6 +232,34 @@ def parse_date_range(question: str, today: date | None = None) -> DateRange | No
     return None
 
 
+_COUNT_WORDS = {"two": 2, "three": 3, "four": 4, "five": 5, "couple of": 2, "few": 3}
+_RECENT_RE = re.compile(
+    r"\b(?:last|latest|most recent|previous|newest|recent)\s+"
+    r"(?:(\d{1,2}|two|three|four|five|couple of|few)\s+)?"
+    r"(?:meeting|call|recording|session|sync)s?\b"
+)
+
+
+@dataclass
+class Recent:
+    count: int
+    phrase: str
+
+
+def parse_recent(question: str) -> Recent | None:
+    """'the last meeting', 'my latest call', 'last 3 meetings': the newest N recordings."""
+    m = _RECENT_RE.search(question.lower())
+    if not m:
+        return None
+    raw = m.group(1)
+    if raw is None:
+        plural = m.group(0).endswith("s")
+        count = 3 if plural else 1
+    else:
+        count = int(raw) if raw.isdigit() else _COUNT_WORDS[raw]
+    return Recent(max(1, min(count, 10)), m.group(0))
+
+
 # -- Ranking ----------------------------------------------------------------
 
 
@@ -301,23 +329,40 @@ def select_passages(
     return chosen
 
 
-def overview_passages(meetings: list[MeetingDoc], token_budget: int, limit: int = 6) -> list[Passage]:
-    """For questions without searchable words ("what happened yesterday?"): each meeting's
-    summary if it has one, else the start of its transcript, newest meetings first."""
-    chosen: list[Passage] = []
+def _spread(passages: list[Passage], budget: int) -> list[Passage]:
+    """Passages from start to end of a meeting that fit *budget*: all of them if they fit,
+    else evenly spaced ones, so the whole meeting is represented and not just its opening."""
+    costs = [estimate_tokens(p.text) + 30 for p in passages]
+    if sum(costs) <= budget:
+        return passages
+    average = max(1, sum(costs) // len(costs))
+    keep = max(1, min(len(passages), budget // average))
+    picked: list[Passage] = []
     used = 0
-    per_meeting = max(400, token_budget // max(1, min(limit, len(meetings))))
-    for doc in meetings[:limit]:
-        spent = 0
-        for p in build_passages(doc):
-            cost = estimate_tokens(p.text) + 30
-            if used + cost > token_budget or spent + cost > per_meeting:
-                break
-            chosen.append(p)
-            used += cost
-            spent += cost
-            if p.kind == "summary":
-                break  # a summary covers the whole meeting
+    for i in range(keep):
+        # From the first passage to the last, evenly spaced.
+        j = round(i * (len(passages) - 1) / (keep - 1)) if keep > 1 else 0
+        if used + costs[j] > budget:
+            break
+        picked.append(passages[j])
+        used += costs[j]
+    return picked
+
+
+def overview_passages(meetings: list[MeetingDoc], token_budget: int, limit: int = 6) -> list[Passage]:
+    """For questions without searchable words ("what happened yesterday?", "what was the last
+    meeting about?"): each meeting's summary if it has one, else passages spread across its
+    transcript, newest meetings first."""
+    chosen: list[Passage] = []
+    meetings = meetings[:limit]
+    per_meeting = max(400, token_budget // max(1, len(meetings)))
+    for doc in meetings:
+        passages = build_passages(doc)
+        summary = [p for p in passages if p.kind == "summary"]
+        if summary:
+            chosen.extend(_spread(summary[:1], per_meeting))  # a summary covers the whole meeting
+        else:
+            chosen.extend(_spread(passages, per_meeting))
     return chosen
 
 
@@ -335,6 +380,7 @@ Rules:
 meetings and stop; don't guess.
 - When excerpts from different meetings disagree, prefer the most recent one and say what changed.
 - Refer to meetings by date and title, not by folder names.
+- Don't comment on the excerpts themselves (which one is newer, what they leave out); just answer.
 - Keep it brief. Today is {today}."""
 
 ANSWER_PROMPT = """Question: {question}
@@ -397,6 +443,7 @@ class Prepared:
     passages: list[Passage]  # in prompt order, numbered from 1
     meetings_searched: int
     date_range: DateRange | None
+    recent: Recent | None = None
 
 
 def prepare(
@@ -416,11 +463,18 @@ def prepare(
     if end:
         meetings = [m for m in meetings if m.started.date() <= end]
 
+    recent = parse_recent(question)
+    query = question
+    if recent:
+        meetings = meetings[: recent.count]  # newest first
+        query = query.lower().replace(recent.phrase, " ")
+
     passages = [p for doc in meetings for p in build_passages(doc)]
-    chosen = select_passages(rank_passages(question, passages, date_range), token_budget)
-    if not chosen and (start or end or not tokenize(question)):
+    has_words = bool(tokenize(query.lower().replace(date_range.phrase, " ") if date_range else query))
+    chosen = select_passages(rank_passages(query, passages, date_range), token_budget) if has_words else []
+    if not chosen and (start or end or recent or not has_words):
         chosen = overview_passages(meetings, token_budget)
-    return Prepared(order_for_prompt(chosen), len(meetings), date_range)
+    return Prepared(order_for_prompt(chosen), len(meetings), date_range, recent)
 
 
 class _Output:

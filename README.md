@@ -100,7 +100,7 @@ From Terminal, the equivalent is `brew update && brew upgrade teamswatcher && te
 
 Choose **Ask My Meetings…** from the menu and type a question. TeamsWatcher finds the passages of your transcripts that best match it and has the local model (the same one Create Summary uses) write an answer, citing them as [1], [2] and so on. Under the answer, each source shows the meeting and where in it the passage starts; click it to open that meeting's notes. Nothing leaves your Mac.
 
-- **Name a time to narrow it down:** "today", "yesterday", "this week", "last week", "on Monday", "past 10 days".
+- **Name a time to narrow it down:** "today", "yesterday", "this week", "last week", "on Monday", "past 10 days". "The last meeting", "my latest call" or "my last 3 meetings" means just your most recent recordings.
 - **Use the words that were said.** Matching is by words, so "go-live date" finds the passage where people said "go-live". Names of people help if they were said aloud, or once you've named the speakers in that recording.
 - **Each question stands alone.** It doesn't remember the previous question, so "and what about Friday?" won't work; ask in full.
 - **Speed:** a typical answer takes 10 to 30 seconds on a recent Mac (most of it is the model reading the passages), and it appears as it's written. The first question downloads the model, about 21 GB, unless Create Summary already did.
