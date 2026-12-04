@@ -2,9 +2,11 @@
 
 A Mac menu bar app that records your meetings and turns them into notes, entirely on your Mac.
 
-When a meeting app (Microsoft Teams, Zoom or Webex) opens your microphone, TeamsWatcher starts recording. When the call ends, it transcribes the call with the people labeled, optionally summarizes it, and saves everything in one folder. It uses a bundled fork of [ownscribe](ownscribe/FORK.md). No audio or text is sent to any outside service.
+When a meeting app (Microsoft Teams, Zoom or Webex) opens your microphone, TeamsWatcher starts recording. When the call ends, it transcribes the call with the people labeled, writes the summary, action items and a follow-up email draft, and saves everything in one folder. It uses a bundled fork of [ownscribe](ownscribe/FORK.md). No audio or text is sent to any outside service.
 
 Requires an Apple Silicon Mac with macOS 14.2 or later.
+
+![The TeamsWatcher window: a meeting's summary, open questions and chapters](docs/images/meetings.png)
 
 ## What you get for each call
 
@@ -49,6 +51,8 @@ The title is the meeting's name from the Teams window. Otherwise the local model
 **Cleaning up older recordings:** older versions used folder names like `2026-10-19 1405 - Spec handoff` or `2026-10-19_1405_spec-handoff`, all in one folder, and versions before 0.4 kept notes in a separate `Exports` folder. Choose **Tidy Transcripts Folder…** from the menu to convert them. It shows what will change before doing anything: it renames old folders and moves them into year and month folders, renames their files to Notes.md, Transcript.md and Summary.md, moves each notes file from `Exports` into its recording's folder, and removes empty folders left by failed recordings. It only deletes empty folders and never touches a recording made in the last 10 minutes. From Terminal, the same thing is `ownscribe tidy` to preview and `ownscribe tidy --apply` to make the changes.
 
 ## The menu
+
+![The TeamsWatcher menu during a call](docs/images/menu.png)
 
 | Item | What it does |
 |---|---|
@@ -116,6 +120,11 @@ From Terminal, the equivalent is `brew update && brew upgrade teamswatcher && te
 - **Speakers:** name the voices, same as Name Speakers.
 - **Ask:** questions about just this meeting, answered by the local model.
 
+
+![The transcript with its chapters bar, and the menu for selected lines](docs/images/transcript.png)
+
+![A follow-up email draft](docs/images/followup.png)
+
 ## Ask My Meetings
 
 Choose **Ask My Meetings…** from the menu and type a question. TeamsWatcher finds the passages of your transcripts that best match it and has the local model (the same one Create Summary uses) write an answer, citing them as [1], [2] and so on. Under the answer, each source shows the meeting and where in it the passage starts; click it to open that meeting's notes. Nothing leaves your Mac.
@@ -141,6 +150,8 @@ Your own lines always carry your name. Everyone else comes from the call audio, 
 From Terminal: `ownscribe speakers name "<recording folder>" "Speaker 1=Sarah" "Speaker 2=Dev"`.
 
 ## Live Captions
+
+![A live call in the TeamsWatcher window: captions with translation, a catch-up and notes](docs/images/live.png)
 
 During a call, choose **Live Captions** from the menu, or **Live now** at the top of the TeamsWatcher window's sidebar. The call gets a page of its own: captions as they're said, notes, and questions about the call.
 
@@ -214,7 +225,7 @@ With more than one language on, calls can switch between them at any moment, mid
 
 Everything is set in the app: choose **Settings…** from the menu (or press ⌘, while the menu is open). You never need to edit a file. Changes take effect when you click **Save**. Save Recording and Create Summary also apply to a call that's already being recorded.
 
-![Settings, General tab](docs/images/settings.png)
+![Settings, General tab: everything written after each call, recording and live captions](docs/images/settings.png)
 
 | Tab | What you can change |
 |---|---|
@@ -277,6 +288,7 @@ Tell people when you're transcribing a call, especially clients. Some places and
 | Path | What it is |
 |---|---|
 | `main.swift`, `Settings.swift`, `Ask.swift`, `Speakers.swift`, `LiveCaptions.swift`, `Info.plist`, `build.sh` | The TeamsWatcher menu bar app, its Settings window, the Ask My Meetings, Name Speakers and Live Captions windows |
+| `tools/screenshots/` | The README pictures: drawings of the windows in `screens.html`, rendered to `docs/images/` with `node tools/screenshots/render.js` (needs Playwright) |
 | `AppIcon.png`, `tools/make_icon.py` | The app icon and the script that draws it (`python3 tools/make_icon.py AppIcon.png`, needs Pillow) |
 | `ownscribe/` | The ownscribe fork: transcription, labels, speakers by voice, notes, bookmarks, `ask`, `tidy`. See `ownscribe/FORK.md` for how it differs from upstream. |
 | `ownscribe-config.toml` | Default transcription settings installed by setup |
