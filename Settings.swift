@@ -62,6 +62,7 @@ final class SettingsModel: ObservableObject {
     @Published var english = true
     @Published var spanish = false
     @Published var otherLanguages = ""
+    @Published var translateToEnglish = true
     @Published var model = "large-v3-turbo"
     @Published var vocabulary = ""
     @Published var hotwords = ""
@@ -111,6 +112,7 @@ final class SettingsModel: ObservableObject {
         english = languages.isEmpty || languages.contains("en")
         spanish = languages.contains("es")
         otherLanguages = languages.filter { $0 != "en" && $0 != "es" }.joined(separator: ", ")
+        translateToEnglish = (values["transcription.translate_to"] as? String ?? "en") == "en"
 
         model = values["transcription.model"] as? String ?? "large-v3-turbo"
         vocabulary = values["transcription.initial_prompt"] as? String ?? ""
@@ -196,6 +198,7 @@ final class SettingsModel: ObservableObject {
             "speakers.split_them": splitThem,
             "speakers.remember_voices": rememberVoices,
             "transcription.languages": codes,
+            "transcription.translate_to": translateToEnglish ? "en" : "",
             // One language: fix it, so Whisper never guesses wrong. Several: detect per stretch.
             "transcription.language": codes.count == 1 ? codes[0] : "",
             "transcription.model": model,
@@ -401,6 +404,7 @@ struct TranscriptionTab: View {
                     Toggle("English", isOn: $model.english)
                     Toggle("Spanish", isOn: $model.spanish)
                     TextField("Other languages", text: $model.otherLanguages, prompt: Text("codes, e.g. pt, fr"))
+                    Toggle("Add an English translation under lines in other languages", isOn: $model.translateToEnglish)
                 } header: {
                     Text("Languages spoken in your calls")
                 } footer: {

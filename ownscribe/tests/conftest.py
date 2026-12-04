@@ -31,6 +31,14 @@ def _no_voice_splitting(request, monkeypatch):
         monkeypatch.setattr("ownscribe.pipeline._split_voices", lambda *args, **kwargs: [])
 
 
+@pytest.fixture(autouse=True)
+def _no_local_model_translation(request, monkeypatch):
+    """Keep tests from loading a real local model to translate. Mark a test
+    `real_translation` to opt out."""
+    if "real_translation" not in request.keywords:
+        monkeypatch.setattr("ownscribe.pipeline._translate_segments", lambda *args, **kwargs: 0)
+
+
 @pytest.fixture
 def sample_transcript() -> TranscriptResult:
     """A basic transcript with two segments, no speakers."""

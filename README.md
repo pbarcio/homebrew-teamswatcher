@@ -155,6 +155,13 @@ With more than one language on, calls can switch between them at any moment, mid
 
 - Very short replies like "sí" or "OK" keep the language of the surrounding conversation, unless they're clearly the other one.
 - A switch in the middle of a sentence, with no pause, is transcribed in whichever language most of that stretch was in.
+- **English translations.** Lines spoken in another language get an English translation underneath, written by the local summary model after the call (once it's downloaded), like this:
+  ```
+  [00:09] La fecha de arranque se mueve al 9 de noviembre.
+  > ↳ The start date is moved to November 9.
+  ```
+  Titles, summaries, Name Speakers suggestions and Ask My Meetings read the English. Turn it off in **Settings › Transcription**.
+- **Turn the language on.** If Spanish is spoken but only English is on, Whisper tries to write the Spanish as English and the result is poor. Lines that still come out in Spanish are caught and translated, but checking Spanish gives much better transcripts.
 - The summary is written in English, covering all the languages spoken.
 - Only turn on languages your calls actually use. Each extra language gives Whisper one more option to mistake speech for, especially on short replies.
 - Mixed-language calls need the default GPU (`mlx`) backend.

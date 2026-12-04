@@ -201,6 +201,40 @@ class Summarizer(abc.ABC):
                     names[label] = name
         return names
 
+    def translate_lines(self, lines: list[str], target: str = "English", batch: int = 25) -> list[str | None]:
+        """Each line translated into *target*, or None where the model's reply didn't fit."""
+        import json
+
+        from ownscribe.summarization.prompts import TRANSLATE_PROMPT, TRANSLATE_SYSTEM
+
+        system = TRANSLATE_SYSTEM.format(target=target)
+        out: list[str | None] = []
+        for i in range(0, len(lines), batch):
+            chunk = lines[i : i + batch]
+            numbered = "\n".join(f"{n}. {line}" for n, line in enumerate(chunk, 1))
+            prompt = TRANSLATE_PROMPT.format(count=len(chunk), target=target, lines=numbered)
+            schema = {
+                "type": "object",
+                "properties": {
+                    "translations": {
+                        "type": "array", "items": {"type": "string"},
+                        "minItems": len(chunk), "maxItems": len(chunk),
+                    }
+                },
+                "required": ["translations"],
+            }
+            got: list[str | None] = [None] * len(chunk)
+            try:
+                reply = self.chat(system, prompt, json_mode=True, json_schema=schema)
+                start, end = reply.find("{"), reply.rfind("}")
+                items = json.loads(reply[start : end + 1]).get("translations", []) if end > start >= 0 else []
+                if isinstance(items, list) and len(items) == len(chunk):
+                    got = [t.strip() if isinstance(t, str) and t.strip() else None for t in items]
+            except (ValueError, AttributeError):
+                pass
+            out.extend(got)
+        return out
+
     def generate_title_from_transcript(self, transcript_text: str, max_tokens: int = 6000) -> str:
         """A short meeting title from the start of a transcript (when there is no summary).
 

@@ -123,6 +123,9 @@ def build_passages(doc: MeetingDoc, words_per_passage: int = _PASSAGE_WORDS) -> 
     speaker: str | None = None
     for seg in result.segments:
         text = seg.text.strip()
+        if seg.translation and seg.translation.strip() != text:
+            # Both, so English questions match and the model sees the original wording.
+            text = f"{text} ({seg.translation.strip()})"
         if not text:
             continue
         if start is None:

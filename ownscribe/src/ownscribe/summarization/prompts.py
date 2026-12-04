@@ -226,3 +226,15 @@ SEARCH_ANSWER_PROMPT = """Question: {question}
 {transcripts}
 
 Answer using the format from your instructions (summary, then quoted evidence grouped by meeting)."""
+
+
+TRANSLATE_SYSTEM = (
+    "You translate lines of a work meeting transcript into {target}. Translate each line on its own, "
+    "keeping names, numbers, product and company names as they are. Write natural, plain {target}; "
+    "don't add, explain or summarize. A line already in {target} is copied unchanged."
+)
+
+TRANSLATE_PROMPT = """Translate these {count} numbered lines into {target}.
+Reply with JSON: {{"translations": [...]}} holding exactly {count} strings, in the same order.
+
+{lines}"""

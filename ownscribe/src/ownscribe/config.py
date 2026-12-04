@@ -25,6 +25,7 @@ backend = "whisperx"      # "whisperx" (CPU) or "mlx" (Apple Silicon GPU; needs 
 model = "base"            # whisper model: tiny, base, small, medium, large-v3, large-v3-turbo (mlx)
 language = ""             # empty = auto-detect
 # languages = ["en", "es"]  # calls that switch between these: detect per stretch of speech (mlx backend)
+translate_to = "en"       # lines in other languages get a translation underneath (local summary model); "" = off
 threads = 0               # CPU threads for transcription; 0 = auto-detect from core count
 # initial_prompt = ""     # prime Whisper with context: domain vocab, speaker names, expected phrases
 # hotwords = ""           # comma-separated words to boost recognition (softer hint than initial_prompt)
@@ -91,6 +92,9 @@ class TranscriptionConfig:
     # Two or more codes (e.g. ["en", "es"]): the language is detected separately for each
     # stretch of speech, choosing only among these (mlx backend).
     languages: list[str] = field(default_factory=list)
+    # Lines in any other language get a translation into this one underneath, written by the
+    # local summary model (when it's downloaded). "" turns it off.
+    translate_to: str = "en"
 
     @property
     def mixed_languages(self) -> list[str]:
