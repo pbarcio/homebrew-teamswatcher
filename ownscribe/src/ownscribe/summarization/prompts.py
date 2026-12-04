@@ -126,6 +126,18 @@ TITLE_PROMPT = (
     "\n\n{summary}"
 )
 
+SPEAKER_NAMES_SYSTEM = "You work out who is who in meeting transcripts. You never guess."
+
+SPEAKER_NAMES_PROMPT = (
+    "In this meeting transcript, these speakers are unnamed: {labels}. For each one, give their "
+    "name only if the conversation makes it clear: they introduce themselves (\"this is Sarah\"), "
+    "or someone answers them or hands over to them by name (\"thanks, Mike\", \"Priya, go ahead\") "
+    "and the next line is theirs. Otherwise use null. A name said by a speaker is usually NOT their "
+    "own name. Reply with JSON only, mapping each label to a first name (or full name) or null, "
+    "for example {{\"Speaker 1\": \"Sarah\", \"Speaker 2\": null}}."
+    "\n\n{transcript}"
+)
+
 TRANSCRIPT_TITLE_PROMPT = (
     "Here is the start of a meeting transcript. Write a short, specific title of 3-6 words "
     "that says what the meeting was about, like a calendar entry (for example "

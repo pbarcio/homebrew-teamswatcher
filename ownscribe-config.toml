@@ -24,6 +24,14 @@ hotwords = ""
 mode = "channels"          # your mic is labeled as you, everything from the call as "Them"
 me = ""                    # empty = your macOS account name
 them = "Them"
+# Everyone else on the call is told apart by voice ("Speaker 1", "Speaker 2", ...) with small
+# local models (about 37 MB, downloaded by setup). Name them after the call in TeamsWatcher's
+# "Name Speakers…" window.
+split_them = true
+# Remember the voices you name, so later calls label those people automatically. Voiceprints are
+# biometric data: they're kept only on this Mac (~/.local/share/ownscribe/voices.json), and
+# `ownscribe voices forget "Name"` removes one. Off unless you turn it on in Settings.
+remember_voices = false
 
 [diarization]
 enabled = false            # not needed: [speakers] already separates you from everyone else

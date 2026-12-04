@@ -276,13 +276,68 @@ def _clean_title(title: str) -> str:
     return title if 0 < len(title) <= 80 else ""
 
 
-def _title_from_transcript(config: Config, result) -> str:
+def _split_voices(config: Config, result, audio_path: Path) -> list:
+    """Tell the other people on the call apart by voice; relabels *result* in place.
+
+    Returns the SpeakerInfo list for speakers.json (empty when there's nothing to split,
+    or the speaker models aren't available). Never fails the run.
+    """
+    if config.speakers.mode != "channels" or not config.speakers.split_them:
+        return []
+    from ownscribe.transcription.channels import split_track_paths
+
+    them_track = split_track_paths(audio_path)[1]
+    them_label = config.speakers.them_label
+    if not them_track.exists() or not any(seg.speaker == them_label for seg in result.segments):
+        return []
+    try:
+        from ownscribe.speakers.assign import assign_voices
+        from ownscribe.speakers.diarize import find_voices
+        from ownscribe.speakers.library import VoiceLibrary
+        from ownscribe.speakers.models import ensure_models
+
+        models = ensure_models()
+        voices = find_voices(them_track, models, config.speakers.cluster_threshold)
+        remember = config.speakers.remember_voices
+        return assign_voices(
+            result,
+            voices,
+            them_label,
+            library=VoiceLibrary() if remember else None,
+            keep_embeddings=remember,
+            match_threshold=config.speakers.match_threshold,
+        )
+    except Exception:
+        logging.getLogger(__name__).warning("Could not tell the speakers apart", exc_info=True)
+        return []
+
+
+def _suggest_names(summarizer, result, speakers: list) -> None:
+    """Fill in name suggestions from the conversation for unnamed speakers. Never fails."""
+    unnamed = [s for s in speakers if not s.named and not s.suggestion]
+    if not unnamed:
+        return
+    try:
+        guesses = summarizer.suggest_speaker_names(result.speaker_text, [s.label for s in unnamed])
+    except Exception:
+        logging.getLogger(__name__).warning("Could not suggest speaker names", exc_info=True)
+        return
+    for info in unnamed:
+        if guess := guesses.get(info.label):
+            info.suggestion = guess
+            info.suggestion_source = "conversation"
+
+
+def _title_from_transcript(config: Config, result, speakers: list | None = None, want_title: bool = True) -> str:
     """A title written by the summary model from the transcript, or "".
 
-    Used when the meeting app gave no name and there is no summary. Never downloads a
-    model for this (the first summary or question does that), and never fails the run.
+    Used when the meeting app gave no name and there is no summary. The same model load
+    also suggests names for unnamed *speakers*. Never downloads a model for this (the
+    first summary or question does that), and never fails the run.
     """
-    if not config.export.titles_from_transcript:
+    want_names = bool(speakers) and any(not s.named for s in speakers)
+    want_title = want_title and config.export.titles_from_transcript
+    if not (want_title or want_names):
         return ""
     from ownscribe.summarization import model_is_cached
 
@@ -294,6 +349,10 @@ def _title_from_transcript(config: Config, result) -> str:
         return ""
     try:
         if not summarizer.is_available():
+            return ""
+        if want_names:
+            _suggest_names(summarizer, result, speakers)
+        if not want_title:
             return ""
         click.echo("Writing a title from the transcript...")
         return _clean_title(summarizer.generate_title_from_transcript(result.speaker_text))
@@ -638,6 +697,15 @@ def run_warmup(config: Config) -> None:
     if local_sum:
         click.echo(f"Summarization model ready: {config.summarization.model}")
 
+    if config.speakers.mode == "channels" and config.speakers.split_them:
+        from ownscribe.speakers.models import ensure_models
+
+        try:
+            ensure_models()
+            click.echo("Speaker models ready.")
+        except Exception as exc:
+            click.echo(f"Warning: couldn't download the speaker models ({exc}); they download on first use.", err=True)
+
 
 def run_summary_model_warmup(config: Config) -> None:
     """Download the local summary model, whether or not summaries are turned on: it also
@@ -812,6 +880,8 @@ def _do_transcribe_and_summarize(
 
         result = _transcribe(config, transcriber, audio_path)
         no_speech = not any(seg.text.strip() for seg in result.segments)
+        speakers = [] if no_speech else _split_voices(config, result, audio_path)
+        names_suggested = False
         system_silent = config.speakers.mode == "channels" and _system_audio_was_silent(audio_path)
 
         # Save transcript — silent, no echo
@@ -849,6 +919,8 @@ def _do_transcribe_and_summarize(
                                 "downloading_model",
                             )
                             progress.complete("downloading_model")
+                        _suggest_names(summarizer, result, speakers)
+                        names_suggested = True
                         if bookmarks:
                             from ownscribe.output.bookmarks import annotated_speaker_text
 
@@ -914,9 +986,16 @@ def _do_transcribe_and_summarize(
     # One folder per recording: "2026-10-19 Mon 14.05 – Title", with the notes inside.
     notes_path = None
     if summarize:
-        if not (meeting_title or title or no_speech):
-            title = _title_from_transcript(config, result)
+        need_title = not (meeting_title or title or no_speech)
+        if need_title or (speakers and not names_suggested):
+            title = _title_from_transcript(config, result, speakers, want_title=need_title) or title
         title = meeting_title or title or _default_title()
+    speakers_path = None
+    if speakers:
+        from ownscribe.speakers.assign import write_record
+
+        speakers_path = write_record(out_dir, speakers, config.speakers.me_label, config.speakers.them_label)
+    if summarize:
         out_dir, audio_path = _finalize_folder(config, out_dir, audio_path, title)
         if not no_speech:
             notes_path = _write_notes(config, out_dir, result, summary, title, bookmarks)
@@ -925,11 +1004,17 @@ def _do_transcribe_and_summarize(
     transcript_path = out_dir / transcript_path.name
     summary_path = out_dir / summary_name(ext) if summary is not None else None
 
+    if speakers_path is not None:
+        from ownscribe.speakers.assign import unnamed_count
+
+        speakers_path = out_dir / speakers_path.name
     _write_result_file(
         output_dir=out_dir,
         transcript=transcript_path,
         summary=summary_path,
         notes=notes_path,
+        speakers=speakers_path,
+        unnamed_speakers=str(unnamed_count(speakers)) if speakers else None,
         speech="none" if no_speech else None,
         system_audio="silent" if system_silent else None,
     )

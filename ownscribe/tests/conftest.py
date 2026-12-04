@@ -20,7 +20,15 @@ def _no_local_model_titles(request, monkeypatch):
     """Keep tests from loading a real local model to title a recording, whatever happens
     to be downloaded on this machine. Mark a test `real_titles` to opt out."""
     if "real_titles" not in request.keywords:
-        monkeypatch.setattr("ownscribe.pipeline._title_from_transcript", lambda config, result: "")
+        monkeypatch.setattr("ownscribe.pipeline._title_from_transcript", lambda *args, **kwargs: "")
+
+
+@pytest.fixture(autouse=True)
+def _no_voice_splitting(request, monkeypatch):
+    """Keep tests from downloading and running the speaker models. Mark a test
+    `real_voices` to opt out."""
+    if "real_voices" not in request.keywords:
+        monkeypatch.setattr("ownscribe.pipeline._split_voices", lambda *args, **kwargs: [])
 
 
 @pytest.fixture
