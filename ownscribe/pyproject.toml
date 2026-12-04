@@ -80,4 +80,5 @@ markers = [
     "real_titles: don't stub out titling recordings with the local model",
     "real_voices: don't stub out telling speakers apart",
     "real_translation: don't stub out translating other languages",
+    "real_actions: don't stub out listing action items",
 ]

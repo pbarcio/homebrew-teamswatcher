@@ -39,6 +39,13 @@ def _no_local_model_translation(request, monkeypatch):
         monkeypatch.setattr("ownscribe.pipeline._translate_segments", lambda *args, **kwargs: 0)
 
 
+@pytest.fixture(autouse=True)
+def _no_local_model_actions(request, monkeypatch):
+    """Keep tests from loading a real local model to list action items."""
+    if "real_actions" not in request.keywords:
+        monkeypatch.setattr("ownscribe.pipeline._extract_actions", lambda *args, **kwargs: 0)
+
+
 @pytest.fixture
 def sample_transcript() -> TranscriptResult:
     """A basic transcript with two segments, no speakers."""

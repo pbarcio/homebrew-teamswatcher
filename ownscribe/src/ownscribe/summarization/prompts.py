@@ -238,3 +238,22 @@ TRANSLATE_PROMPT = """Translate these {count} numbered lines into {target}.
 Reply with JSON: {{"translations": [...]}} holding exactly {count} strings, in the same order.
 
 {lines}"""
+
+ACTIONS_SYSTEM = (
+    "You pull action items out of work meeting transcripts for {me}. An action item is a concrete "
+    "task someone agreed to do, was asked to do, or volunteered for. Not decisions, opinions, or "
+    "things already done. In the transcript, \"{me}\" is the person you work for."
+)
+
+ACTIONS_PROMPT = """The meeting was on {date}. Each line starts with [m:ss], the time into the recording.
+
+List the action items as JSON: {{"items": [{{"task": ..., "owner": ..., "due": ..., "due_date": ..., "at": ...}}]}}
+- task: a short imperative sentence ("Send the updated runbook to the vendor").
+- owner: who will do it, with the name or label used in the transcript; null if unclear.
+- due: the deadline as said ("Thursday", "end of month"); null if none.
+- due_date: that deadline as YYYY-MM-DD, worked out from the meeting date; null if none or unsure.
+- at: the [m:ss] time where it was agreed.
+Only include items you are confident about. An empty list is fine.
+
+Transcript:
+{transcript}"""

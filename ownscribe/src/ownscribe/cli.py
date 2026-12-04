@@ -394,6 +394,92 @@ def speakers_name(
 
 
 @cli.group()
+def actions() -> None:
+    """Action items from your meetings (who does what, by when)."""
+
+
+@actions.command("list")
+@click.option("--open", "open_only", is_flag=True, help="Only items not yet done.")
+@click.option("--json", "as_json", is_flag=True, help="Print JSON.")
+@click.pass_context
+def actions_list(ctx: click.Context, open_only: bool, as_json: bool) -> None:
+    """Every meeting's action items, newest meeting first."""
+    import json
+
+    from ownscribe.actions import all_actions
+
+    rows = all_actions(ctx.obj["config"].output.resolved_dir, open_only=open_only)
+    if as_json:
+        click.echo(json.dumps(rows, ensure_ascii=False))
+        return
+    if not rows:
+        click.echo("No action items yet.")
+        return
+    meeting = None
+    for row in rows:
+        if row["folder"] != meeting:
+            meeting = row["folder"]
+            click.echo(f"\n{row['started'].replace('T', ' ')} · {row['meeting']}")
+        box = "[x]" if row["done"] else "[ ]"
+        extra = ", ".join(x for x in (row.get("owner"), row.get("due")) if x)
+        click.echo(f"  {box} {row['text']}" + (f" ({extra})" if extra else ""))
+
+
+@actions.command("extract")
+@click.argument("folders", nargs=-1, type=click.Path(exists=True, file_okay=False))
+@click.option("--missing", is_flag=True, help="Every recording that has no action items list yet.")
+@click.pass_context
+def actions_extract(ctx: click.Context, folders: tuple[str, ...], missing: bool) -> None:
+    """List the action items of older recordings (uses the local summary model)."""
+    from pathlib import Path
+
+    from ownscribe.actions import ACTIONS_FILE, extract_actions, write_actions
+    from ownscribe.output.export import started_at
+    from ownscribe.output.markdown import parse_transcript
+    from ownscribe.output.naming import find_transcript, recording_folders
+    from ownscribe.pipeline import create_summarizer
+
+    config = ctx.obj["config"]
+    targets = [Path(f).resolve() for f in folders]
+    if missing:
+        targets += [f for f, _ in recording_folders(config.output.resolved_dir) if not (f / ACTIONS_FILE).exists()]
+    if not targets:
+        click.echo("Nothing to do: name recording folders, or use --missing.")
+        return
+    summarizer = create_summarizer(config)
+    try:
+        if not summarizer.is_available():
+            click.echo("Error: the summary model isn't available.", err=True)
+            raise SystemExit(1)
+        for folder in targets:
+            transcript = find_transcript(folder, ("md",))
+            result = parse_transcript(transcript.read_text(errors="replace")) if transcript else None
+            if result is None:
+                click.echo(f"Skipped (no transcript): {folder.name}")
+                continue
+            items = extract_actions(summarizer, result, config.speakers.me_label, started_at(folder).date())
+            write_actions(folder, items)
+            click.echo(f"{len(items)} action item(s): {folder.name}")
+    finally:
+        summarizer.close()
+
+
+@actions.command("done")
+@click.argument("folder", type=click.Path(exists=True, file_okay=False))
+@click.argument("item_id")
+@click.option("--undo", is_flag=True, help="Mark it as not done.")
+def actions_done(folder: str, item_id: str, undo: bool) -> None:
+    """Tick off an action item (its id is in actions list --json)."""
+    from pathlib import Path
+
+    from ownscribe.actions import set_done
+
+    if not set_done(Path(folder), item_id, not undo):
+        click.echo(f"Error: no action item {item_id} in {folder}", err=True)
+        raise SystemExit(1)
+
+
+@cli.group()
 def voices() -> None:
     """Remembered voices (kept only on this Mac)."""
 
