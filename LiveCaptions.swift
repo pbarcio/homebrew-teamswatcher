@@ -244,6 +244,8 @@ final class LiveCaptionsModel: ObservableObject {
     @Published var lines: [Line] = []
     /// Words still being recognized, per side (0 you, 1 them).
     @Published var partial: [UInt8: String] = [:]
+    /// Translations of the words still being recognized, refreshed a few times a second.
+    @Published var partialTranslation: [UInt8: String] = [:]
     @Published var status = ""
     @Published var recording = false
     @Published var language: String {
@@ -253,6 +255,8 @@ final class LiveCaptionsModel: ObservableObject {
         didSet {
             if translateTo != oldValue {
                 session = nil
+                partialSession = nil
+                partialTranslation = [:]
                 needsDownload = false
                 onTranslateChange?()
             }
@@ -270,6 +274,14 @@ final class LiveCaptionsModel: ObservableObject {
 
     private var session: TranslationSession?
     private var sessionKey = ""
+    /// A separate session for the in-progress words, so they never queue behind finished lines.
+    private var partialSession: TranslationSession?
+    private var partialKey = ""
+    private var partialInFlight: Set<UInt8> = []
+    private var partialDirty: Set<UInt8> = []
+    private var lastPartialRequest: [UInt8: Date] = [:]
+    /// How often the in-progress words are translated, per side.
+    private let partialInterval: TimeInterval = 0.4
 
     init(language: String, translateTo: String) {
         self.language = language
@@ -283,13 +295,21 @@ final class LiveCaptionsModel: ObservableObject {
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if final {
             partial[source] = nil
+            // Show the last in-progress translation until the finished one replaces it.
+            let interim = partialTranslation.removeValue(forKey: source)
+            partialDirty.remove(source)
             if !clean.isEmpty {
-                lines.append(Line(isMe: source == 0, text: clean))
+                lines.append(Line(isMe: source == 0, text: clean, translation: interim))
                 if lines.count > 1000 { lines.removeFirst(lines.count - 1000) }
                 translate(lines[lines.count - 1].id)
             }
         } else {
             partial[source] = clean.isEmpty ? nil : clean
+            if clean.isEmpty {
+                partialTranslation[source] = nil
+            } else {
+                translatePartial(source)
+            }
         }
         revision += 1
     }
@@ -297,7 +317,52 @@ final class LiveCaptionsModel: ObservableObject {
     func clear() {
         lines = []
         partial = [:]
+        partialTranslation = [:]
         revision += 1
+    }
+
+    private func makeSession() -> TranslationSession {
+        TranslationSession(installedSource: Locale.Language(identifier: sourceCode),
+                           target: Locale.Language(identifier: translateTo))
+    }
+
+    /// Translates the words still being recognized: at most one request per side at a
+    /// time, at most every `partialInterval`, always for the newest words.
+    private func translatePartial(_ source: UInt8) {
+        guard translating, !needsDownload else { return }
+        if partialInFlight.contains(source) {
+            partialDirty.insert(source)
+            return
+        }
+        let wait = partialInterval - Date().timeIntervalSince(lastPartialRequest[source] ?? .distantPast)
+        if wait > 0 {
+            partialInFlight.insert(source)  // reserve the slot while waiting
+            DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
+                self?.partialInFlight.remove(source)
+                self?.translatePartial(source)
+            }
+            return
+        }
+        guard let text = partial[source], !text.isEmpty else { return }
+        let key = "\(sourceCode)>\(translateTo)"
+        if partialSession == nil || partialKey != key {
+            partialSession = makeSession()
+            partialKey = key
+        }
+        guard let session = partialSession else { return }
+        partialInFlight.insert(source)
+        partialDirty.remove(source)
+        lastPartialRequest[source] = Date()
+        Task { @MainActor in
+            let response = try? await session.translate(text)
+            partialInFlight.remove(source)
+            // Only while that side is still mid-sentence; a finished line has its own.
+            if let response, partial[source] != nil {
+                partialTranslation[source] = response.targetText
+                revision += 1
+            }
+            if partialDirty.contains(source) { translatePartial(source) }
+        }
     }
 
     private func translate(_ id: UUID) {
@@ -306,7 +371,8 @@ final class LiveCaptionsModel: ObservableObject {
         let target = Locale.Language(identifier: translateTo)
         let key = "\(sourceCode)>\(translateTo)"
         if session == nil || sessionKey != key {
-            session = TranslationSession(installedSource: source, target: target)
+            session = makeSession()
+            partialSession = nil
             sessionKey = key
         }
         guard let session else { return }
@@ -341,6 +407,7 @@ final class LiveCaptionsModel: ObservableObject {
         downloadConfig = nil
         needsDownload = false
         session = nil
+        partialSession = nil
         status = ""
         // Translate what's already on screen.
         for line in lines.suffix(30) where line.translation == nil { translate(line.id) }
@@ -477,6 +544,7 @@ final class LiveCaptionsController: NSObject, NSWindowDelegate {
 struct LiveCaptionsView: View {
     @ObservedObject var model: LiveCaptionsModel
     @AppStorage("liveCaptionsTextSize") private var textSize = 15.0
+    @AppStorage("liveCaptionsTranslationFirst") private var translationFirst = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -490,6 +558,11 @@ struct LiveCaptionsView: View {
                     ForEach(liveLanguages, id: \.id) { Text($0.name).tag(liveLanguageCode($0.id)) }
                 }
                 .fixedSize()
+                if model.translating {
+                    Toggle("English first", isOn: $translationFirst)
+                        .toggleStyle(.checkbox)
+                        .help("Show the translation in large type, with what was said under it")
+                }
                 Spacer()
                 Button { textSize = max(11, textSize - 2) } label: { Image(systemName: "textformat.size.smaller") }
                     .help("Smaller text")
@@ -513,7 +586,8 @@ struct LiveCaptionsView: View {
                             row(isMe: line.isMe, text: line.text, translation: line.translation, live: false)
                         }
                         ForEach(model.partial.keys.sorted(), id: \.self) { source in
-                            row(isMe: source == 0, text: model.partial[source] ?? "", translation: nil, live: true)
+                            row(isMe: source == 0, text: model.partial[source] ?? "",
+                                translation: model.partialTranslation[source], live: true)
                         }
                         Color.clear.frame(height: 1).id("bottom")
                     }
@@ -565,16 +639,27 @@ struct LiveCaptionsView: View {
                 .foregroundColor(isMe ? .accentColor : .orange)
                 .frame(width: textSize * 3.6, alignment: .trailing)
             VStack(alignment: .leading, spacing: 2) {
-                Text(text)
-                    .font(.system(size: textSize))
-                    .foregroundColor(live ? .secondary : .primary)
-                    .textSelection(.enabled)
-                if let translation {
+                if translationFirst, let translation {
                     Text(translation)
-                        .font(.system(size: textSize * 0.9))
-                        .italic()
+                        .font(.system(size: textSize))
+                        .foregroundColor(live ? .secondary : .primary)
+                        .textSelection(.enabled)
+                    Text(text)
+                        .font(.system(size: textSize * 0.8))
                         .foregroundColor(.secondary)
                         .textSelection(.enabled)
+                } else {
+                    Text(text)
+                        .font(.system(size: textSize))
+                        .foregroundColor(live ? .secondary : .primary)
+                        .textSelection(.enabled)
+                    if let translation {
+                        Text(translation)
+                            .font(.system(size: textSize * 0.9))
+                            .italic()
+                            .foregroundColor(.secondary)
+                            .textSelection(.enabled)
+                    }
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
