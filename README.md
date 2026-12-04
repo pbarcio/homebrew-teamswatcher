@@ -20,7 +20,7 @@ Requires an Apple Silicon Mac with macOS 14.2 or later.
 
 Two options are in the menu (a checkmark shows when they're on):
 
-- **Create Summary (on by default):** after each call, the local AI model (Qwen 3.6 35B-A3B) writes the summary, with key points, decisions and open questions, plus the action items, chapters and a follow-up email draft. The first call downloads the model, about 21 GB, so it takes longer. It needs about 24 GB of free memory while it runs and is freed again when it's done. Updating from a version where this was off turns it on once; turn it off from the menu if you don't want it.
+- **Create Summary (on by default):** after each call, the local AI model (Qwen 3.6 35B-A3B) writes the summary, with key points, decisions and open questions, plus the action items, chapters and a follow-up email draft. The first call downloads the model, about 21 GB, so it takes longer. It needs about 24 GB of free memory while it runs and is freed again when it's done. Updating from a version where this was off turns it on once; turn it off from the menu, and choose which of these you want in **Settings**.
 - **Save Recording (off by default):** keep the audio files. When it's off, audio is deleted once it's transcribed. Audio clips need it on.
 
 Both are remembered between calls. Changing one during a call applies to that call, as long as you change it before the call ends.
@@ -212,22 +212,26 @@ With more than one language on, calls can switch between them at any moment, mid
 
 ## Settings
 
-Choose **Settings…** from the menu (or press ⌘, while the menu is open). Changes take effect when you click **Save**. Save Recording and Create Summary also apply to a call that's already being recorded.
+Everything is set in the app: choose **Settings…** from the menu (or press ⌘, while the menu is open). You never need to edit a file. Changes take effect when you click **Save**. Save Recording and Create Summary also apply to a call that's already being recorded.
+
+![Settings, General tab](docs/images/settings.png)
 
 | Tab | What you can change |
 |---|---|
-| **General** | Save Recording and Create Summary; naming recordings after the meeting's window title; the ⌃⌥B bookmark shortcut; showing live captions when a recording starts; record only the meeting app's audio or everything the Mac plays; how long the mic must be in use before recording starts (10 s) and released before it stops (30 s); notifications |
+| **General** | **After each call:** write a summary, its style (automatic from the meeting's name, or always general, one-on-one, stand-up, client, project or brief bullets), action items, chapters, and a follow-up email draft. Save the recording. Naming recordings after the meeting's window title; the ⌃⌥B bookmark shortcut; the caption strip, live captions language and translation; record only the meeting app's audio or everything the Mac plays; how long the mic must be in use before recording starts (10 s) and released before it stops (30 s); notifications |
 | **Meeting Apps** | Which apps start a recording; add or remove other apps |
 | **Transcription** | Your name and the label for everyone else; telling the other people apart by voice, remembering voices and forgetting them; the languages spoken in your calls; the Whisper model; vocabulary hints such as product, system and client names |
 | **Notes** | The recordings folder; titles written from the transcript; whether to write a notes file and include the transcript in it; an extra copy of each notes file in your work OneDrive or another folder |
-| **Advanced** | Open the settings files, for settings not shown in the window, and reload them after editing by hand |
+| **Troubleshooting** | Open the logs. The settings files are tucked away here too, for support only |
 
-The settings are stored in two files:
+<details>
+<summary>Where the settings are stored (for support)</summary>
 
-- `~/.config/teamswatcher/config.json`: recording, meeting apps and notifications.
-- `~/.config/ownscribe/config.toml`: transcription and notes. Saving from the window changes only the lines for the settings you changed and keeps the file's comments. Updates never overwrite your changes to this file. If a later release changes its defaults, they're saved alongside as `config.toml.new` for you to merge. One exception: if the file still names the old default summary model (Llama 3.1 8B), setup switches it to the new one (Qwen 3.6 35B-A3B) and keeps a backup.
+- `~/.config/teamswatcher/config.json`: recording, meeting apps, live captions and notifications.
+- `~/.config/ownscribe/config.toml`: transcription, notes and what's written after each call. Saving from the window changes only the lines for the settings you changed and keeps the file's comments. Updates never overwrite your changes to this file. If a later release changes its defaults, they're saved alongside as `config.toml.new`. One exception: if the file still names the old default summary model (Llama 3.1 8B), setup switches it to the new one (Qwen 3.6 35B-A3B) and keeps a backup.
 
-A few settings exist only in the files, such as `extraArgs` (extra ownscribe flags) in `config.json`, and `backend = "whisperx"` (CPU instead of GPU, one language per recording) in `config.toml`.
+A few developer options exist only in the files, such as `extraArgs` (extra ownscribe flags) in `config.json`, and `backend = "whisperx"` (CPU instead of GPU) in `config.toml`.
+</details>
 
 ## Troubleshooting
 

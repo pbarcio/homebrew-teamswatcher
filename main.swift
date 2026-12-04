@@ -746,7 +746,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         saveRecordingItem = item("Save Recording", #selector(toggleSaveRecording))
         createSummaryItem = item("Create Summary", #selector(toggleCreateSummary))
         saveRecordingItem.toolTip = "Keep the audio files after transcription."
-        createSummaryItem.toolTip = "Summarize each call with the local model (setup downloads it, about 21 GB)."
+        createSummaryItem.toolTip = "After each call, write the summary, action items, chapters and follow-up email "
+            + "with the local model. Choose which in Settings."
         menu.addItem(saveRecordingItem)
         menu.addItem(createSummaryItem)
 
@@ -1624,6 +1625,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         config.useWindowTitles = model.useWindowTitles
         config.bookmarkShortcut = model.bookmarkShortcut
         config.liveCaptions = model.liveCaptions
+        config.liveLanguage = model.liveLanguage
+        config.liveTranslateTo = model.liveTranslateTo
+        if #available(macOS 26, *), let controller = liveCaptionsController as? LiveCaptionsController {
+            if controller.model.language != model.liveLanguage { controller.model.language = model.liveLanguage }
+            if controller.model.translateTo != model.liveTranslateTo { controller.model.translateTo = model.liveTranslateTo }
+        }
         config.startDebounceSeconds = model.startDebounceSeconds
         config.stopGraceSeconds = model.stopGraceSeconds
         config.meetingApps = model.meetingApps.map { $0.app }
