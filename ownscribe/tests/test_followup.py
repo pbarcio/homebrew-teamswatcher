@@ -324,6 +324,7 @@ def test_no_followup_without_summary_or_when_off(tmp_path, monkeypatch):
     monkeypatch.setattr(pipeline, "create_summarizer", lambda config: called.append(1))
     config = Config()
     config.export.action_items = False
+    config.export.chapters = False
     assert pipeline._extract_actions(config, TranscriptResult(segments=[]), tmp_path, summary=None) == 0
     config.export.followup_email = False
     assert pipeline._extract_actions(config, TranscriptResult(segments=[]), tmp_path, summary="x") == 0

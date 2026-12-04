@@ -359,6 +359,24 @@ FOLLOWUP_STYLES = {
 }
 
 
+CHAPTERS_SYSTEM = (
+    "You split work meeting transcripts into chapters: the stretches where one topic was discussed. "
+    "You only use what the transcript says."
+)
+
+CHAPTERS_PROMPT = """Split this meeting into chapters, in order.
+
+Rules:
+- One chapter per topic, usually 3 to 10 for an hour. A short call can have just 1 or 2.
+- "start": the [m:ss] time of the line where the topic begins, copied from the transcript.
+- "title": 2 to 6 words naming the topic, like "Q3 budget" or "Launch date slip". No numbering.
+- "gist": one short sentence on what was said or decided.
+- The first chapter starts at the first line.
+
+Transcript:
+{transcript}"""
+
+
 # --- Search prompts ---
 
 SEARCH_FIND_SYSTEM = (

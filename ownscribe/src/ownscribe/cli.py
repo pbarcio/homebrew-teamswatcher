@@ -335,6 +335,81 @@ def followup_cmd(ctx: click.Context, folder: str, style: str, as_json: bool) -> 
         click.echo(followup.to_markdown())
 
 
+@cli.command("chapters")
+@click.argument("folder", type=click.Path(exists=True, file_okay=False))
+@click.option("--json", "as_json", is_flag=True, help="Print JSON (for apps).")
+@click.pass_context
+def chapters_cmd(ctx: click.Context, folder: str, as_json: bool) -> None:
+    """Split a recording into chapters (topics and where each starts), saved as chapters.json."""
+    from dataclasses import asdict
+
+    from ownscribe.chapters import extract_chapters, write_chapters
+    from ownscribe.output.markdown import parse_transcript
+    from ownscribe.output.naming import find_transcript
+    from ownscribe.summarization import create_summarizer, model_is_cached
+
+    config = ctx.obj["config"]
+    path = Path(folder)
+    transcript_path = find_transcript(path, ("md",))
+    result = parse_transcript(transcript_path.read_text()) if transcript_path else None
+    if result is None:
+        raise click.ClickException("This recording has no transcript.")
+    if config.summarization.backend == "local" and not model_is_cached(config.summarization.model):
+        raise click.ClickException("The summary model isn't downloaded yet. Run: ownscribe warmup --summary-model")
+    summarizer = create_summarizer(config)
+    try:
+        chapters = extract_chapters(summarizer, result)
+    finally:
+        summarizer.close()
+    if not chapters:
+        raise click.ClickException("The local model found no chapters.")
+    write_chapters(path, chapters)
+    if as_json:
+        click.echo(json.dumps({"chapters": [asdict(c) for c in chapters]}))
+    else:
+        from ownscribe.actions import _clock
+
+        for chapter in chapters:
+            click.echo(f"{_clock(chapter.start):>7}  {chapter.title}" + (f" — {chapter.gist}" if chapter.gist else ""))
+
+
+def _seconds(value: str) -> float:
+    from ownscribe.actions import _parse_clock
+
+    try:
+        return float(value)
+    except ValueError:
+        pass
+    seconds = _parse_clock(value)
+    if seconds is None:
+        raise click.BadParameter(f"{value!r} is not a time (seconds, m:ss or h:mm:ss).")
+    return seconds
+
+
+@cli.command("cut")
+@click.argument("folder", type=click.Path(exists=True, file_okay=False))
+@click.argument("start")
+@click.argument("end")
+@click.option("--keep-audio", is_flag=True, help="Leave the audio as it is.")
+@click.option("--json", "as_json", is_flag=True, help="Print JSON (for apps).")
+def cut_cmd(folder: str, start: str, end: str, keep_audio: bool, as_json: bool) -> None:
+    """Remove what was said from START to END (seconds or m:ss) from a recording's transcript,
+    and silence the audio there."""
+    from ownscribe.transcript_edit import cut_range
+
+    try:
+        changed = cut_range(Path(folder), _seconds(start), _seconds(end), audio=not keep_audio)
+    except ValueError as exc:
+        raise click.ClickException(str(exc)) from None
+    if as_json:
+        click.echo(json.dumps(changed))
+    elif not changed["removed"] and not changed["audio_silenced"]:
+        click.echo("Nothing was said in that stretch.")
+    else:
+        click.echo(f"Removed {changed['removed']} line(s)" + (" and silenced the audio." if changed["audio_silenced"]
+                                                                else "."))
+
+
 @cli.command()
 @click.argument("directory", type=click.Path(exists=True, file_okay=False))
 @click.option("--model", default=None, help="Whisper model size (tiny, base, small, medium, large-v3).")

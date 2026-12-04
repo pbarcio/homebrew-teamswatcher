@@ -35,6 +35,7 @@ EDITABLE: dict[str, type] = {
     "export.titles_from_transcript": bool,
     "export.action_items": bool,
     "export.followup_email": bool,
+    "export.chapters": bool,
     "summarization.template": str,
 }
 

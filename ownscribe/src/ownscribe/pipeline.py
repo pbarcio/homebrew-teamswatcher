@@ -384,9 +384,10 @@ def _extract_actions(
 ) -> int:
     """Writes the meeting's action items to actions.json with the summary model, if it's
     downloaded, and with a *summary*, drafts the follow-up email (Follow-up.md) in the same
-    session. Never downloads the model for this and never fails the run. Returns the count."""
+    session, then the chapters (chapters.json). Never downloads the model for this and never
+    fails the run. Returns the count."""
     want_followup = bool(config.export.followup_email and summary and summary.strip())
-    if not config.export.action_items and not want_followup:
+    if not config.export.action_items and not want_followup and not config.export.chapters:
         return 0
     from ownscribe.summarization import model_is_cached
 
@@ -416,12 +417,27 @@ def _extract_actions(
                 logging.getLogger(__name__).warning("Could not list action items", exc_info=True)
         if want_followup:
             _draft_followup(config, summarizer, out_dir, summary, title, speakers, items)
+        if config.export.chapters:
+            _write_chapters(summarizer, result, out_dir)
         return len(items)
     except Exception:
         logging.getLogger(__name__).warning("Could not list action items", exc_info=True)
         return 0
     finally:
         summarizer.close()
+
+
+def _write_chapters(summarizer, result, out_dir: Path) -> None:
+    """chapters.json: the meeting's topics and where each starts. Never fails the run."""
+    from ownscribe.chapters import extract_chapters, write_chapters
+
+    try:
+        click.echo("Finding the chapters...")
+        chapters = extract_chapters(summarizer, result)
+        if chapters:
+            write_chapters(out_dir, chapters)
+    except Exception:
+        logging.getLogger(__name__).warning("Could not find the chapters", exc_info=True)
 
 
 def _draft_followup(config: Config, summarizer, out_dir: Path, summary: str, title: str,
