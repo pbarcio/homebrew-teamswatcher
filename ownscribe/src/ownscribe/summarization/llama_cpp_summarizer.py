@@ -96,6 +96,28 @@ def _suppress_stderr():
         os.close(old_fd)
 
 
+def _disable_thinking(llm) -> None:
+    """Ask models with a thinking mode (Qwen 3.x and others) to answer directly.
+
+    Their chat templates read an `enable_thinking` variable; templates without one ignore
+    it. Without this, a model can spend its whole answer budget on hidden reasoning and
+    return an empty summary. llama-cpp-python's create_chat_completion has no way to pass
+    template variables, but the chat handler it uses forwards extra keywords to the
+    template, so wrap that handler.
+    """
+    if getattr(llm, "chat_handler", None) is not None:
+        return
+    handler = getattr(llm, "_chat_handlers", {}).get(getattr(llm, "chat_format", None))
+    if handler is None:
+        return
+
+    def no_thinking(**kwargs):
+        kwargs.setdefault("enable_thinking", False)
+        return handler(**kwargs)
+
+    llm.chat_handler = no_thinking
+
+
 class LlamaCppSummarizer(Summarizer):
     """Summarizes transcripts using a local GGUF model via llama-cpp-python."""
 
@@ -141,6 +163,7 @@ class LlamaCppSummarizer(Summarizer):
                 n_gpu_layers=-1,  # auto: offloads to Metal/CUDA when available, falls back to CPU
                 verbose=False,
             )
+        _disable_thinking(self._llm)
         return self._llm
 
     def count_tokens(self, text: str) -> int:

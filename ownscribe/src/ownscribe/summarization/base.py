@@ -31,6 +31,7 @@ DEFAULT_CONTEXT_SIZE = 8192
 # free or the model runs out of room mid-sentence.
 _COMPLETION_RESERVE = 1024
 _MIN_COMPLETION_RESERVE = 256
+_LARGE_COMPLETION_RESERVE = 3072
 
 
 def estimate_tokens(text: str) -> int:
@@ -88,8 +89,10 @@ class Summarizer(abc.ABC):
         return estimate_tokens(text)
 
     def completion_reserve(self) -> int:
-        """Tokens kept free for the model's own output."""
-        return min(_COMPLETION_RESERVE, max(_MIN_COMPLETION_RESERVE, self.context_size // 4))
+        """Tokens kept free for the model's own output. Large windows get more room, so a
+        detailed summary of a long meeting isn't cut short."""
+        small = min(_COMPLETION_RESERVE, max(_MIN_COMPLETION_RESERVE, self.context_size // 4))
+        return max(small, min(_LARGE_COMPLETION_RESERVE, self.context_size // 16))
 
     def _input_budget(self, system_prompt: str, prompt_template: str) -> int:
         """Tokens left for transcript text once scaffolding and headroom are paid for."""

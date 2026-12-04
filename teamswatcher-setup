@@ -149,6 +149,10 @@ cp "$CONFIG_TEMPLATE" "$last_template"
 # ---------------------------------------------------------------------------
 step "Downloading models (quick if they're already cached)"
 ownscribe warmup --language en
+# The summary model (about 21 GB the first time) also titles recordings and answers
+# Ask My Meetings. Not fatal: it downloads on first use otherwise.
+ownscribe warmup --summary-model \
+  || warn "Couldn't download the summary model now; it downloads the first time a summary or question needs it."
 
 # ---------------------------------------------------------------------------
 step "Installing $APP_NAME"

@@ -212,15 +212,27 @@ def transcribe(
     default=None,
     help="Override diarization warmup (defaults to config setting).",
 )
+@click.option(
+    "--summary-model",
+    "summary_model_only",
+    is_flag=True,
+    help="Only download the local summary model (used for summaries, titles and `ask`).",
+)
 @click.pass_context
 def warmup(
     ctx: click.Context,
     model: str | None,
     language: str | None,
     with_diarization: bool | None,
+    summary_model_only: bool,
 ) -> None:
     """Prefetch WhisperX/pyannote models to avoid first-run stalls."""
     config = ctx.obj["config"]
+    if summary_model_only:
+        from ownscribe.pipeline import run_summary_model_warmup
+
+        run_summary_model_warmup(config)
+        return
     if model:
         config.transcription.model = model
     if language:
