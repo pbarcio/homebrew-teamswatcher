@@ -334,6 +334,113 @@ def settings_set(changes_json: str) -> None:
     click.echo(f"Saved {CONFIG_PATH}")
 
 
+@cli.group()
+def speakers() -> None:
+    """See and name the other people in a recording."""
+
+
+@speakers.command("name")
+@click.argument("folder", type=click.Path(exists=True, file_okay=False))
+@click.argument("names", nargs=-1, required=True)
+@click.option(
+    "--remember/--no-remember",
+    default=None,
+    help="Save the named voices so later calls recognize them (default: the remember_voices setting).",
+)
+@click.option("--json", "as_json", is_flag=True, help="Print the result as JSON.")
+@click.pass_context
+def speakers_name(
+    ctx: click.Context, folder: str, names: tuple[str, ...], remember: bool | None, as_json: bool
+) -> None:
+    """Rename speakers in a recording: ownscribe speakers name FOLDER "Speaker 1=Sarah" "Speaker 2=Mike".
+
+    Updates the transcript, notes, summary and the notes copy (if any). Giving two
+    speakers the same name makes them one speaker.
+    """
+    import json
+    from pathlib import Path
+
+    from ownscribe.output.export import resolve_export_dir
+    from ownscribe.speakers.rename import notes_copy_path, rename_speakers
+
+    config = ctx.obj["config"]
+    mapping: dict[str, str] = {}
+    for item in names:
+        old, sep, new = item.partition("=")
+        if not sep or not old.strip():
+            click.echo(f'Error: "{item}" should look like "Speaker 1=Sarah".', err=True)
+            raise SystemExit(2)
+        mapping[old.strip()] = new.strip()
+    if remember is None:
+        remember = config.speakers.remember_voices
+    folder_path = Path(folder).resolve()
+    copy = notes_copy_path(resolve_export_dir(config.export.copy_target), folder_path)
+    result = rename_speakers(folder_path, mapping, remember=remember, extra_notes=[copy] if copy else [])
+    if as_json:
+        click.echo(json.dumps({
+            "changed": [str(p) for p in result.changed_files],
+            "remembered": result.remembered,
+            "problems": result.problems,
+        }))
+    else:
+        for path in result.changed_files:
+            click.echo(f"Updated {path}")
+        if result.remembered:
+            click.echo("Remembered: " + ", ".join(result.remembered))
+        for problem in result.problems:
+            click.echo(f"Warning: {problem}", err=True)
+    if result.problems:
+        raise SystemExit(1)
+
+
+@cli.group()
+def voices() -> None:
+    """Remembered voices (kept only on this Mac)."""
+
+
+@voices.command("list")
+@click.option("--json", "as_json", is_flag=True)
+def voices_list(as_json: bool) -> None:
+    """Show whose voices are remembered."""
+    import json
+
+    from ownscribe.speakers.library import VoiceLibrary
+
+    library = VoiceLibrary()
+    if as_json:
+        click.echo(json.dumps({"path": str(library.path), "names": library.names}))
+    elif library.names:
+        click.echo("\n".join(library.names))
+    else:
+        click.echo("No voices are remembered.")
+
+
+@voices.command("forget")
+@click.argument("names", nargs=-1)
+@click.option("--all", "forget_all", is_flag=True, help="Forget every remembered voice.")
+def voices_forget(names: tuple[str, ...], forget_all: bool) -> None:
+    """Forget remembered voices: ownscribe voices forget "Sarah" (or --all)."""
+    from ownscribe.speakers.library import VoiceLibrary
+
+    if not names and not forget_all:
+        click.echo("Name the voices to forget, or pass --all.", err=True)
+        raise SystemExit(2)
+    library = VoiceLibrary()
+    if forget_all:
+        library.forget_all()
+        library.save()
+        library.path.unlink(missing_ok=True)
+        click.echo("Forgot all remembered voices.")
+        return
+    missing = [n for n in names if not library.forget(n)]
+    library.save()
+    for name in names:
+        if name not in missing:
+            click.echo(f"Forgot {name}.")
+    for name in missing:
+        click.echo(f"No remembered voice named {name}.", err=True)
+
+
 @cli.command()
 @click.option("--apply", "apply_changes", is_flag=True, help="Make the changes (without it, only show them).")
 @click.pass_context

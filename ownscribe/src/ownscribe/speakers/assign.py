@@ -1,0 +1,163 @@
+"""Put voices on transcript lines, and keep a record of them for naming after the call."""
+
+from __future__ import annotations
+
+import json
+import logging
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+
+from ownscribe.speakers.diarize import Voice
+from ownscribe.speakers.library import VoiceLibrary
+from ownscribe.transcription.models import Segment, TranscriptResult
+
+logger = logging.getLogger(__name__)
+
+RECORD_FILE = "speakers.json"
+_SAMPLES_PER_SPEAKER = 3
+
+
+@dataclass
+class SpeakerInfo:
+    """One of the other people on the call, as written in speakers.json."""
+
+    label: str  # what the transcript calls them now: "Speaker 2", "Sarah", or "Them"
+    seconds: float = 0.0  # how long they spoke
+    samples: list[dict] = field(default_factory=list)  # a few {"start", "text"} lines they said
+    named: bool = False  # label is a real name (recognized, or named after the call)
+    recognized: bool = False  # named automatically from a remembered voice
+    score: float | None = None  # similarity to the remembered voice
+    suggestion: str | None = None  # a name that may fit, for the person to confirm
+    suggestion_source: str | None = None  # "voice" or "conversation"
+    embedding: list[float] | None = None  # the voiceprint; only kept when voices are remembered
+
+
+def _overlap(start: float, end: float, turns: list[tuple[float, float]]) -> float:
+    return sum(max(0.0, min(end, b) - max(start, a)) for a, b in turns)
+
+
+def _distance(start: float, end: float, turns: list[tuple[float, float]]) -> float:
+    mid = (start + end) / 2
+    return min((0.0 if a <= mid <= b else min(abs(mid - a), abs(mid - b))) for a, b in turns)
+
+
+def voice_for(seg: Segment, voices: list[Voice]) -> Voice | None:
+    """The voice that speaks most during *seg* (or nearest to it, if none overlaps)."""
+    candidates = [v for v in voices if v.turns]
+    if not candidates:
+        return None
+    best = max(candidates, key=lambda v: _overlap(seg.start, seg.end, v.turns))
+    if _overlap(seg.start, seg.end, best.turns) > 0:
+        return best
+    return min(candidates, key=lambda v: _distance(seg.start, seg.end, v.turns))
+
+
+def _samples(segments: list[Segment]) -> list[dict]:
+    """A few of the longest things someone said, in the order they said them."""
+    useful = [s for s in segments if len(s.text.split()) >= 4] or segments
+    longest = sorted(useful, key=lambda s: len(s.text), reverse=True)[:_SAMPLES_PER_SPEAKER]
+    return [{"start": round(s.start, 1), "text": s.text.strip()} for s in sorted(longest, key=lambda s: s.start)]
+
+
+def assign_voices(
+    result: TranscriptResult,
+    voices: list[Voice],
+    them_label: str,
+    library: VoiceLibrary | None = None,
+    keep_embeddings: bool = False,
+    match_threshold: float | None = None,
+) -> list[SpeakerInfo]:
+    """Relabel the "them" lines of *result* by voice; return who's who.
+
+    Remembered voices (when a *library* is given) are labeled with their names. Other
+    voices become "Speaker 1", "Speaker 2", ... in order of first appearance, except
+    that a lone unrecognized voice keeps *them_label*, as before voices were told apart.
+    """
+    theirs = [seg for seg in result.segments if seg.speaker == them_label]
+    if not theirs or not voices:
+        return []
+
+    by_voice: dict[int, list[Segment]] = {}
+    for seg in theirs:
+        voice = voice_for(seg, voices)
+        if voice is not None:
+            by_voice.setdefault(voice.index, []).append(seg)
+    used = sorted((v for v in voices if v.index in by_voice), key=lambda v: by_voice[v.index][0].start)
+    if not used:
+        return []
+
+    matches = {}
+    if library is not None:
+        kwargs = {"threshold": match_threshold} if match_threshold is not None else {}
+        matches = {v.index: library.match(v.embedding, **kwargs) for v in used}
+
+    unknown = [v for v in used if not (matches.get(v.index) and matches[v.index].confident)]
+    numbered = {v.index: f"Speaker {n}" for n, v in enumerate(unknown, start=1)}
+    if len(unknown) == 1 and len(used) == 1:
+        numbered[unknown[0].index] = them_label
+
+    infos: list[SpeakerInfo] = []
+    for voice in used:
+        segs = by_voice[voice.index]
+        match = matches.get(voice.index)
+        confident = bool(match and match.confident)
+        label = match.name if confident else numbered[voice.index]
+        for seg in segs:
+            seg.speaker = label
+            for word in seg.words:
+                word.speaker = label
+        info = SpeakerInfo(
+            label=label,
+            seconds=round(sum(s.end - s.start for s in segs), 1),
+            samples=_samples(segs),
+            named=confident,
+            recognized=confident,
+            score=round(match.score, 3) if match else None,
+            suggestion=match.name if match and not confident else None,
+            suggestion_source="voice" if match and not confident else None,
+            embedding=(
+                [round(float(x), 6) for x in voice.embedding]
+                if keep_embeddings and voice.embedding is not None
+                else None
+            ),
+        )
+        # Two voices recognized as the same person are one speaker.
+        existing = next((i for i in infos if i.label == label), None)
+        if existing is not None:
+            existing.seconds = round(existing.seconds + info.seconds, 1)
+            existing.samples = sorted([*existing.samples, *info.samples], key=lambda s: s["start"])[
+                :_SAMPLES_PER_SPEAKER
+            ]
+            continue
+        infos.append(info)
+    return infos
+
+
+# -- speakers.json ------------------------------------------------------------------------
+
+
+def write_record(folder: Path, infos: list[SpeakerInfo], me_label: str, them_label: str) -> Path:
+    path = folder / RECORD_FILE
+    data = {
+        "version": 1,
+        "me": me_label,
+        "them": them_label,
+        "speakers": [{k: v for k, v in asdict(i).items() if v is not None} for i in infos],
+    }
+    path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+    return path
+
+
+def read_record(folder: Path) -> dict | None:
+    path = folder / RECORD_FILE
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) and isinstance(data.get("speakers"), list) else None
+
+
+def unnamed_count(infos: list[SpeakerInfo]) -> int:
+    return sum(1 for i in infos if not i.named)

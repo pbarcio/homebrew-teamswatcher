@@ -41,6 +41,8 @@ device = "auto"           # "auto" (mps if available), "mps", or "cpu"
 mode = "channels"         # "channels" = label your mic as you and system audio as "them"; "none" = no labels
 me = ""                   # your label; empty = your macOS account name
 them = "Them"             # label for everyone on the other side of the call
+split_them = true         # tell the other people apart by voice: "Speaker 1", "Speaker 2", ...
+remember_voices = false   # keep voiceprints of people you name (on this Mac) to label them next time
 
 [summarization]
 enabled = true
@@ -114,6 +116,12 @@ class SpeakersConfig:
     mode: str = "channels"  # "channels" = me (mic) vs them (system audio); "none"
     me: str = ""  # empty = macOS account name
     them: str = "Them"
+    # Tell the other people on a call apart ("Speaker 1", "Speaker 2", ...) by voice.
+    split_them: bool = True
+    # Keep a voiceprint of each person you name, on this Mac, to label them in later calls.
+    remember_voices: bool = False
+    cluster_threshold: float = 0.7  # higher = fewer voices
+    match_threshold: float = 0.5  # how close a voice must be to a remembered one
 
     @property
     def me_label(self) -> str:

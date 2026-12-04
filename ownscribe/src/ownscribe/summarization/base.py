@@ -163,6 +163,44 @@ class Summarizer(abc.ABC):
     def generate_title(self, summary_text: str) -> str:
         """Generate a short meeting title from a summary."""
 
+    def suggest_speaker_names(self, transcript_text: str, labels: list[str]) -> dict[str, str]:
+        """Names the conversation reveals for unnamed speakers, e.g. {"Speaker 1": "Sarah"}.
+
+        Only names the model is fairly sure of; the person confirms them afterwards.
+        """
+        import json
+
+        from ownscribe.summarization.prompts import SPEAKER_NAMES_PROMPT, SPEAKER_NAMES_SYSTEM
+
+        if not labels:
+            return {}
+        template = SPEAKER_NAMES_PROMPT.replace("{labels}", ", ".join(labels))
+        budget = self._input_budget(SPEAKER_NAMES_SYSTEM, template)
+        text = truncate_to_tokens(transcript_text.strip(), budget, self.count_tokens)
+        if not text:
+            return {}
+        schema = {
+            "type": "object",
+            "properties": {label: {"type": ["string", "null"]} for label in labels},
+            "required": labels,
+        }
+        reply = self.chat(SPEAKER_NAMES_SYSTEM, template.format(transcript=text), json_mode=True, json_schema=schema)
+        start, end = reply.find("{"), reply.rfind("}")
+        if start < 0 or end <= start:
+            return {}
+        try:
+            data = json.loads(reply[start : end + 1])
+        except ValueError:
+            return {}
+        names = {}
+        for label in labels:
+            value = data.get(label) if isinstance(data, dict) else None
+            if isinstance(value, str):
+                name = value.strip().strip(".")
+                if name and name.lower() not in ("null", "none", "unknown") and len(name) <= 40 and name not in labels:
+                    names[label] = name
+        return names
+
     def generate_title_from_transcript(self, transcript_text: str, max_tokens: int = 6000) -> str:
         """A short meeting title from the start of a transcript (when there is no summary).
 

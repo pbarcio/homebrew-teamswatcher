@@ -20,6 +20,8 @@ from ownscribe.config import Config, _merge_toml
 EDITABLE: dict[str, type] = {
     "speakers.me": str,
     "speakers.them": str,
+    "speakers.split_them": bool,
+    "speakers.remember_voices": bool,
     "transcription.language": str,
     "transcription.languages": list,
     "transcription.model": str,
