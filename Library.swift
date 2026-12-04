@@ -264,6 +264,7 @@ final class LibraryModel: ObservableObject {
     }
 
     static let actionsID = "__actions__"
+    static let liveID = "__live__"
 
     @Published var meetings: [MeetingItem] = []
     @Published var selection: String?
@@ -277,6 +278,11 @@ final class LibraryModel: ObservableObject {
     @Published var busyMessage: String?
     /// Goes up each time an ownscribe run finishes, so open views reload their files.
     @Published var revision = 0
+    /// A call is being recorded: the sidebar shows "Live now".
+    @Published var liveActive = false
+    @Published var liveTitle: String?
+    /// The live call page (macOS 26 and later), supplied by the app.
+    var liveView: (() -> AnyView)?
 
     var rootPath = ""
     var ownscribePath = ""
@@ -505,6 +511,17 @@ struct LibraryView: View {
     var body: some View {
         NavigationSplitView {
             List(selection: $model.selection) {
+                if model.liveActive, model.liveView != nil {
+                    Section {
+                        Label {
+                            Text(model.liveTitle.map { "Live now · \($0)" } ?? "Live now").lineLimit(1)
+                        } icon: {
+                            Image(systemName: "record.circle").foregroundColor(.red)
+                                .symbolEffect(.pulse, options: .repeating)
+                        }
+                        .tag(LibraryModel.liveID)
+                    }
+                }
                 Section {
                     Label {
                         HStack {
@@ -533,7 +550,17 @@ struct LibraryView: View {
             .listStyle(.sidebar)
             .navigationSplitViewColumnWidth(min: 240, ideal: 290, max: 420)
         } detail: {
-            if model.selection == LibraryModel.actionsID {
+            if model.selection == LibraryModel.liveID {
+                if model.liveActive, let liveView = model.liveView {
+                    liveView()
+                } else {
+                    VStack(spacing: 8) {
+                        Text("The call has ended.").font(.headline)
+                        Text("It appears in the list once it's transcribed.").foregroundColor(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            } else if model.selection == LibraryModel.actionsID {
                 ActionItemsView(model: model)
             } else if let meeting = model.selectedMeeting {
                 MeetingDetailView(model: model, audio: audio, meeting: meeting)

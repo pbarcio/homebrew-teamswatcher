@@ -103,9 +103,11 @@ From Terminal, the equivalent is `brew update && brew upgrade teamswatcher && te
 **Open TeamsWatcher** shows every recorded meeting in one window:
 
 - **Sidebar:** meetings by month, newest first, with icons for a summary, open action items and voices still to name. The search box matches titles straight away, and everything said or summarized once the transcripts are read (a second or two).
-- **Summary:** the meeting summary. If there isn't one, **Create Summary** makes it with the local model.
+- **Live now:** while a call is being recorded, the top of the sidebar opens the live call page (see Live Captions).
+- **Summary:** the meeting summary, including **Open Questions** (things raised but not settled). If there isn't one, **Create Summary** makes it with the local model. The summary is written for the kind of meeting, picked from its title: one-on-one ("1:1", "one-on-one"), stand-up, client or vendor call ("client", "vendor", "kickoff", "demo"…), project check-in ("check-in", "status", "go-live", "planning"…), or a general meeting. **Template** above the summary rewrites it as another kind; the folder keeps its name.
 - **Transcript:** who said what, with translations under other-language lines and search matches highlighted. If the recording was saved, click a time to play from there.
 - **Action Items:** tick items off; ticking writes to the meeting's `actions.json`. The **Action Items** row at the top of the sidebar lists open items from every meeting; click an item's time to jump to that moment in the transcript.
+- **Follow-up Email:** a draft of the email you'd send the others: thanks, what was decided, next steps with who and when, and what's still open. It's written after the summary, from the summary and action items. Edit it in place, redraft it **Shorter**, **More Formal** or **Friendlier**, then **Copy** it or **Open as Email** (a new message in your email app; add the recipients there). Nothing is ever sent by TeamsWatcher. From Terminal: `ownscribe followup "<recording folder>" --style shorter`.
 - **Speakers:** name the voices, same as Name Speakers.
 - **Ask:** questions about just this meeting, answered by the local model.
 
@@ -135,15 +137,19 @@ From Terminal: `ownscribe speakers name "<recording folder>" "Speaker 1=Sarah" "
 
 ## Live Captions
 
-Choose **Live Captions** from the menu during a call (or turn on **Settings › General › Show live captions when a recording starts**). A floating window shows each line as it's spoken, labeled You or Them, and stays on top of the meeting.
+During a call, choose **Live Captions** from the menu, or **Live now** at the top of the TeamsWatcher window's sidebar. The call gets a page of its own: captions as they're said, notes, and questions about the call.
 
+- **Captions settle instead of jumping.** New words fade in as they're heard and stay grey until they're final, then the line settles in place; translations fade in under it. The page scrolls with the call. Scroll up to read back and it stops following; **Jump to Live** returns. (With Reduce Motion on, words just appear.)
+- **Pop out:** the button at the top right shrinks the captions to a small strip that floats over the meeting app, for when Teams fills the screen. The strip's expand button brings back the full page. **Settings › General › Show live captions when a recording starts** opens the strip automatically. Option-click **Live Captions** in the menu to toggle the strip.
+- **Hidden from screen sharing.** The strip, and the TeamsWatcher window while a call is recorded, are kept out of screen sharing and screen recordings, so your captions and notes don't appear when you share your screen.
+- **Options** (the sliders button) set the language, translation and text size:
 - **Spoken:** the language of the call. Live captions follow one language at a time; switch it mid-call if the conversation changes language.
-- **Translate to:** adds a translation under each line, updated a few times a second while the sentence is still being spoken and corrected once it's finished. **English first** shows the translation in large type with what was said under it. The first time you pick a language pair, macOS asks to download it.
-- The text buttons change the size; the trash button clears the window.
+- **Translate to:** adds a translation under each line, updated a few times a second while the sentence is still being spoken and corrected once it's finished. **Show the Translation First** puts the translation in large type with what was said under it. The first time you pick a language pair, macOS asks to download it.
+- **Larger Text**, **Smaller Text** and **Clear Captions** are in the same menu. The bookmark button marks the moment, like ⌃⌥B.
 - **Notes:** type in the note box and press Return. The note is saved as a bookmark at the moment you started typing, so it shows up in the transcript (`> ★ Bookmark [12:04] — your note`), in the notes file's Bookmarks list, and the summary takes it into account.
 - **Ask about this call:** ask things like "what did they just ask me?" or click **What did I miss?** for a catch-up on the last few minutes. The local model answers from the live captions so far, in a few seconds (it needs the summary model, see Create Summary).
 - It all runs on this Mac with Apple's built-in speech recognition and translation (macOS 26 or later). The first use of a language downloads its speech model, once.
-- Live captions are a preview. They're less accurate than the saved transcript, which Whisper still makes after the call with speakers told apart and names. Captions in the window aren't saved (your notes are), and closing it doesn't affect the recording.
+- Live captions are a preview. They're less accurate than the saved transcript, which Whisper still makes after the call with speakers told apart and names. Captions on screen aren't saved (your notes are), and closing the page or the strip doesn't affect the recording.
 
 ## Action items
 
