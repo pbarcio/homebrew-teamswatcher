@@ -25,7 +25,7 @@ class TestTemplates:
         assert "meeting" in names
         assert "lecture" in names
         assert "brief" in names
-        assert len(names) == 3
+        assert {"one-on-one", "standup", "client", "project"} <= set(names)
 
 
 class TestResolveTemplate:

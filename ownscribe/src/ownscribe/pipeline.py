@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import os
@@ -378,10 +379,14 @@ def _translate_segments(config: Config, result) -> int:
         summarizer.close()
 
 
-def _extract_actions(config: Config, result, out_dir: Path) -> int:
+def _extract_actions(
+    config: Config, result, out_dir: Path, summary: str | None = None, title: str = "", speakers: list | None = None,
+) -> int:
     """Writes the meeting's action items to actions.json with the summary model, if it's
-    downloaded. Never downloads it for this and never fails the run. Returns the count."""
-    if not config.export.action_items:
+    downloaded, and with a *summary*, drafts the follow-up email (Follow-up.md) in the same
+    session. Never downloads the model for this and never fails the run. Returns the count."""
+    want_followup = bool(config.export.followup_email and summary and summary.strip())
+    if not config.export.action_items and not want_followup:
         return 0
     from ownscribe.summarization import model_is_cached
 
@@ -402,14 +407,39 @@ def _extract_actions(config: Config, result, out_dir: Path) -> int:
             meeting_date = started_at(out_dir).date()
         except (ValueError, AttributeError):
             meeting_date = None
-        items = extract_actions(summarizer, result, config.speakers.me_label, meeting_date)
-        write_actions(out_dir, items)
+        items = []
+        if config.export.action_items:
+            try:
+                items = extract_actions(summarizer, result, config.speakers.me_label, meeting_date)
+                write_actions(out_dir, items)
+            except Exception:
+                logging.getLogger(__name__).warning("Could not list action items", exc_info=True)
+        if want_followup:
+            _draft_followup(config, summarizer, out_dir, summary, title, speakers, items)
         return len(items)
     except Exception:
         logging.getLogger(__name__).warning("Could not list action items", exc_info=True)
         return 0
     finally:
         summarizer.close()
+
+
+def _draft_followup(config: Config, summarizer, out_dir: Path, summary: str, title: str,
+                    speakers: list | None, items: list) -> None:
+    """Follow-up.md from the summary and action items. Never fails the run."""
+    from ownscribe.followup import draft_followup, notes_for_followup, write_followup
+
+    me = config.speakers.me_label
+    people = [me] + [s.label for s in speakers or [] if getattr(s, "named", False) and s.label != me]
+    try:
+        click.echo("Drafting the follow-up email...")
+        followup = draft_followup(
+            summarizer, notes=notes_for_followup(summary, items), title=title, me=me, people=people,
+        )
+        if followup is not None:
+            write_followup(out_dir, followup)
+    except Exception:
+        logging.getLogger(__name__).warning("Could not draft the follow-up email", exc_info=True)
 
 
 def _title_from_transcript(config: Config, result, speakers: list | None = None, want_title: bool = True) -> str:
@@ -849,10 +879,21 @@ def _load_transcript_text(transcript_path: Path) -> str:
     return result.speaker_text
 
 
-def run_summarize(config: Config, transcript_file: str) -> None:
-    """Summarize a transcript file and save the summary alongside the input."""
+def run_summarize(config: Config, transcript_file: str, keep_title: bool = False) -> None:
+    """Summarize a transcript file and save the summary alongside the input.
+
+    The template is the configured one, else picked from the recording folder's title. With
+    *keep_title*, the folder keeps its name (used when re-summarizing with another template).
+    The notes file's summary is replaced too, when it holds the previous one.
+    """
     transcript_path = Path(transcript_file).resolve()
     transcript_text = _load_transcript_text(transcript_path)
+    from ownscribe.output.naming import parse_folder_name
+    from ownscribe.summarization.prompts import pick_template
+
+    parsed = parse_folder_name(transcript_path.parent.name)
+    folder_title = (parsed.title if parsed else "") or ""
+    template = pick_template(folder_title, config.summarization.template, config.templates)
 
     try:
         summarizer = create_summarizer(config)
@@ -903,17 +944,22 @@ def run_summarize(config: Config, transcript_file: str) -> None:
                         err=True,
                     )
                     raise SystemExit(1) from None
-            summary = summarizer.summarize(transcript_text)
-            title = _generate_title(summary, summarizer)
+            summary = summarizer.summarize(transcript_text, template=template)
+            title = "" if keep_title else _generate_title(summary, summarizer)
             progress.complete("summarizing")
     finally:
         summarizer.close()
 
+    from ownscribe.meeting_info import update_info
     from ownscribe.output.naming import summary_name
 
     summary_md = format_summary(summary)
     summary_path = out_dir / summary_name("md")
+    previous = summary_path.read_text() if summary_path.is_file() else ""
     summary_path.write_text(summary_md)
+    _replace_notes_summary(out_dir, previous, summary)
+    with contextlib.suppress(OSError):
+        update_info(out_dir, template=template)
 
     if title:
         # Retitle the recording's folder ("2026-10-19 Mon 14.05 – Title"), and a separate
@@ -930,6 +976,23 @@ def run_summarize(config: Config, transcript_file: str) -> None:
 
     click.echo(f"\n{summary_md}")
     click.echo(f"Summary saved to {summary_path}")
+
+
+def _replace_notes_summary(out_dir: Path, previous_summary_md: str, summary: str) -> None:
+    """Puts *summary* in the folder's notes file in place of the previous summary, if the
+    notes hold it word for word (they're written from the same text). Otherwise leaves them."""
+    from ownscribe.output.naming import find_notes
+
+    notes = find_notes(out_dir)
+    old = previous_summary_md.replace("# Meeting Summary", "", 1).strip()
+    if notes is None or not old:
+        return
+    try:
+        text = notes.read_text()
+        if old in text:
+            notes.write_text(text.replace(old, summary.strip(), 1))
+    except OSError:
+        pass
 
 
 def _do_transcribe_and_summarize(
@@ -1025,7 +1088,12 @@ def _do_transcribe_and_summarize(
                             summary_input = annotated_speaker_text(result, bookmarks, config.speakers.me_label)
                         else:
                             summary_input = result.speaker_text
-                        summary = summarizer.summarize(summary_input)
+                        from ownscribe.meeting_info import update_info
+                        from ownscribe.summarization.prompts import pick_template
+
+                        template = pick_template(meeting_title, config.summarization.template, config.templates)
+                        summary = summarizer.summarize(summary_input, template=template)
+                        update_info(out_dir, template=template)
                         _, summary_str = _format_output(config, result, summary)
                         summary_path = out_dir / summary_name(ext)
                         summary_path.write_text(summary_str or summary)
@@ -1089,7 +1157,7 @@ def _do_transcribe_and_summarize(
             title = _title_from_transcript(config, result, speakers, want_title=need_title) or title
         title = meeting_title or title or _default_title()
         if not no_speech:
-            _extract_actions(config, result, out_dir)
+            _extract_actions(config, result, out_dir, summary=summary, title=title, speakers=speakers)
     speakers_path = None
     if speakers:
         from ownscribe.speakers.assign import write_record

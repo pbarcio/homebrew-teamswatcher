@@ -34,6 +34,107 @@ Bullet points of any tasks, assignments, or follow-ups mentioned. Include who is
 ## Decisions
 Bullet points of any explicit decisions that were made.
 
+## Open Questions
+Bullet points of questions raised but not answered, and choices left undecided. Write "None." if there are none.
+
+---
+
+Transcript:
+{transcript}"""
+
+# --- Templates for common kinds of meeting, picked from the meeting's title ---
+
+ONE_ON_ONE_SUMMARY_PROMPT = """Summarize the following one-on-one meeting transcript into notes for both people.
+
+Include these sections:
+## Summary
+Two or three sentences on what was covered.
+
+## Updates
+Bullet points of progress, wins and problems each person raised.
+
+## Feedback and Support
+Bullet points of any feedback given, concerns, or help asked for. Leave out anything personal that is \
+not about work.
+
+## Action Items
+Bullet points of tasks, with who is responsible.
+
+## Open Questions
+Bullet points of things left to think about or decide. Write "None." if there are none.
+
+---
+
+Transcript:
+{transcript}"""
+
+STANDUP_SUMMARY_PROMPT = """Summarize the following stand-up meeting transcript.
+
+Include these sections:
+## Summary
+One or two sentences.
+
+## By Person
+For each person who spoke, one bullet: what they did, what they will do next, and anything blocking them.
+
+## Blockers
+Bullet points of blockers and who can unblock them. Write "None." if there are none.
+
+## Action Items
+Bullet points of tasks, with who is responsible.
+
+---
+
+Transcript:
+{transcript}"""
+
+CLIENT_SUMMARY_PROMPT = """Summarize the following call with a client, customer or vendor.
+
+Include these sections:
+## Summary
+Two or three sentences on the purpose and outcome of the call.
+
+## Their Needs and Concerns
+Bullet points of what they asked for, care about, or are worried about, in their words where possible.
+
+## What We Committed To
+Bullet points of promises made to them, with who and by when.
+
+## Decisions
+Bullet points of anything agreed.
+
+## Open Questions
+Bullet points of questions still to answer, on either side. Write "None." if there are none.
+
+## Next Steps
+Bullet points of follow-ups, with owners and dates.
+
+---
+
+Transcript:
+{transcript}"""
+
+PROJECT_SUMMARY_PROMPT = """Summarize the following project check-in transcript.
+
+Include these sections:
+## Summary
+Two or three sentences on where the project stands.
+
+## Status
+Bullet points of progress since last time, and what is on track or behind.
+
+## Risks and Blockers
+Bullet points of risks, blockers and dependencies, with who owns each.
+
+## Decisions
+Bullet points of explicit decisions.
+
+## Action Items
+Bullet points of tasks, with who is responsible and by when.
+
+## Open Questions
+Bullet points of questions raised but not answered. Write "None." if there are none.
+
 ---
 
 Transcript:
@@ -113,6 +214,10 @@ def format_partials(partials: list[str]) -> str:
 
 TEMPLATES: dict[str, dict[str, str]] = {
     "meeting": {"system": MEETING_SUMMARY_SYSTEM, "prompt": MEETING_SUMMARY_PROMPT},
+    "one-on-one": {"system": MEETING_SUMMARY_SYSTEM, "prompt": ONE_ON_ONE_SUMMARY_PROMPT},
+    "standup": {"system": MEETING_SUMMARY_SYSTEM, "prompt": STANDUP_SUMMARY_PROMPT},
+    "client": {"system": MEETING_SUMMARY_SYSTEM, "prompt": CLIENT_SUMMARY_PROMPT},
+    "project": {"system": MEETING_SUMMARY_SYSTEM, "prompt": PROJECT_SUMMARY_PROMPT},
     "lecture": {"system": LECTURE_SUMMARY_SYSTEM, "prompt": LECTURE_SUMMARY_PROMPT},
     "brief": {"system": BRIEF_SUMMARY_SYSTEM, "prompt": BRIEF_SUMMARY_PROMPT},
 }
@@ -172,6 +277,86 @@ def resolve_template(
 def list_templates() -> list[str]:
     """Return the names of all built-in templates."""
     return list(TEMPLATES.keys())
+
+
+TEMPLATE_LABELS = {
+    "meeting": "General meeting",
+    "one-on-one": "One-on-one",
+    "standup": "Stand-up",
+    "client": "Client or vendor call",
+    "project": "Project check-in",
+    "lecture": "Lecture",
+    "brief": "Brief bullets",
+}
+
+# Picked from the meeting's title when no template is set. First match wins; a user
+# template with a `match` pattern is tried before these.
+AUTO_TEMPLATE_RULES: list[tuple[str, str]] = [
+    (r"\b(1:1|1-1|1 on 1|one[- ]on[- ]one|catch[- ]?up with)\b", "one-on-one"),
+    (r"\b(stand[- ]?up|daily scrum|daily sync|scrum)\b", "standup"),
+    (r"\b(client|customer|vendor|supplier|partner|kick[- ]?off|demo|onboarding|renewal|sales)\b", "client"),
+    (r"\b(check[- ]?in|status|cutover|go[- ]live|project|sprint|planning|review|retro|handoff|launch)\b",
+     "project"),
+]
+
+
+def pick_template(title: str | None, configured: str = "", user_templates: dict | None = None) -> str:
+    """The template to summarize a meeting with.
+
+    A template set in the config (other than "auto") always wins. Otherwise a user template
+    whose `match` pattern fits the title, then the built-in rules, then "meeting".
+    """
+    if configured and configured != "auto":
+        return configured
+    text = (title or "").strip()
+    if text:
+        for name, t in (user_templates or {}).items():
+            pattern = getattr(t, "match", "") or ""
+            try:
+                if pattern and re.search(pattern, text, re.IGNORECASE):
+                    return name
+            except re.error:
+                continue
+        for pattern, name in AUTO_TEMPLATE_RULES:
+            if re.search(pattern, text, re.IGNORECASE):
+                return name
+    return "meeting"
+
+
+def template_choices(user_templates: dict | None = None) -> list[dict[str, str]]:
+    """Templates to offer in a menu: [{"name", "label"}], meeting kinds first."""
+    names = ["meeting", "one-on-one", "standup", "client", "project", "brief", "lecture"]
+    names += [n for n in (user_templates or {}) if n not in names]
+    return [{"name": n, "label": TEMPLATE_LABELS.get(n, n.replace("-", " ").capitalize())} for n in names]
+
+
+FOLLOWUP_SYSTEM = (
+    "You write short, clear follow-up emails after work meetings, in the voice of {me}. "
+    "You only state what the notes say. You never invent dates, owners or promises."
+)
+
+FOLLOWUP_PROMPT = """Write the follow-up email {me} sends to the other people after this meeting.
+
+Meeting: {title}
+People: {people}
+
+Rules:
+- First line: "Subject: " and a short, specific subject.
+- Then a blank line and the email. Start with a one-line greeting and thanks, by first name if known.
+- Cover, as short bullet lists under bold labels: **Decided**, **Next steps** (each with who and \
+by when, if known), and **Still open** (only if anything is). Leave out a label with nothing under it.
+- End with a short closing line, then "Thanks," on its own line. No signature name.
+- Plain text with **bold** labels only. No other markdown.
+{style}
+Meeting notes:
+{notes}"""
+
+FOLLOWUP_STYLES = {
+    "": "- Keep it under 150 words.",
+    "shorter": "- Make it as short as possible: under 70 words, one line per item.",
+    "formal": "- Use a formal, polished tone suitable for a client or senior leader. Under 180 words.",
+    "friendly": "- Use a warm, friendly tone. Under 150 words.",
+}
 
 
 # --- Search prompts ---

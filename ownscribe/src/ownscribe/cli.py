@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
 from datetime import date
+from pathlib import Path
 
 import click
 
@@ -257,16 +259,80 @@ def warmup(
 
 @cli.command()
 @click.argument("file", type=click.Path(exists=True))
-@click.option("--template", default=None, help="Summarization template (meeting, lecture, brief, or custom).")
+@click.option("--template", default=None,
+              help="Summary template (meeting, one-on-one, standup, client, project, brief, lecture, or custom).")
+@click.option("--keep-title", is_flag=True, help="Don't retitle the recording's folder from the new summary.")
 @click.pass_context
-def summarize(ctx: click.Context, file: str, template: str | None) -> None:
+def summarize(ctx: click.Context, file: str, template: str | None, keep_title: bool) -> None:
     """Summarize a transcript file."""
     config = ctx.obj["config"]
     if template:
         config.summarization.template = template
 
     from ownscribe.pipeline import run_summarize
-    run_summarize(config, file)
+    run_summarize(config, file, keep_title=keep_title)
+
+
+@cli.command("templates")
+@click.option("--json", "as_json", is_flag=True, help="Print JSON (for apps).")
+@click.pass_context
+def templates_cmd(ctx: click.Context, as_json: bool) -> None:
+    """List the summary templates."""
+    from ownscribe.summarization.prompts import template_choices
+
+    choices = template_choices(ctx.obj["config"].templates)
+    if as_json:
+        click.echo(json.dumps(choices))
+        return
+    for choice in choices:
+        click.echo(f"{choice['name']:<12} {choice['label']}")
+
+
+@cli.command("followup")
+@click.argument("folder", type=click.Path(exists=True, file_okay=False))
+@click.option("--style", type=click.Choice(["default", "shorter", "formal", "friendly"]), default="default",
+              help="How to write it.")
+@click.option("--json", "as_json", is_flag=True, help="Print JSON (for apps).")
+@click.pass_context
+def followup_cmd(ctx: click.Context, folder: str, style: str, as_json: bool) -> None:
+    """Draft (or redraft) the follow-up email for a recording, saved as Follow-up.md."""
+    from ownscribe.actions import read_actions
+    from ownscribe.followup import draft_followup, notes_for_followup, people_in, write_followup
+    from ownscribe.output.naming import find_summary, find_transcript, parse_folder_name
+    from ownscribe.speakers.assign import read_record
+    from ownscribe.summarization import create_summarizer, model_is_cached
+
+    config = ctx.obj["config"]
+    path = Path(folder)
+    summary_path = find_summary(path, ("md",))
+    transcript_path = find_transcript(path, ("md",))
+    summary = summary_path.read_text() if summary_path else ""
+    transcript = transcript_path.read_text() if transcript_path and not summary else ""
+    notes = notes_for_followup(summary, read_actions(path), transcript)
+    if not notes:
+        raise click.ClickException("This recording has no summary or transcript to write from.")
+    if config.summarization.backend == "local" and not model_is_cached(config.summarization.model):
+        raise click.ClickException("The summary model isn't downloaded yet. Run: ownscribe warmup --summary-model")
+    parsed = parse_folder_name(path.name)
+    title = (parsed.title if parsed else "") or "Meeting"
+    record = read_record(path)
+    me = config.speakers.me_label
+    summarizer = create_summarizer(config)
+    try:
+        followup = draft_followup(
+            summarizer, notes=notes, title=title, me=me,
+            people=people_in(record, me, config.speakers.them_label),
+            style="" if style == "default" else style,
+        )
+    finally:
+        summarizer.close()
+    if followup is None:
+        raise click.ClickException("The local model returned no email.")
+    saved = write_followup(path, followup)
+    if as_json:
+        click.echo(json.dumps({"subject": followup.subject, "body": followup.body, "path": str(saved)}))
+    else:
+        click.echo(followup.to_markdown())
 
 
 @cli.command()

@@ -51,7 +51,8 @@ backend = "local"         # "local" (built-in, no server needed), "ollama", or "
 model = "phi-4-mini"      # local: "phi-4-mini", path to GGUF, or hf:owner/repo/file.gguf; ollama/openai: model name
 # host = "http://localhost:11434"  # only for ollama/openai backends
 # api_key = ""            # only for openai backend; required by servers like oMLX (or set OPENAI_API_KEY)
-# template = "meeting"    # built-in: "meeting", "lecture", or "brief"
+# template = ""          # "" = picked from the meeting's title; or "meeting", "one-on-one",
+                          # "standup", "client", "project", "brief", "lecture", or a custom one
 # context_size = 0        # context window in tokens; 0 = auto-detect (8192 for local). Longer
                           # transcripts are summarized in chunks and merged, whatever the size.
 
@@ -59,6 +60,7 @@ model = "phi-4-mini"      # local: "phi-4-mini", path to GGUF, or hf:owner/repo/
 # [templates.my-notes]
 # system_prompt = "You are a helpful assistant."
 # prompt = "Summarize:\\n{transcript}"
+# match = "(?i)design review"  # pick this template when the meeting's title matches
 
 [output]
 dir = "~/ownscribe"       # base output directory
@@ -164,6 +166,8 @@ class ExportConfig:
     # After each call, list its action items (who, what, by when) in actions.json, using the
     # summary model (only when it's already downloaded).
     action_items: bool = True
+    # After each summary, draft a follow-up email to the other people (Follow-up.md).
+    followup_email: bool = True
     dir: str = ""  # deprecated: earlier name for copy_to
 
     @property
@@ -192,6 +196,7 @@ class SummarizationConfig:
 class TemplateConfig:
     system_prompt: str = ""
     prompt: str = ""
+    match: str = ""  # regex on the meeting title that picks this template automatically
 
 
 @dataclass
@@ -287,6 +292,7 @@ def _merge_toml(config: Config, data: dict) -> Config:
             config.templates[name] = TemplateConfig(
                 system_prompt=t_data.get("system_prompt", ""),
                 prompt=t_data.get("prompt", ""),
+                match=t_data.get("match", ""),
             )
 
     return config

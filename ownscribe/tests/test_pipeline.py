@@ -1209,6 +1209,7 @@ class TestForkFeaturesEndToEnd:
             "Notes.md",
             "Summary.md",
             "Transcript.md",
+            "meeting.json",
             "recording.me.wav",
             "recording.them.wav",
             "recording.wav",

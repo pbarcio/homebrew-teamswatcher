@@ -49,6 +49,9 @@ backend = "local"          # built-in llama.cpp; never calls an external service
 #   context_size = 16384
 model = "hf:bartowski/Qwen_Qwen3.6-35B-A3B-GGUF/Qwen_Qwen3.6-35B-A3B-Q4_K_M.gguf"
 context_size = 32768       # about two hours of conversation in one pass
+template = ""              # "" = picked from the meeting's title (one-on-one, stand-up, client call,
+                           # project check-in, or general); or set one: "meeting", "one-on-one",
+                           # "standup", "client", "project", "brief"
 
 [output]
 dir = "~/ownscribe"
@@ -56,9 +59,10 @@ format = "markdown"
 keep_recording = false     # audio is deleted once transcribed; keep it with "Save Recording" in the menu
 
 [export]
-# Each recording gets one folder in ~/ownscribe, e.g. "2026-10-19 1405 - Spec handoff", holding
-# "2026-10-19 1405 - Spec handoff.md" (title, date, speakers, summary, transcript; ready to
-# upload to Glean), transcript.md, summary.md (if on) and the audio (if saved).
+# Each recording gets one folder, e.g. ~/ownscribe/2026/2026-10 October/2026-10-19 Mon 14.05 – Spec
+# handoff/, holding Notes.md (title, date, speakers, summary, transcript; ready to upload to Glean),
+# Transcript.md, Summary.md and Follow-up.md (with Create Summary) and the audio (if saved).
 notes = true
 include_transcript = true
 copy_to = ""               # also copy each notes file here; "auto" = "Meeting Notes" in your work OneDrive
+followup_email = true      # with a summary, draft a follow-up email to the others (Follow-up.md)
