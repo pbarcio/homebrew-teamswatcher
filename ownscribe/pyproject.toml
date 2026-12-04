@@ -29,7 +29,8 @@ dependencies = [
     # calls; drop this cap and the <3.14 python cap once fixed upstream
     # (pyannote/pyannote-audio#1974).
     "torchaudio>=2.8,<2.9",
-    "llama-cpp-python>=0.3",
+    # 0.3.38 bundles a llama.cpp that runs Qwen 3.5/3.6 (qwen35moe), the default summary model.
+    "llama-cpp-python>=0.3.38",
     "huggingface-hub>=0.20",
     # Telling the other people on a call apart (small ONNX models, no account needed).
     "sherpa-onnx>=1.12",

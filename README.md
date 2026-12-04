@@ -8,41 +8,44 @@ Requires an Apple Silicon Mac with macOS 14.2 or later.
 
 ## What you get for each call
 
-- **A transcript labeled you vs. them.** Your mic and the call audio are recorded as separate tracks, so every line is attributed to you (your macOS name) or "Them". No speaker-recognition model or account is needed.
+- **A transcript that shows who's talking.** Your mic and the call audio are recorded as separate tracks, so your lines are labeled with your name. The other people are told apart by voice and labeled Speaker 1, Speaker 2 and so on (just "Them" when only one other person spoke). After the call, choose **Name Speakers…** to give them names; the transcript, notes and summary are updated. See [Who's talking](#whos-talking).
 - **Fast, local transcription.** Whisper large-v3-turbo runs on the Mac's GPU.
 - **Mixed-language calls, if you need them.** Transcription is English by default. Turn on Spanish (or other languages) and people can switch languages at any point; each stretch of speech is transcribed in the language it was spoken in.
 - **A notes file ready to upload to Glean.** It holds the title, date, duration, app and speakers, then the summary (if on) and the transcript.
 - **The real meeting name.** Teams names its meeting window after the meeting, and TeamsWatcher uses that for the folder and notes, so you get "Weekly cutover sync" instead of "Microsoft Teams call". No calendar access is needed.
 - **Bookmarks.** Press **⌃⌥B** (Control-Option-B) in any app during a call to mark something important. You hear a short sound and the menu bar icon briefly turns into a bookmark. Bookmarks show up as ★ lines in the transcript and in a **Bookmarks** list at the top of the notes, and the summary (if on) makes sure to cover them.
 - **Ask My Meetings.** Ask questions across all your transcripts, like "what did we decide about the go-live date?" or "what was I asked to do last week?". The local model answers and lists the meetings it used; click one to open its notes.
-- **A notification when it's done.** Clicking it opens Finder at that recording's folder, with the notes selected.
+- **A notification when it's done.** Clicking it opens Finder at that recording's folder, with the notes selected, or the Name Speakers window when there are voices to name.
 
 Two options are **off by default** and can be turned on from the menu (a checkmark shows when they're on):
 
 - **Save Recording:** keep the audio files. When it's off, audio is deleted once it's transcribed.
-- **Create Summary:** add a summary to the notes, with key points, action items and decisions, made by a local AI model (Llama 3.1 8B). The first summary downloads that model, about 5 GB, so it takes longer.
+- **Create Summary:** add a summary to the notes, with key points, action items and decisions, made by a local AI model (Qwen 3.6 35B-A3B). The first summary downloads that model, about 21 GB, so it takes longer. It needs about 24 GB of free memory while it runs, so it suits Macs with 32 GB or more; it's freed again when the summary is done.
 
 Both are remembered between calls. Changing one during a call applies to that call, as long as you change it before the call ends.
 
 ## Where things are saved
 
-Each recording gets one folder in `~/ownscribe`, named with the date, time and title:
+Recordings are grouped by year and month, and each gets one folder named with the date, weekday, time and title:
 
 ```
 ~/ownscribe/
-  2026-10-19 1405 - Spec handoff/
-    2026-10-19 1405 - Spec handoff.md    <- the notes: upload this one to Glean
-    transcript.md
-    summary.md                           <- only with Create Summary
-    recording.wav, recording.me.wav,
-    recording.them.wav                   <- only with Save Recording
-  2026-10-20 0930 - Microsoft Teams call/
-    ...
+  2026/
+    2026-10 October/
+      2026-10-19 Mon 14.05 – Spec handoff/
+        Notes.md          <- the notes: upload this one to Glean
+        Transcript.md
+        Summary.md        <- only with Create Summary
+        speakers.json     <- who's who, for Name Speakers
+        recording.wav, recording.me.wav,
+        recording.them.wav   <- only with Save Recording
+      2026-10-20 Tue 09.30 – Go-live date and cutover plan/
+        ...
 ```
 
-The title is the meeting's name from the Teams window. Otherwise it comes from the summary, and without a summary, it's the app's name, such as "Microsoft Teams call". While a call is still being recorded, the folder is just the date and time, and it gets its title when processing finishes.
+The title is the meeting's name from the Teams window. Otherwise the local model writes one from what was said (for example "Go-live date and cutover plan"), and if the model hasn't been downloaded yet, it's the app's name, such as "Microsoft Teams call". While a call is still being recorded, the folder is just the date and time, and it gets its title when processing finishes. The copy of the notes in OneDrive (if on) is named after the folder, since a folder of files all called Notes.md wouldn't help there.
 
-**Cleaning up older recordings:** versions before 0.4 used folder names like `2026-10-19_1405_spec-handoff` and kept notes in a separate `Exports` folder. Choose **Tidy Transcripts Folder…** from the menu to convert them. It shows what will change before doing anything: it renames old folders, moves each notes file from `Exports` into its recording's folder, and removes empty folders left by failed recordings. It only deletes empty folders and never touches a recording made in the last 10 minutes. From Terminal, the same thing is `ownscribe tidy` to preview and `ownscribe tidy --apply` to make the changes.
+**Cleaning up older recordings:** older versions used folder names like `2026-10-19 1405 - Spec handoff` or `2026-10-19_1405_spec-handoff`, all in one folder, and versions before 0.4 kept notes in a separate `Exports` folder. Choose **Tidy Transcripts Folder…** from the menu to convert them. It shows what will change before doing anything: it renames old folders and moves them into year and month folders, renames their files to Notes.md, Transcript.md and Summary.md, moves each notes file from `Exports` into its recording's folder, and removes empty folders left by failed recordings. It only deletes empty folders and never touches a recording made in the last 10 minutes. From Terminal, the same thing is `ownscribe tidy` to preview and `ownscribe tidy --apply` to make the changes.
 
 ## The menu
 
@@ -98,12 +101,24 @@ From Terminal, the equivalent is `brew update && brew upgrade teamswatcher && te
 Choose **Ask My Meetings…** from the menu and type a question. TeamsWatcher finds the passages of your transcripts that best match it and has the local model (the same one Create Summary uses) write an answer, citing them as [1], [2] and so on. Under the answer, each source shows the meeting and where in it the passage starts; click it to open that meeting's notes. Nothing leaves your Mac.
 
 - **Name a time to narrow it down:** "today", "yesterday", "this week", "last week", "on Monday", "past 10 days".
-- **Use the words that were said.** Matching is by words, so "go-live date" finds the passage where people said "go-live". Names of people only help if they were said aloud, since transcripts label everyone else as "Them".
+- **Use the words that were said.** Matching is by words, so "go-live date" finds the passage where people said "go-live". Names of people help if they were said aloud, or once you've named the speakers in that recording.
 - **Each question stands alone.** It doesn't remember the previous question, so "and what about Friday?" won't work; ask in full.
-- **Speed:** a typical answer takes 20 to 40 seconds on an M1 (most of it is the model reading the passages), and it appears as it's written. The first question downloads the model, about 5 GB, unless Create Summary already did.
+- **Speed:** a typical answer takes 10 to 30 seconds on a recent Mac (most of it is the model reading the passages), and it appears as it's written. The first question downloads the model, about 21 GB, unless Create Summary already did.
 - **It can be wrong.** It only sees the best-matching passages, not every transcript in full. Check the sources before acting on anything important.
 
 From Terminal: `ownscribe ask "what did we decide about the go-live date?"`.
+
+## Who's talking
+
+Your own lines always carry your name. Everyone else comes from the call audio, which is one track, so TeamsWatcher tells them apart by voice, on the Mac, with two small models (about 40 MB, downloaded once during setup):
+
+- Each different voice gets a label: Speaker 1, Speaker 2, … in the order they first spoke. If only one other person spoke, they stay "Them".
+- **Name them after the call.** When a recording has voices to name, the notification says so; click it, or choose **Name Speakers…** from the menu (it opens the latest recording; **Other Recording…** picks an older one). For each voice you see how long they spoke and a few things they said. Type a name, or click a suggestion: the local model suggests names when people are addressed by name in the call ("Thanks, Sarah"). Giving two voices the same name merges them, which fixes a person the model split in two.
+- **Remember voices (off by default).** Turn it on in **Settings › Transcription** and each person you name is remembered by voice and labeled automatically in later calls ("recognized by voice" in the Name Speakers window). A voice that only roughly matches is offered as a suggestion instead. Voiceprints are kept in `~/.local/share/ownscribe/voices.json` on your Mac, readable only by you. **Forget All Remembered Voices…** in Settings removes them; from Terminal, `ownscribe voices list` and `ownscribe voices forget "Sarah"`.
+- It isn't perfect. Two similar voices can get one label, and someone on a bad line can get two. Crosstalk lines go to whoever was loudest. Rename or merge in Name Speakers.
+- Telling voices apart adds a few minutes per hour of call (about 5 minutes per hour on a 4-core test machine; less on an M-series Mac). Turn it off in **Settings › Transcription** to get the old "Them" labels.
+
+From Terminal: `ownscribe speakers name "<recording folder>" "Speaker 1=Sarah" "Speaker 2=Dev"`.
 
 ## Meeting apps
 
@@ -141,8 +156,8 @@ Choose **Settings…** from the menu (or press ⌘, while the menu is open). Cha
 |---|---|
 | **General** | Save Recording and Create Summary; naming recordings after the meeting's window title; the ⌃⌥B bookmark shortcut; record only the meeting app's audio or everything the Mac plays; how long the mic must be in use before recording starts (10 s) and released before it stops (30 s); notifications |
 | **Meeting Apps** | Which apps start a recording; add or remove other apps |
-| **Transcription** | Your name and the label for everyone else; the languages spoken in your calls; the Whisper model; vocabulary hints such as product, system and client names |
-| **Notes** | The recordings folder; whether to write a notes file and include the transcript in it; an extra copy of each notes file in your work OneDrive or another folder |
+| **Transcription** | Your name and the label for everyone else; telling the other people apart by voice, remembering voices and forgetting them; the languages spoken in your calls; the Whisper model; vocabulary hints such as product, system and client names |
+| **Notes** | The recordings folder; titles written from the transcript; whether to write a notes file and include the transcript in it; an extra copy of each notes file in your work OneDrive or another folder |
 | **Advanced** | Open the settings files, for settings not shown in the window, and reload them after editing by hand |
 
 The settings are stored in two files:
@@ -181,7 +196,9 @@ brew uninstall teamswatcher
 
 ## Privacy and consent
 
-Audio, transcripts and summaries never leave the Mac, unless you set `copy_to` to a synced folder or upload the notes yourself. The only downloads are the Whisper and summary models, once each.
+Audio, transcripts and summaries never leave the Mac, unless you set `copy_to` to a synced folder or upload the notes yourself. The only downloads are the Whisper, summary and speaker models, once each.
+
+With Remember voices on, TeamsWatcher keeps a voiceprint of each person you name. That's biometric data in many places: tell people, follow your company's rules, and use **Forget All Remembered Voices…** when someone asks.
 
 Tell people when you're transcribing a call, especially clients. Some places and companies require everyone's consent.
 
@@ -193,9 +210,9 @@ Tell people when you're transcribing a call, especially clients. Some places and
 
 | Path | What it is |
 |---|---|
-| `main.swift`, `Settings.swift`, `Ask.swift`, `Info.plist`, `build.sh` | The TeamsWatcher menu bar app, its Settings window and the Ask My Meetings window |
+| `main.swift`, `Settings.swift`, `Ask.swift`, `Speakers.swift`, `Info.plist`, `build.sh` | The TeamsWatcher menu bar app, its Settings window, the Ask My Meetings window and the Name Speakers window |
 | `AppIcon.png`, `tools/make_icon.py` | The app icon and the script that draws it (`python3 tools/make_icon.py AppIcon.png`, needs Pillow) |
-| `ownscribe/` | The ownscribe fork: transcription, labels, notes, bookmarks, `ask`, `tidy`. See `ownscribe/FORK.md` for how it differs from upstream. |
+| `ownscribe/` | The ownscribe fork: transcription, labels, speakers by voice, notes, bookmarks, `ask`, `tidy`. See `ownscribe/FORK.md` for how it differs from upstream. |
 | `ownscribe-config.toml` | Default transcription settings installed by setup |
 | `teamswatcher-setup`, `install.sh`, `uninstall.sh` | Setup and removal |
 | `Formula/teamswatcher.rb` | The Homebrew formula (this repo is its own tap) |
@@ -205,4 +222,4 @@ Tell people when you're transcribing a call, especially clients. Some places and
 
 **Tests** for the ownscribe fork: `cd ownscribe && uv run pytest`. The Swift app has no automated tests, so check a build with `./build.sh` before releasing.
 
-Speaker identification by voice (diarization) is deliberately off. It can only label speakers as SPEAKER_00, SPEAKER_01 and so on, and it needs a HuggingFace account.
+Telling speakers apart uses sherpa-onnx (pyannote segmentation 3.0 and 3D-Speaker CAM++), on the "Them" track only, downloaded from the sherpa-onnx GitHub releases with pinned SHA-256 checksums; no HuggingFace account. WhisperX's own diarization stays off.
