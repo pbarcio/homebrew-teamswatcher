@@ -146,6 +146,24 @@ else
 fi
 cp "$CONFIG_TEMPLATE" "$last_template"
 
+# An edited config is kept as is, but if it still names the previous default summary model
+# (Llama 3.1 8B, 16k context), move it to the current one. A model you chose yourself is left alone.
+OLD_SUMMARY_MODEL='model = "hf:bartowski/Meta-Llama-3.1-8B-Instruct-GGUF/Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf"'
+new_summary_model="$(grep -m1 -E '^model = "hf:' "$CONFIG_TEMPLATE")"
+new_context="$(grep -m1 -E '^context_size = ' "$CONFIG_TEMPLATE" | sed -E 's/[[:space:]]*#.*$//')"
+if grep -qxF "$OLD_SUMMARY_MODEL" "$OWN_CONFIG" && [[ -n "$new_summary_model" && -n "$new_context" ]]; then
+  backup="$OWN_CONFIG.bak-$(date +%Y%m%d-%H%M%S)"
+  cp "$OWN_CONFIG" "$backup"
+  tmp="$(mktemp "$OWN_CONFIG.XXXXXX")"
+  awk -v old="$OLD_SUMMARY_MODEL" -v model="$new_summary_model" -v ctx="$new_context" '
+    /^\[/ { in_summary = ($0 ~ /^\[summarization\]/) }
+    $0 == old { print model; next }
+    in_summary && /^context_size = 16384([[:space:]]|$)/ { print ctx; next }
+    { print }
+  ' "$OWN_CONFIG" > "$tmp" && mv "$tmp" "$OWN_CONFIG"
+  echo "Summary model updated to the new default (Qwen 3.6 35B-A3B). Your previous config is in $backup."
+fi
+
 # ---------------------------------------------------------------------------
 step "Downloading models (quick if they're already cached)"
 ownscribe warmup --language en

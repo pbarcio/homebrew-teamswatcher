@@ -163,7 +163,7 @@ Choose **Settings…** from the menu (or press ⌘, while the menu is open). Cha
 The settings are stored in two files:
 
 - `~/.config/teamswatcher/config.json`: recording, meeting apps and notifications.
-- `~/.config/ownscribe/config.toml`: transcription and notes. Saving from the window changes only the lines for the settings you changed and keeps the file's comments. Updates never overwrite your changes to this file. If a later release changes its defaults, they're saved alongside as `config.toml.new` for you to merge.
+- `~/.config/ownscribe/config.toml`: transcription and notes. Saving from the window changes only the lines for the settings you changed and keeps the file's comments. Updates never overwrite your changes to this file. If a later release changes its defaults, they're saved alongside as `config.toml.new` for you to merge. One exception: if the file still names the old default summary model (Llama 3.1 8B), setup switches it to the new one (Qwen 3.6 35B-A3B) and keeps a backup.
 
 A few settings exist only in the files, such as `extraArgs` (extra ownscribe flags) in `config.json`, and `backend = "whisperx"` (CPU instead of GPU, one language per recording) in `config.toml`.
 
