@@ -7,6 +7,7 @@
 // notes and summary (and, with Remember voices on, keeps the voiceprints on this Mac).
 
 import AppKit
+import Combine
 import SwiftUI
 
 struct SpeakerSample: Identifiable {
@@ -72,6 +73,9 @@ final class SpeakersModel: ObservableObject {
     @Published var message: String?
     var ownscribePath = ""
     var onSaved: ((String) -> Void)?
+    /// Each row is its own ObservableObject; forward their edits so the window (and the
+    /// Save button's enabled state) updates as names are typed.
+    private var entryWatchers: [AnyCancellable] = []
 
     var title: String { (folder as NSString).lastPathComponent }
     /// Voiceprints are only kept in speakers.json while Remember voices is on.
@@ -88,9 +92,13 @@ final class SpeakersModel: ObservableObject {
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let list = object["speakers"] as? [[String: Any]] else {
             speakers = []
+            entryWatchers = []
             return false
         }
         speakers = list.map(SpeakerEntry.init)
+        entryWatchers = speakers.map { entry in
+            entry.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+        }
         remember = canRemember
         return true
     }
