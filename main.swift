@@ -539,6 +539,8 @@ final class Session {
     var titleVotes: [String: Int] = [:]
     var lastTitleSample = Date.distantPast
     var bookmarks: [Date] = []
+    /// Notes typed in Live Captions during the call: when typing started, and the text.
+    var notes: [(Date, String)] = []
     /// Receives live audio from the helper for Live Captions.
     var liveServer: LiveAudioServer?
 
@@ -562,6 +564,9 @@ final class Session {
         var options: [String: Any] = ["keep_recording": saveRecording, "summarize": createSummary]
         if let title = meetingTitle { options["title"] = title }
         if !bookmarks.isEmpty { options["bookmarks"] = bookmarks.map { $0.timeIntervalSince1970 } }
+        if !notes.isEmpty {
+            options["notes"] = notes.map { ["at": $0.0.timeIntervalSince1970, "text": $0.1] as [String: Any] }
+        }
         if let data = try? JSONSerialization.data(withJSONObject: options) {
             try? data.write(to: optionsURL)
         }
@@ -956,7 +961,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
         current = session
         if #available(macOS 26, *) {
-            live.recordingStarted()
+            live.recordingStarted(at: session.started)
             if config.liveCaptions { live.show() }
         }
         sampleMeetingTitle(session)
@@ -1267,6 +1272,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             self.config.liveLanguage = language
             self.config.liveTranslateTo = translateTo
             saveConfig(self.config)
+        }
+        controller.companion.ownscribePath = expand(config.ownscribePath)
+        controller.companion.onNote = { [weak self] at, text in
+            guard let self, let session = self.current else { return false }
+            session.notes.append((at, text))
+            self.writeOptions(session)
+            log("Note \(session.notes.count) at \(Int(at.timeIntervalSince(session.started)))s")
+            return true
         }
         liveCaptionsController = controller
         return controller

@@ -236,6 +236,7 @@ final class LiveTranscriber: @unchecked Sendable {
 final class LiveCaptionsModel: ObservableObject {
     struct Line: Identifiable {
         let id = UUID()
+        let at = Date()
         let isMe: Bool
         let text: String
         var translation: String?
@@ -271,6 +272,25 @@ final class LiveCaptionsModel: ObservableObject {
     var onTranslateChange: (() -> Void)?
     var meLabel = "You"
     var themLabel = "Them"
+    /// When the recording started, for the times in the live transcript.
+    var recordingStart = Date()
+
+    /// "[m:ss] Name: words (→ translation)" lines, oldest first, for asking about the call.
+    func transcriptText() -> String {
+        var out = lines.map { line -> String in
+            let t = Int(max(0, line.at.timeIntervalSince(recordingStart)))
+            var row = String(format: "[%d:%02d] ", t / 60, t % 60) + (line.isMe ? meLabel : themLabel) + ": " + line.text
+            if let translation = line.translation, !translation.isEmpty { row += " (→ \(translation))" }
+            return row
+        }
+        for source in partial.keys.sorted() {
+            if let text = partial[source], !text.isEmpty {
+                let t = Int(max(0, Date().timeIntervalSince(recordingStart)))
+                out.append(String(format: "[%d:%02d] ", t / 60, t % 60) + (source == 0 ? meLabel : themLabel) + ": " + text)
+            }
+        }
+        return out.joined(separator: "\n")
+    }
 
     private var session: TranslationSession?
     private var sessionKey = ""
@@ -419,6 +439,7 @@ final class LiveCaptionsModel: ObservableObject {
 @available(macOS 26.0, *)
 final class LiveCaptionsController: NSObject, NSWindowDelegate {
     let model: LiveCaptionsModel
+    let companion = CallCompanion()
     /// Saves the language choices to TeamsWatcher's config.
     var onSettingsChanged: ((_ language: String, _ translateTo: String) -> Void)?
 
@@ -429,6 +450,7 @@ final class LiveCaptionsController: NSObject, NSWindowDelegate {
     init(language: String, translateTo: String) {
         model = LiveCaptionsModel(language: language, translateTo: translateTo)
         super.init()
+        companion.transcript = { [weak self] in self?.model.transcriptText() ?? "" }
         model.onLanguageChange = { [weak self] in
             guard let self else { return }
             self.onSettingsChanged?(self.model.language, self.model.translateTo)
@@ -449,7 +471,7 @@ final class LiveCaptionsController: NSObject, NSWindowDelegate {
 
     func show() {
         if panel == nil {
-            let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 560, height: 360),
+            let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 580, height: 460),
                                 styleMask: [.titled, .closable, .resizable, .utilityWindow],
                                 backing: .buffered, defer: false)
             panel.title = "Live Captions"
@@ -458,7 +480,7 @@ final class LiveCaptionsController: NSObject, NSWindowDelegate {
             panel.hidesOnDeactivate = false
             panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
             panel.isReleasedWhenClosed = false
-            panel.contentView = NSHostingView(rootView: LiveCaptionsView(model: model))
+            panel.contentView = NSHostingView(rootView: LiveCaptionsView(model: model, companion: companion))
             panel.delegate = self
             panel.center()
             panel.setFrameAutosaveName("LiveCaptions")
@@ -472,8 +494,10 @@ final class LiveCaptionsController: NSObject, NSWindowDelegate {
         stopTranscribers()
     }
 
-    func recordingStarted() {
+    func recordingStarted(at start: Date = Date()) {
         model.recording = true
+        model.recordingStart = start
+        companion.notesSaved = []
         model.status = ""
         if isOpen { startIfNeeded() }
     }
@@ -540,9 +564,206 @@ final class LiveCaptionsController: NSObject, NSWindowDelegate {
     }
 }
 
+/// The call companion under the captions: notes typed during the call (saved into the
+/// transcript as bookmarks with text) and questions about the call so far, answered by
+/// the local model from the live captions.
+@available(macOS 26.0, *)
+final class CallCompanion: ObservableObject {
+    @Published var noteText = "" {
+        didSet {
+            if noteText.isEmpty { noteStarted = nil } else if noteStarted == nil { noteStarted = Date() }
+        }
+    }
+    @Published var notesSaved: [String] = []
+    @Published var askText = ""
+    @Published var question = ""
+    @Published var answer = ""
+    @Published var askStatus = ""
+    @Published var busy = false
+
+    /// Saves a note at the moment typing started. Returns false when nothing is recording.
+    var onNote: ((Date, String) -> Bool)?
+    var ownscribePath = ""
+    var transcript: (() -> String)?
+    private var noteStarted: Date?
+    private var process: Process?
+
+    func saveNote() {
+        let text = noteText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        let at = noteStarted ?? Date()
+        if onNote?(at, text) == true {
+            notesSaved.append(text)
+            noteText = ""
+        } else {
+            NSSound.beep()
+        }
+    }
+
+    func ask(_ text: String?) {
+        guard !busy else { return }
+        let q = (text ?? askText).trimmingCharacters(in: .whitespacesAndNewlines)
+        let live = transcript?() ?? ""
+        guard !live.isEmpty else {
+            question = q.isEmpty ? "What did I miss?" : q
+            answer = "Nothing has been captioned yet."
+            return
+        }
+        guard FileManager.default.isExecutableFile(atPath: ownscribePath) else {
+            answer = "ownscribe wasn't found at \(ownscribePath)."
+            return
+        }
+        let file = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("tw-live-\(UUID().uuidString).txt")
+        guard (try? live.write(to: file, atomically: true, encoding: .utf8)) != nil else { return }
+        question = q.isEmpty ? "What did I miss?" : q
+        askText = ""
+        answer = ""
+        askStatus = "Starting the local model…"
+        busy = true
+
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: ownscribePath)
+        process.arguments = ["ask", "--json", "--transcript-file", file.path, q]
+        var env = ProcessInfo.processInfo.environment
+        env["PATH"] = shellPath
+        process.environment = env
+        let out = Pipe()
+        process.standardOutput = out
+        process.standardError = FileHandle.nullDevice
+        process.standardInput = FileHandle.nullDevice
+        var buffer = Data()
+        out.fileHandleForReading.readabilityHandler = { [weak self] handle in
+            let chunk = handle.availableData
+            guard !chunk.isEmpty else { return }
+            buffer.append(chunk)
+            while let newline = buffer.firstIndex(of: 0x0A) {
+                let line = buffer.subdata(in: buffer.startIndex..<newline)
+                buffer.removeSubrange(buffer.startIndex...newline)
+                guard let event = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { continue }
+                DispatchQueue.main.async { self?.handle(event) }
+            }
+        }
+        process.terminationHandler = { [weak self] proc in
+            out.fileHandleForReading.readabilityHandler = nil
+            try? FileManager.default.removeItem(at: file)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.busy = false
+                self.askStatus = ""
+                self.process = nil
+                if self.answer.isEmpty && proc.terminationStatus != 0 {
+                    self.answer = "The local model couldn't answer (status \(proc.terminationStatus))."
+                }
+            }
+        }
+        do {
+            try process.run()
+            self.process = process
+        } catch {
+            busy = false
+            askStatus = ""
+            answer = "Couldn't start ownscribe: \(error.localizedDescription)"
+        }
+    }
+
+    private func handle(_ event: [String: Any]) {
+        switch event["event"] as? String {
+        case "status": askStatus = event["message"] as? String ?? ""
+        case "token": answer += event["text"] as? String ?? ""
+        case "answer": answer = event["text"] as? String ?? answer
+        case "error": answer = event["message"] as? String ?? "Something went wrong."
+        default: break
+        }
+    }
+
+    func stop() {
+        process?.terminate()
+    }
+
+    func dismissAnswer() {
+        stop()
+        question = ""
+        answer = ""
+    }
+}
+
+@available(macOS 26.0, *)
+struct CompanionBar: View {
+    @ObservedObject var companion: CallCompanion
+    let recording: Bool
+    @FocusState private var noteFocused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if !companion.question.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(companion.question).font(.callout.bold())
+                        Spacer()
+                        if companion.busy {
+                            ProgressView().controlSize(.small)
+                        }
+                        Button { companion.dismissAnswer() } label: { Image(systemName: "xmark.circle.fill") }
+                            .buttonStyle(.borderless)
+                            .foregroundColor(.secondary)
+                            .help(companion.busy ? "Stop" : "Close")
+                    }
+                    if companion.answer.isEmpty {
+                        Text(companion.askStatus).font(.callout).foregroundColor(.secondary)
+                    } else {
+                        ScrollView {
+                            Text(markdown(companion.answer))
+                                .font(.callout)
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .frame(maxHeight: 160)
+                    }
+                }
+                .padding(8)
+                .background(RoundedRectangle(cornerRadius: 8).fill(Color.secondary.opacity(0.1)))
+            }
+            HStack(spacing: 8) {
+                Image(systemName: "square.and.pencil").foregroundColor(.secondary)
+                TextField(recording ? "Note for this moment (Return saves it to the transcript)"
+                                    : "Notes can be taken while a call is recorded",
+                          text: $companion.noteText)
+                    .textFieldStyle(.roundedBorder)
+                    .focused($noteFocused)
+                    .onSubmit { companion.saveNote() }
+                    .disabled(!recording)
+                if !companion.notesSaved.isEmpty {
+                    Text("\(companion.notesSaved.count) saved")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                        .help(companion.notesSaved.joined(separator: "\n"))
+                }
+            }
+            HStack(spacing: 8) {
+                Image(systemName: "questionmark.bubble").foregroundColor(.secondary)
+                TextField("Ask about this call, e.g. \"what did they just ask me?\"", text: $companion.askText)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit { companion.ask(nil) }
+                    .disabled(companion.busy)
+                Button("What did I miss?") { companion.ask("") }
+                    .disabled(companion.busy)
+                    .help("A quick catch-up on the last few minutes, from the local model")
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+    }
+
+    private func markdown(_ text: String) -> AttributedString {
+        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        return (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
+    }
+}
+
 @available(macOS 26.0, *)
 struct LiveCaptionsView: View {
     @ObservedObject var model: LiveCaptionsModel
+    let companion: CallCompanion
     @AppStorage("liveCaptionsTextSize") private var textSize = 15.0
     @AppStorage("liveCaptionsTranslationFirst") private var translationFirst = false
 
@@ -598,6 +819,8 @@ struct LiveCaptionsView: View {
                     proxy.scrollTo("bottom", anchor: .bottom)
                 }
             }
+            Divider()
+            CompanionBar(companion: companion, recording: model.recording)
             if !model.status.isEmpty || model.needsDownload {
                 Divider()
                 HStack {

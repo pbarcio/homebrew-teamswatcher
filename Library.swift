@@ -34,6 +34,8 @@ struct TranscriptTurn: Identifiable {
     let start: Double
     var lines: [TranscriptLine]
     var isBookmark = false
+    /// A note typed for the bookmark during the call.
+    var note: String?
 }
 
 struct ActionEntry: Identifiable, Hashable {
@@ -127,12 +129,19 @@ enum TranscriptParser {
             }
             let range = NSRange(line.startIndex..., in: line)
             if line.hasPrefix("> ★") {
+                // "> ★ Bookmark [mm:ss]" or "> ★ Bookmark [mm:ss] — note typed during the call"
+                let rest = line.replacingOccurrences(of: "> ★ Bookmark ", with: "")
                 var start = 0.0
-                if let m = stamped.firstMatch(in: line.replacingOccurrences(of: "> ★ Bookmark ", with: ""),
-                                              range: NSRange(location: 0, length: (line.replacingOccurrences(of: "> ★ Bookmark ", with: "") as NSString).length)) {
-                    start = seconds(m, line.replacingOccurrences(of: "> ★ Bookmark ", with: ""), from: 1)
+                var note: String?
+                if let m = stamped.firstMatch(in: rest, range: NSRange(rest.startIndex..., in: rest)) {
+                    start = seconds(m, rest, from: 1)
+                    let tail = text(m, rest, 4).trimmingCharacters(in: .whitespaces)
+                    if tail.hasPrefix("—") {
+                        let n = tail.dropFirst().trimmingCharacters(in: .whitespaces)
+                        note = n.isEmpty ? nil : n
+                    }
                 }
-                turns.append(TranscriptTurn(speaker: nil, start: start, lines: [], isBookmark: true))
+                turns.append(TranscriptTurn(speaker: nil, start: start, lines: [], isBookmark: true, note: note))
                 continue
             }
             if line.hasPrefix("> ↳") {
@@ -678,9 +687,15 @@ struct TurnView: View {
 
     var body: some View {
         if turn.isBookmark {
-            Label("Bookmark at \(clockString(turn.start))", systemImage: "bookmark.fill")
-                .foregroundColor(.orange)
-                .font(.callout.bold())
+            Label {
+                Text("Bookmark at \(clockString(turn.start))").bold()
+                    + Text(turn.note.map { " — \($0)" } ?? "")
+            } icon: {
+                Image(systemName: "bookmark.fill")
+            }
+            .foregroundColor(.orange)
+            .font(.callout)
+            .textSelection(.enabled)
         } else {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 8) {
