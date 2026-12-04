@@ -57,6 +57,7 @@ The title is the meeting's name from the Teams window. Otherwise the local model
 | Skip This Call | Stop, and don't record again until the current call ends. |
 | Pause Auto-Start | Stop recording calls automatically until you turn it back on. |
 | Save Recording / Create Summary | The two options above. |
+| Open TeamsWatcher (⌘O) | The meetings window (see below). |
 | Ask My Meetings… | Ask questions across your transcripts (see below). |
 | Open Latest Notes | Show the most recent recording's folder in Finder. |
 | Open Transcripts Folder | Open `~/ownscribe`. |
@@ -96,6 +97,17 @@ When the app itself changes, macOS asks for its Microphone and Screen Recording 
 Newer versions of Homebrew won't install anything from a tap until you trust it. If Check for Updates… says so, run `brew trust pbarcio/teamswatcher` once.
 
 From Terminal, the equivalent is `brew update && brew upgrade teamswatcher && teamswatcher-setup`. Run `brew update` first, because Homebrew only checks for new releases about once a day on its own.
+
+## The meetings window
+
+**Open TeamsWatcher** shows every recorded meeting in one window:
+
+- **Sidebar:** meetings by month, newest first, with icons for a summary, open action items and voices still to name. The search box matches titles straight away, and everything said or summarized once the transcripts are read (a second or two).
+- **Summary:** the meeting summary. If there isn't one, **Create Summary** makes it with the local model.
+- **Transcript:** who said what, with translations under other-language lines and search matches highlighted. If the recording was saved, click a time to play from there.
+- **Action Items:** tick items off; ticking writes to the meeting's `actions.json`. The **Action Items** row at the top of the sidebar lists open items from every meeting; click an item's time to jump to that moment in the transcript.
+- **Speakers:** name the voices, same as Name Speakers.
+- **Ask:** questions about just this meeting, answered by the local model.
 
 ## Ask My Meetings
 
@@ -138,6 +150,7 @@ After each call, the local model (once it's downloaded) lists the call's action 
 - From Terminal: `ownscribe actions list` (`--open` for just the ones not done), `ownscribe actions done <folder> <id>` to tick one off.
 - For recordings made before this: `ownscribe actions extract --missing` (about 30 seconds per hour of meeting).
 - Naming speakers also renames who owns each item.
+- In the app: the Action Items list in the meetings window.
 
 ## Claude and other AI agents (MCP)
 

@@ -207,3 +207,10 @@ def test_ask_plain_text(tmp_path, capsys):
     out = capsys.readouterr().out
     assert out.startswith("Send the runbook by Thursday [1].")
     assert "Sources:" in out and "Vendor sync at 0:10" in out
+
+
+def test_prepare_for_one_folder(tmp_path):
+    _setup(tmp_path)
+    folder = tmp_path / "2026-10-13 0930 - Cutover planning"
+    prepared = prepare(_config(tmp_path), "what was this about?", 5000, today=TODAY, folder=str(folder))
+    assert prepared.passages and {p.meeting.title for p in prepared.passages} == {"Cutover planning"}
