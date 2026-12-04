@@ -636,11 +636,11 @@ struct MeetingDetailView: View {
 
     @ViewBuilder private var summaryView: some View {
         if let summary {
-            ScrollView {
-                MarkdownBlock(text: summary.replacingOccurrences(of: "# Meeting Summary", with: ""))
-                    .padding(18)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
+            let query = model.searchText.trimmingCharacters(in: .whitespaces).lowercased()
+            let text = NSMutableAttributedString(attributedString:
+                DocumentBuilder.summary(summary.replacingOccurrences(of: "# Meeting Summary", with: "")))
+            let _ = DocumentBuilder.highlight(text, query)
+            DocumentText(text: text, contentKey: "summary|\(meeting.id)|\(summary.count)|\(query)")
         } else {
             VStack(alignment: .leading, spacing: 10) {
                 Text("No summary for this meeting.").font(.headline)
@@ -658,144 +658,30 @@ struct MeetingDetailView: View {
         }
     }
 
-    private var transcriptView: some View {
-        let audioURL = MeetingFiles.audio(meeting.folder)
-        let query = model.searchText.trimmingCharacters(in: .whitespaces).lowercased()
-        return ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 12) {
-                    if turns.isEmpty {
-                        Text("No transcript.").foregroundColor(.secondary)
-                    }
-                    ForEach(turns) { turn in
-                        TurnView(turn: turn, query: query, audioURL: audioURL, audio: audio).id(turn.id)
-                    }
-                }
-                .padding(18)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .onAppear { scroll(proxy) }
-            .onChange(of: model.scrollTarget) { _, _ in scroll(proxy) }
-        }
-    }
-
-    private func scroll(_ proxy: ScrollViewProxy) {
-        guard let target = model.scrollTarget else { return }
-        let turn = turns.last { !$0.isBookmark && $0.start <= target + 1 } ?? turns.first
-        if let turn {
-            DispatchQueue.main.async { withAnimation { proxy.scrollTo(turn.id, anchor: .top) } }
-        }
-        model.scrollTarget = nil
-    }
-}
-
-struct TurnView: View {
-    let turn: TranscriptTurn
-    let query: String
-    let audioURL: URL?
-    @ObservedObject var audio: AudioPlayback
-
-    var body: some View {
-        if turn.isBookmark {
-            Label {
-                Text("Bookmark at \(clockString(turn.start))").bold()
-                    + Text(turn.note.map { " — \($0)" } ?? "")
-            } icon: {
-                Image(systemName: "bookmark.fill")
-            }
-            .foregroundColor(.orange)
-            .font(.callout)
-            .textSelection(.enabled)
+    @ViewBuilder private var transcriptView: some View {
+        if turns.isEmpty {
+            Text("No transcript.").foregroundColor(.secondary).padding(18)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         } else {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 8) {
-                    Text(turn.speaker ?? "Unknown").font(.headline).foregroundColor(color(for: turn.speaker))
-                    timeButton(turn.start)
-                }
-                ForEach(turn.lines) { line in
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(highlighted(line.text)).textSelection(.enabled)
-                        if let translation = line.translation {
-                            Text(highlighted(translation)).italic().foregroundColor(.secondary).textSelection(.enabled)
-                        }
-                    }
-                    .help(clockString(line.start))
-                }
-            }
+            let audioURL = MeetingFiles.audio(meeting.folder)
+            let query = model.searchText.trimmingCharacters(in: .whitespaces).lowercased()
+            let (text, anchors) = DocumentBuilder.transcript(turns, query: query, hasAudio: audioURL != nil)
+            DocumentText(text: text, contentKey: "transcript|\(meeting.id)|\(turns.count)|\(query)",
+                         scrollRequest: scrollRequest(anchors),
+                         onLink: { url in
+                             guard let audioURL, let seconds = Double(url.absoluteString.dropFirst("tw-play:".count))
+                             else { return }
+                             audio.play(audioURL, at: seconds)
+                         })
         }
     }
 
-    @ViewBuilder private func timeButton(_ seconds: Double) -> some View {
-        if let audioURL {
-            Button(clockString(seconds)) { audio.play(audioURL, at: seconds) }
-                .buttonStyle(.link)
-                .font(.caption.monospacedDigit())
-                .help("Play from here")
-        } else {
-            Text(clockString(seconds)).font(.caption.monospacedDigit()).foregroundColor(.secondary)
-        }
-    }
-
-    private func highlighted(_ text: String) -> AttributedString {
-        var out = AttributedString(text)
-        guard !query.isEmpty else { return out }
-        for word in query.split(separator: " ") where word.count > 1 {
-            var searchStart = out.startIndex
-            while searchStart < out.endIndex,
-                  let range = out[searchStart...].range(of: String(word), options: .caseInsensitive) {
-                out[range].backgroundColor = .yellow.opacity(0.45)
-                searchStart = range.upperBound
-            }
-        }
-        return out
-    }
-
-    private func color(for speaker: String?) -> Color {
-        guard let speaker else { return .secondary }
-        let palette: [Color] = [.blue, .orange, .purple, .green, .pink, .teal, .brown, .indigo]
-        let hash = speaker.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0xFFFF }
-        return palette[hash % palette.count]
-    }
-}
-
-/// Headings, bullets and paragraphs with inline Markdown (bold, italics, links).
-struct MarkdownBlock: View {
-    let text: String
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            ForEach(Array(text.components(separatedBy: .newlines).enumerated()), id: \.offset) { _, raw in
-                line(raw)
-            }
-        }
-        .textSelection(.enabled)
-    }
-
-    @ViewBuilder private func line(_ raw: String) -> some View {
-        let trimmed = raw.trimmingCharacters(in: .whitespaces)
-        let indent = CGFloat(raw.prefix { $0 == " " }.count / 2) * 16
-        if trimmed.isEmpty {
-            Spacer().frame(height: 2)
-        } else if trimmed.hasPrefix("### ") {
-            Text(inline(String(trimmed.dropFirst(4)))).font(.subheadline.bold())
-        } else if trimmed.hasPrefix("## ") {
-            Text(inline(String(trimmed.dropFirst(3)))).font(.headline).padding(.top, 6)
-        } else if trimmed.hasPrefix("# ") {
-            Text(inline(String(trimmed.dropFirst(2)))).font(.title3.bold()).padding(.top, 6)
-        } else if trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text("•")
-                Text(inline(String(trimmed.dropFirst(2)))).fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(.leading, indent)
-        } else {
-            Text(inline(trimmed)).fixedSize(horizontal: false, vertical: true).padding(.leading, indent)
-        }
-    }
-
-    private func inline(_ s: String) -> AttributedString {
-        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        return (try? AttributedString(markdown: s, options: options)) ?? AttributedString(s)
+    /// Where to scroll for an action item's "at" time: the turn it falls in.
+    private func scrollRequest(_ anchors: [(Double, Int)]) -> (location: Int, id: UUID)? {
+        guard let target = model.scrollTarget else { return nil }
+        let location = anchors.last { $0.0 <= target + 1 }?.1 ?? 0
+        DispatchQueue.main.async { model.scrollTarget = nil }
+        return (location, UUID())
     }
 }
 
@@ -902,5 +788,244 @@ struct ActionList: View {
             }
         }
         .padding(.vertical, 2)
+    }
+}
+
+// MARK: - Selectable documents
+//
+// SwiftUI Text only selects within one view at a time, so the summary and transcript
+// are rendered into one NSTextView: drag-select across everything, ⌘A, ⌘C, ⌘F.
+
+struct DocumentText: NSViewRepresentable {
+    let text: NSAttributedString
+    /// Changes when the content should be replaced (so typing elsewhere doesn't reset selection).
+    let contentKey: String
+    /// Character location to scroll to; a new id asks again.
+    var scrollRequest: (location: Int, id: UUID)?
+    var onLink: ((URL) -> Void)?
+
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        var contentKey = ""
+        var scrollID: UUID?
+        var onLink: ((URL) -> Void)?
+
+        func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
+            let url = (link as? URL) ?? (link as? String).flatMap(URL.init(string:))
+            guard let url else { return false }
+            if url.scheme == "tw-play" {
+                onLink?(url)
+                return true
+            }
+            NSWorkspace.shared.open(url)
+            return true
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scroll = NSTextView.scrollableTextView()
+        scroll.drawsBackground = false
+        scroll.borderType = .noBorder
+        if let textView = scroll.documentView as? NSTextView {
+            textView.isEditable = false
+            textView.isSelectable = true
+            textView.drawsBackground = false
+            textView.usesFindBar = true
+            textView.isIncrementalSearchingEnabled = true
+            textView.textContainerInset = NSSize(width: 14, height: 14)
+            textView.delegate = context.coordinator
+            textView.linkTextAttributes = [
+                .foregroundColor: NSColor.linkColor,
+                .cursor: NSCursor.pointingHand,
+            ]
+        }
+        return scroll
+    }
+
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+        guard let textView = scroll.documentView as? NSTextView else { return }
+        context.coordinator.onLink = onLink
+        if context.coordinator.contentKey != contentKey {
+            context.coordinator.contentKey = contentKey
+            textView.textStorage?.setAttributedString(text)
+            textView.scrollToBeginningOfDocument(nil)
+        }
+        if let request = scrollRequest, request.id != context.coordinator.scrollID {
+            context.coordinator.scrollID = request.id
+            let location = min(request.location, textView.string.utf16.count)
+            DispatchQueue.main.async {
+                textView.layoutManager?.ensureLayout(for: textView.textContainer!)
+                let range = NSRange(location: location, length: 0)
+                if let rect = textView.layoutManager.map({ lm -> NSRect in
+                    let glyphs = lm.glyphRange(forCharacterRange: NSRange(location: location, length: 1),
+                                               actualCharacterRange: nil)
+                    return lm.boundingRect(forGlyphRange: glyphs, in: textView.textContainer!)
+                }) {
+                    textView.scroll(NSPoint(x: 0, y: max(0, rect.minY - 8)))
+                } else {
+                    textView.scrollRangeToVisible(range)
+                }
+                textView.setSelectedRange(range)
+            }
+        }
+    }
+}
+
+enum DocumentBuilder {
+    static let bodySize: CGFloat = 14
+
+    private static func paragraph(indent: CGFloat = 0, hanging: CGFloat = 0, before: CGFloat = 0,
+                                  after: CGFloat = 4) -> NSParagraphStyle {
+        let p = NSMutableParagraphStyle()
+        p.firstLineHeadIndent = indent
+        p.headIndent = indent + hanging
+        p.paragraphSpacingBefore = before
+        p.paragraphSpacing = after
+        p.lineSpacing = 2
+        if hanging > 0 { p.tabStops = [NSTextTab(textAlignment: .left, location: indent + hanging)] }
+        return p
+    }
+
+    /// Bold, italics, code and links from one line of Markdown.
+    static func inline(_ s: String, size: CGFloat, weight: NSFont.Weight = .regular,
+                       color: NSColor = .labelColor) -> NSMutableAttributedString {
+        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        let parsed = (try? AttributedString(markdown: s, options: options)) ?? AttributedString(s)
+        let out = NSMutableAttributedString()
+        for run in parsed.runs {
+            let piece = String(parsed[run.range].characters)
+            let intent = run.inlinePresentationIntent ?? []
+            var font = NSFont.systemFont(ofSize: size, weight: intent.contains(.stronglyEmphasized) ? .semibold : weight)
+            if intent.contains(.code) { font = .monospacedSystemFont(ofSize: size * 0.92, weight: .regular) }
+            if intent.contains(.emphasized) {
+                font = NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask)
+            }
+            var attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
+            if let link = run.link { attrs[.link] = link }
+            out.append(NSAttributedString(string: piece, attributes: attrs))
+        }
+        return out
+    }
+
+    static func summary(_ markdown: String) -> NSAttributedString {
+        let out = NSMutableAttributedString()
+        var first = true
+        for raw in markdown.components(separatedBy: .newlines) {
+            let trimmed = raw.trimmingCharacters(in: .whitespaces)
+            if trimmed.isEmpty { continue }
+            let level = CGFloat(raw.prefix { $0 == " " }.count / 2)
+            var line: NSMutableAttributedString
+            var style: NSParagraphStyle
+            if trimmed.hasPrefix("### ") {
+                line = inline(String(trimmed.dropFirst(4)), size: bodySize + 0.5, weight: .semibold)
+                style = paragraph(before: first ? 0 : 8)
+            } else if trimmed.hasPrefix("## ") {
+                line = inline(String(trimmed.dropFirst(3)), size: bodySize + 3, weight: .semibold)
+                style = paragraph(before: first ? 0 : 14, after: 6)
+            } else if trimmed.hasPrefix("# ") {
+                line = inline(String(trimmed.dropFirst(2)), size: bodySize + 6, weight: .bold)
+                style = paragraph(before: first ? 0 : 16, after: 8)
+            } else if trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") {
+                line = NSMutableAttributedString(string: "•\t", attributes: [
+                    .font: NSFont.systemFont(ofSize: bodySize), .foregroundColor: NSColor.secondaryLabelColor])
+                line.append(inline(trimmed.dropFirst(2).trimmingCharacters(in: .whitespaces), size: bodySize))
+                style = paragraph(indent: 4 + level * 18, hanging: 14)
+            } else if let m = trimmed.range(of: #"^\d+[.)]\s+"#, options: .regularExpression) {
+                line = NSMutableAttributedString(string: trimmed[m].trimmingCharacters(in: .whitespaces) + "\t",
+                                                 attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: bodySize, weight: .regular),
+                                                              .foregroundColor: NSColor.secondaryLabelColor])
+                line.append(inline(String(trimmed[m.upperBound...]), size: bodySize))
+                style = paragraph(indent: 4 + level * 18, hanging: 22)
+            } else {
+                line = inline(trimmed, size: bodySize)
+                style = paragraph(indent: level * 18, after: 8)
+            }
+            line.append(NSAttributedString(string: "\n"))
+            line.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: line.length))
+            out.append(line)
+            first = false
+        }
+        return out
+    }
+
+    private static let palette: [NSColor] = [.systemBlue, .systemOrange, .systemPurple, .systemGreen,
+                                             .systemPink, .systemTeal, .systemBrown, .systemIndigo]
+
+    static func speakerColor(_ speaker: String?) -> NSColor {
+        guard let speaker else { return .secondaryLabelColor }
+        let hash = speaker.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0xFFFF }
+        return palette[hash % palette.count]
+    }
+
+    /// The transcript, plus where each turn starts (seconds → character location).
+    static func transcript(_ turns: [TranscriptTurn], query: String, hasAudio: Bool)
+        -> (NSAttributedString, [(Double, Int)]) {
+        let out = NSMutableAttributedString()
+        var anchors: [(Double, Int)] = []
+        let body = NSFont.systemFont(ofSize: bodySize)
+        let small = NSFont.monospacedDigitSystemFont(ofSize: bodySize - 2, weight: .regular)
+        func time(_ seconds: Double) -> NSAttributedString {
+            var attrs: [NSAttributedString.Key: Any] = [.font: small, .foregroundColor: NSColor.secondaryLabelColor]
+            if hasAudio {
+                attrs[.link] = URL(string: "tw-play:\(seconds)")!
+                attrs[.toolTip] = "Play from here"
+            }
+            return NSAttributedString(string: clockString(seconds), attributes: attrs)
+        }
+        for turn in turns {
+            let start = out.length
+            if turn.isBookmark {
+                let line = NSMutableAttributedString(string: "★ Bookmark at \(clockString(turn.start))", attributes: [
+                    .font: NSFont.systemFont(ofSize: bodySize - 1, weight: .semibold), .foregroundColor: NSColor.systemOrange])
+                if let note = turn.note {
+                    line.append(NSAttributedString(string: " — \(note)", attributes: [
+                        .font: NSFont.systemFont(ofSize: bodySize - 1), .foregroundColor: NSColor.systemOrange]))
+                }
+                line.append(NSAttributedString(string: "\n"))
+                line.addAttribute(.paragraphStyle, value: paragraph(before: 4, after: 10),
+                                  range: NSRange(location: 0, length: line.length))
+                out.append(line)
+                continue
+            }
+            anchors.append((turn.start, start))
+            let header = NSMutableAttributedString(string: turn.speaker ?? "Unknown", attributes: [
+                .font: NSFont.systemFont(ofSize: bodySize, weight: .semibold), .foregroundColor: speakerColor(turn.speaker)])
+            header.append(NSAttributedString(string: "   ", attributes: [.font: body]))
+            header.append(time(turn.start))
+            header.append(NSAttributedString(string: "\n"))
+            header.addAttribute(.paragraphStyle, value: paragraph(before: out.length == 0 ? 0 : 10, after: 2),
+                                range: NSRange(location: 0, length: header.length))
+            out.append(header)
+            for line in turn.lines {
+                let text = NSMutableAttributedString(string: line.text + "\n", attributes: [
+                    .font: body, .foregroundColor: NSColor.labelColor, .paragraphStyle: paragraph(after: 3),
+                    .toolTip: clockString(line.start)])
+                if let translation = line.translation {
+                    let italic = NSFontManager.shared.convert(NSFont.systemFont(ofSize: bodySize - 0.5),
+                                                              toHaveTrait: .italicFontMask)
+                    text.append(NSAttributedString(string: "↳ " + translation + "\n", attributes: [
+                        .font: italic, .foregroundColor: NSColor.secondaryLabelColor,
+                        .paragraphStyle: paragraph(indent: 0, after: 5)]))
+                }
+                out.append(text)
+            }
+        }
+        highlight(out, query)
+        return (out, anchors)
+    }
+
+    static func highlight(_ text: NSMutableAttributedString, _ query: String) {
+        let haystack = text.string as NSString
+        for word in query.split(separator: " ") where word.count > 1 {
+            var range = NSRange(location: 0, length: haystack.length)
+            while true {
+                let found = haystack.range(of: String(word), options: .caseInsensitive, range: range)
+                if found.location == NSNotFound { break }
+                text.addAttribute(.backgroundColor, value: NSColor.systemYellow.withAlphaComponent(0.45), range: found)
+                let next = found.location + found.length
+                range = NSRange(location: next, length: haystack.length - next)
+            }
+        }
     }
 }
