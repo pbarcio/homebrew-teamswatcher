@@ -23,7 +23,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from ownscribe.config import Config
-from ownscribe.output.naming import parse_folder_name
+from ownscribe.output.naming import find_notes, find_summary, find_transcript, recording_folders
 from ownscribe.summarization.base import estimate_tokens
 
 # -- Data -------------------------------------------------------------------
@@ -61,29 +61,21 @@ def discover_meetings(output_dir: Path) -> list[MeetingDoc]:
     if not output_dir.is_dir():
         return []
     found: list[MeetingDoc] = []
-    for folder in output_dir.iterdir():
-        if not folder.is_dir():
-            continue
-        parsed = parse_folder_name(folder.name)
-        if parsed is None:
-            continue
+    for folder, parsed in recording_folders(output_dir):
         try:
             started = parsed.started
         except ValueError:
             continue
-        transcript = folder / "transcript.md"
-        summary = folder / "summary.md"
-        notes = folder / f"{folder.name}.md"
-        if not notes.exists():
-            candidates = sorted(p for p in folder.glob("*.md") if p.name not in ("transcript.md", "summary.md"))
-            notes = candidates[0] if candidates else None
+        transcript = find_transcript(folder, ("md",))
+        summary = find_summary(folder, ("md",))
+        notes = find_notes(folder)
         doc = MeetingDoc(
             folder=folder,
             title=parsed.title or "Recording",
             started=started,
             notes=notes,
-            transcript=transcript if transcript.exists() else None,
-            summary=summary if summary.exists() else None,
+            transcript=transcript,
+            summary=summary,
         )
         if doc.transcript or doc.summary or doc.notes:
             found.append(doc)
@@ -485,16 +477,9 @@ def _stream_answer(summarizer, system: str, prompt: str, on_token) -> str:
 
 
 def _model_cached(model: str) -> bool:
-    if not model.startswith("hf:"):
-        return True
-    try:
-        from huggingface_hub import try_to_load_from_cache
+    from ownscribe.summarization import model_is_cached
 
-        spec = model[3:]
-        repo, filename = spec.rsplit("/", 1)
-        return isinstance(try_to_load_from_cache(repo, filename), str)
-    except Exception:
-        return True
+    return model_is_cached(model)
 
 
 def ask(

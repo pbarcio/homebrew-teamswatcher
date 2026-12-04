@@ -126,6 +126,15 @@ TITLE_PROMPT = (
     "\n\n{summary}"
 )
 
+TRANSCRIPT_TITLE_PROMPT = (
+    "Here is the start of a meeting transcript. Write a short, specific title of 3-6 words "
+    "that says what the meeting was about, like a calendar entry (for example "
+    "\"Cutover plan for payroll\" or \"Vendor contract renewal\"). Avoid generic words like "
+    "\"Meeting\", \"Call\", \"Discussion\" or \"Sync\" on their own. "
+    "Return ONLY the title, nothing else. No quotes, no punctuation at the end, no explanation."
+    "\n\n{transcript}"
+)
+
 
 def resolve_template(
     template_name: str, user_templates: dict | None = None,

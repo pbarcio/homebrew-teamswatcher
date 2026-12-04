@@ -720,7 +720,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         menu.addItem(latestNotesItem)
         menu.addItem(item("Open Transcripts Folder", #selector(openTranscripts)))
         tidyItem = item("Tidy Transcripts Folder…", #selector(tidyTranscripts))
-        tidyItem.toolTip = "One folder per recording: renames older folders and moves notes out of Exports."
+        tidyItem.toolTip = "Moves older recordings into year and month folders and renames them and their files."
         menu.addItem(tidyItem)
         menu.addItem(item("Open Logs", #selector(openLogs)))
         menu.addItem(item("Log Audio Processes (Debug)", #selector(dumpAudioProcesses)))
@@ -978,7 +978,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             notify("No speech was detected", "Nothing was transcribed. Click to see the log.", open: session.logURL.path)
         } else if status == 0, let notes {
             latestNotesPath = notes
-            let name = (notes as NSString).lastPathComponent
+            // The folder carries the date, time and title; the file is just Notes.md.
+            let name = ((notes as NSString).deletingLastPathComponent as NSString).lastPathComponent
             if results["system_audio"] == "silent" {
                 notify("Meeting notes ready (your mic only)",
                        "No call audio was captured; check Screen & System Audio Recording permission. Click to show \(name)",

@@ -326,10 +326,12 @@ def settings_set(changes_json: str) -> None:
 @click.option("--apply", "apply_changes", is_flag=True, help="Make the changes (without it, only show them).")
 @click.pass_context
 def tidy(ctx: click.Context, apply_changes: bool) -> None:
-    """Organize the output folder: one "YYYY-MM-DD HHMM - Title" folder per recording.
+    """Organize the output folder: year/month folders, one "2026-10-19 Mon 14.05 – Title"
+    folder per recording, with Notes.md, Transcript.md and Summary.md inside.
 
-    Renames older folders, moves notes from the old Exports folder into their recording's
-    folder, and removes empty folders. Shows what it would do unless --apply is given.
+    Moves and renames older folders and files, moves notes from the old Exports folder
+    into their recording's folder, and removes empty folders. Shows what it would do
+    unless --apply is given.
     """
     from pathlib import Path
 
@@ -350,9 +352,15 @@ def tidy(ctx: click.Context, apply_changes: bool) -> None:
         click.echo(f"{output_dir} is already tidy.")
     else:
         if plan.renames:
-            click.echo("Rename:")
+            click.echo("Move and rename:")
             for src, dst in plan.renames:
-                click.echo(f"  {src.name}  ->  {dst.name}")
+                click.echo(f"  {rel(src)}  ->  {rel(dst)}")
+        if plan.file_renames:
+            folders = {dst.parent for _, dst in plan.file_renames}
+            click.echo(
+                f"Rename files in {len(folders)} folder{'s' if len(folders) != 1 else ''} "
+                "to Notes.md, Transcript.md and Summary.md."
+            )
         if plan.moves:
             click.echo("Move notes into their recording's folder:")
             for src, dst in plan.moves:

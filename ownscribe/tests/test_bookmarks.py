@@ -151,10 +151,10 @@ def test_pipeline_uses_window_title_and_bookmarks(tmp_path):
             config, audio_path, out_dir, meeting_title="Weekly cutover sync", bookmarks=[13.0]
         )
 
-    final_dir = tmp_path / "out" / "2026-10-20 0930 - Weekly cutover sync"
+    final_dir = tmp_path / "out" / "2026-10-20 Tue 09.30 – Weekly cutover sync"
     assert final_dir.is_dir()
     summarizer.generate_title.assert_not_called()
     assert "★ Them: The cutover moves to March 15th." in summarizer.summarize.call_args[0][0]
-    assert "> ★ Bookmark [00:13]" in (final_dir / "transcript.md").read_text()
-    notes = (final_dir / "2026-10-20 0930 - Weekly cutover sync.md").read_text()
+    assert "> ★ Bookmark [00:13]" in (final_dir / "Transcript.md").read_text()
+    notes = (final_dir / "Notes.md").read_text()
     assert "# Weekly cutover sync" in notes and "## Bookmarks" in notes

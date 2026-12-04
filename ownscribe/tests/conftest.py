@@ -15,6 +15,14 @@ import pytest
 from ownscribe.transcription.models import Segment, TranscriptResult
 
 
+@pytest.fixture(autouse=True)
+def _no_local_model_titles(request, monkeypatch):
+    """Keep tests from loading a real local model to title a recording, whatever happens
+    to be downloaded on this machine. Mark a test `real_titles` to opt out."""
+    if "real_titles" not in request.keywords:
+        monkeypatch.setattr("ownscribe.pipeline._title_from_transcript", lambda config, result: "")
+
+
 @pytest.fixture
 def sample_transcript() -> TranscriptResult:
     """A basic transcript with two segments, no speakers."""
