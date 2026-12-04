@@ -59,6 +59,53 @@ enum MeetingFiles {
     static func summary(_ f: URL) -> URL? { first(f, ["Summary.md", "summary.md"]) }
     static func notes(_ f: URL) -> URL? { first(f, ["Notes.md", f.lastPathComponent + ".md"]) }
     static func audio(_ f: URL) -> URL? { first(f, ["recording.wav", "recording.flac", "recording.m4a"]) }
+    static func followup(_ f: URL) -> URL? { first(f, ["Follow-up.md"]) }
+
+    /// The summary template recorded in meeting.json ("project", "one-on-one", ...).
+    static func template(_ f: URL) -> String? {
+        guard let data = try? Data(contentsOf: f.appendingPathComponent("meeting.json")),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        return object["template"] as? String
+    }
+}
+
+/// Summary templates, as ownscribe names them (see `ownscribe templates`).
+let summaryTemplates: [(name: String, label: String)] = [
+    ("meeting", "General meeting"), ("one-on-one", "One-on-one"), ("standup", "Stand-up"),
+    ("client", "Client or vendor call"), ("project", "Project check-in"), ("brief", "Brief bullets"),
+]
+
+func summaryTemplateLabel(_ name: String?) -> String {
+    guard let name else { return "General meeting" }
+    return summaryTemplates.first { $0.name == name }?.label ?? name
+}
+
+/// A follow-up email draft: "Subject: …", a blank line, then the body.
+struct FollowUpDraft {
+    var subject: String
+    var body: String
+
+    init(subject: String, body: String) {
+        self.subject = subject
+        self.body = body
+    }
+
+    init?(text: String) {
+        var rest = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !rest.isEmpty else { return nil }
+        var subject = ""
+        if rest.lowercased().hasPrefix("subject:") {
+            let line = rest.prefix { $0 != "\n" }
+            subject = String(line.dropFirst("subject:".count)).trimmingCharacters(in: .whitespaces)
+            rest = String(rest.dropFirst(line.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        self.init(subject: subject, body: rest)
+    }
+
+    var text: String { "Subject: \(subject)\n\n\(body)\n" }
+
+    /// The body as plain text for an email: **bold** markers removed.
+    var plainBody: String { body.replacingOccurrences(of: "**", with: "") }
 }
 
 enum FolderNames {
@@ -211,7 +258,8 @@ enum ActionsFile {
 
 final class LibraryModel: ObservableObject {
     enum Tab: String, CaseIterable, Identifiable {
-        case summary = "Summary", transcript = "Transcript", actions = "Action Items", speakers = "Speakers", ask = "Ask"
+        case summary = "Summary", transcript = "Transcript", actions = "Action Items", followup = "Follow-up Email"
+        case speakers = "Speakers", ask = "Ask"
         var id: String { rawValue }
     }
 
@@ -227,6 +275,8 @@ final class LibraryModel: ObservableObject {
     /// Where the transcript should scroll to (seconds), set by clicking an action item's time.
     @Published var scrollTarget: Double?
     @Published var busyMessage: String?
+    /// Goes up each time an ownscribe run finishes, so open views reload their files.
+    @Published var revision = 0
 
     var rootPath = ""
     var ownscribePath = ""
@@ -401,6 +451,7 @@ final class LibraryModel: ObservableObject {
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.busyMessage = nil
+                self.revision += 1
                 self.reload { [weak self] in
                     guard let self, let follow, !self.meetings.contains(where: { $0.id == follow.id }) else { return }
                     let sameTime = self.meetings.filter { $0.started == follow.started }
@@ -553,6 +604,7 @@ struct MeetingDetailView: View {
     @State private var duration: String?
     @State private var languages: String?
     @State private var summary: String?
+    @State private var template: String?
 
     private static let format: DateFormatter = {
         let f = DateFormatter()
@@ -602,6 +654,7 @@ struct MeetingDetailView: View {
             case .transcript: transcriptView
             case .actions: ActionList(model: model, entries: model.actions.filter { $0.meetingID == meeting.id },
                                       showMeeting: false)
+            case .followup: FollowUpView(model: model, meeting: meeting)
             case .speakers:
                 SpeakersView(model: model.speakersModel(for: meeting),
                              openNotes: { model.openNotes?(meeting.id) },
@@ -612,6 +665,7 @@ struct MeetingDetailView: View {
         }
         .onAppear(perform: load)
         .onChange(of: meeting.hasSummary) { _, _ in load() }
+        .onChange(of: model.revision) { _, _ in load() }
     }
 
     private var languageNames: String? {
@@ -631,6 +685,7 @@ struct MeetingDetailView: View {
             languages = parsed.languages
         }
         summary = MeetingFiles.summary(meeting.folder).flatMap { try? String(contentsOf: $0, encoding: .utf8) }
+        template = MeetingFiles.template(meeting.folder)
         if model.tab == .speakers && !meeting.hasSpeakers { model.tab = .summary }
     }
 
@@ -640,7 +695,26 @@ struct MeetingDetailView: View {
             let text = NSMutableAttributedString(attributedString:
                 DocumentBuilder.summary(summary.replacingOccurrences(of: "# Meeting Summary", with: "")))
             let _ = DocumentBuilder.highlight(text, query)
-            DocumentText(text: text, contentKey: "summary|\(meeting.id)|\(summary.count)|\(query)")
+            VStack(spacing: 0) {
+                HStack {
+                    Spacer()
+                    Menu {
+                        ForEach(summaryTemplates, id: \.name) { template in
+                            Button(template.label) { rewriteSummary(template.name) }
+                                .disabled(template.name == (self.template ?? "meeting"))
+                        }
+                    } label: {
+                        Text("Template: \(summaryTemplateLabel(self.template))").font(.caption)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .disabled(model.busyMessage != nil || MeetingFiles.transcript(meeting.folder) == nil)
+                    .help("Rewrite the summary for this kind of meeting. The folder keeps its name.")
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                DocumentText(text: text, contentKey: "summary|\(meeting.id)|\(summary.count)|\(query)")
+            }
         } else {
             VStack(alignment: .leading, spacing: 10) {
                 Text("No summary for this meeting.").font(.headline)
@@ -676,12 +750,125 @@ struct MeetingDetailView: View {
         }
     }
 
+    private func rewriteSummary(_ name: String) {
+        guard let transcript = MeetingFiles.transcript(meeting.folder) else { return }
+        model.run(["summarize", transcript.path, "--template", name, "--keep-title"],
+                  message: "Rewriting the summary as \(summaryTemplateLabel(name).lowercased())…", follow: meeting)
+    }
+
     /// Where to scroll for an action item's "at" time: the turn it falls in.
     private func scrollRequest(_ anchors: [(Double, Int)]) -> (location: Int, id: UUID)? {
         guard let target = model.scrollTarget else { return nil }
         let location = anchors.last { $0.0 <= target + 1 }?.1 ?? 0
         DispatchQueue.main.async { model.scrollTarget = nil }
         return (location, UUID())
+    }
+}
+
+/// The meeting's follow-up email draft: edit it, redraft it shorter or more formal, copy it,
+/// or open it as a new email. Nothing is sent by TeamsWatcher.
+struct FollowUpView: View {
+    @ObservedObject var model: LibraryModel
+    let meeting: MeetingItem
+    @State private var subject = ""
+    @State private var emailBody = ""
+    @State private var loaded = false
+    @State private var copied = false
+
+    private var hasDraft: Bool { loaded && !emailBody.isEmpty }
+    private var canDraft: Bool {
+        MeetingFiles.summary(meeting.folder) != nil || MeetingFiles.transcript(meeting.folder) != nil
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if hasDraft {
+                HStack(spacing: 8) {
+                    Text("Subject").foregroundColor(.secondary)
+                    TextField("Subject", text: $subject)
+                        .textFieldStyle(.roundedBorder)
+                        .onSubmit(save)
+                }
+                TextEditor(text: $emailBody)
+                    .font(.body)
+                    .scrollContentBackground(.hidden)
+                    .padding(8)
+                    .background(RoundedRectangle(cornerRadius: 8).stroke(Color.secondary.opacity(0.3)))
+                    .onChange(of: emailBody) { _, _ in copied = false }
+                HStack(spacing: 8) {
+                    Button("Shorter") { redraft("shorter") }
+                    Button("More Formal") { redraft("formal") }
+                    Button("Friendlier") { redraft("friendly") }
+                    Button("Again") { redraft("default") }
+                        .help("Write a new draft")
+                    Spacer()
+                    if copied { Text("Copied").font(.caption).foregroundColor(.secondary) }
+                    Button("Copy") { copy() }
+                    Button("Open as Email") { openEmail() }
+                        .keyboardShortcut(.defaultAction)
+                        .help("Opens a new message in your email app. Add the recipients there.")
+                }
+                .disabled(model.busyMessage != nil)
+                Text("A draft from the local model. Check names, dates and promises before sending.")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            } else {
+                Text("No follow-up email yet.").font(.headline)
+                Text(canDraft
+                     ? "Draft one from this meeting's summary and action items with the local model."
+                     : "This meeting has no summary or transcript to write from.")
+                    .foregroundColor(.secondary)
+                if canDraft {
+                    Button("Draft Follow-up Email") { redraft("default") }
+                        .disabled(model.busyMessage != nil)
+                }
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .onAppear(perform: load)
+        .onChange(of: model.revision) { _, _ in load() }
+        .onDisappear(perform: save)
+    }
+
+    private var draft: FollowUpDraft { FollowUpDraft(subject: subject, body: emailBody) }
+
+    private func load() {
+        let text = MeetingFiles.followup(meeting.folder).flatMap { try? String(contentsOf: $0, encoding: .utf8) }
+        let parsed = text.flatMap(FollowUpDraft.init(text:))
+        subject = parsed?.subject ?? ""
+        emailBody = parsed?.body ?? ""
+        loaded = true
+    }
+
+    /// Keeps hand edits in Follow-up.md.
+    private func save() {
+        guard hasDraft else { return }
+        let url = meeting.folder.appendingPathComponent("Follow-up.md")
+        let current = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+        if current != draft.text { try? draft.text.write(to: url, atomically: true, encoding: .utf8) }
+    }
+
+    private func redraft(_ style: String) {
+        save()
+        model.run(["followup", meeting.folder.path, "--style", style], message: "Drafting the follow-up email…")
+    }
+
+    private func copy() {
+        save()
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString("Subject: \(subject)\n\n\(draft.plainBody)", forType: .string)
+        copied = true
+    }
+
+    private func openEmail() {
+        save()
+        var parts = URLComponents()
+        parts.scheme = "mailto"
+        parts.queryItems = [URLQueryItem(name: "subject", value: subject),
+                            URLQueryItem(name: "body", value: draft.plainBody)]
+        if let url = parts.url { NSWorkspace.shared.open(url) }
     }
 }
 
