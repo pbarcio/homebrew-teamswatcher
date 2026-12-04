@@ -237,7 +237,7 @@ final class LibraryModel: ObservableObject {
 
     var selectedMeeting: MeetingItem? { meetings.first { $0.id == selection } }
 
-    func reload() {
+    func reload(then done: (() -> Void)? = nil) {
         let root = URL(fileURLWithPath: rootPath)
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let found = Self.scan(root)
@@ -250,6 +250,7 @@ final class LibraryModel: ObservableObject {
                 self.indexReady = false
                 if !self.searchText.isEmpty { self.buildIndexIfNeeded() }
                 if self.selection == nil { self.selection = found.first?.id }
+                done?()
             }
         }
     }
@@ -378,10 +379,12 @@ final class LibraryModel: ObservableObject {
         return model
     }
 
-    /// Runs ownscribe in the background, then reloads.
-    func run(_ args: [String], message: String) {
+    /// Runs ownscribe in the background, then reloads. With *follow*, stays on that meeting
+    /// even if ownscribe renamed its folder (Create Summary retitles it).
+    func run(_ args: [String], message: String, follow: MeetingItem? = nil) {
         guard busyMessage == nil, FileManager.default.isExecutableFile(atPath: ownscribePath) else { return }
         busyMessage = message
+        let before = Set(meetings.map(\.id))
         let path = ownscribePath
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let process = Process()
@@ -396,8 +399,15 @@ final class LibraryModel: ObservableObject {
             try? process.run()
             process.waitUntilExit()
             DispatchQueue.main.async {
-                self?.busyMessage = nil
-                self?.reload()
+                guard let self else { return }
+                self.busyMessage = nil
+                self.reload { [weak self] in
+                    guard let self, let follow, !self.meetings.contains(where: { $0.id == follow.id }) else { return }
+                    let sameTime = self.meetings.filter { $0.started == follow.started }
+                    if let moved = sameTime.first(where: { !before.contains($0.id) }) ?? sameTime.first {
+                        self.selection = moved.id
+                    }
+                }
             }
         }
     }
@@ -638,7 +648,7 @@ struct MeetingDetailView: View {
                     .foregroundColor(.secondary)
                 if let transcript = MeetingFiles.transcript(meeting.folder) {
                     Button("Create Summary") {
-                        model.run(["summarize", transcript.path], message: "Summarizing…")
+                        model.run(["summarize", transcript.path], message: "Summarizing…", follow: meeting)
                     }
                     .disabled(model.busyMessage != nil)
                 }
