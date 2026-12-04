@@ -148,6 +148,9 @@ def extract_actions(summarizer, result, me: str, meeting_date: date | None = Non
         "required": ["items"],
     }
     reply = summarizer.chat(system, template.format(transcript=text), json_mode=True, json_schema=schema)
+    if not reply.strip():
+        # A real "no action items" answer is {"items": []}; nothing at all means the model failed.
+        raise RuntimeError("The local model returned no answer.")
     start, end = reply.find("{"), reply.rfind("}")
     if start < 0 or end <= start:
         return []

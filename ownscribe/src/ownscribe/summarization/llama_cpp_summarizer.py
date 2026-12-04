@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import logging
 import os
+import time
 from collections.abc import Callable
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -166,6 +167,25 @@ class LlamaCppSummarizer(Summarizer):
         _disable_thinking(self._llm)
         return self._llm
 
+    # On Apple Silicon a decode step sometimes fails (llama_decode returned -3, a Metal
+    # command buffer error, e.g. under GPU memory pressure). It usually works on retry.
+    _RETRIES = 3
+
+    def _completion(self, **kwargs):
+        """llm.create_chat_completion, retrying transient decode failures."""
+        llm = self._get_llm()
+        for attempt in range(self._RETRIES):
+            try:
+                return llm.create_chat_completion(**kwargs)
+            except RuntimeError as exc:
+                if "llama_decode" not in str(exc) or attempt == self._RETRIES - 1:
+                    raise
+                logger.warning("Local model step failed (%s); retrying", exc)
+                with contextlib.suppress(Exception):
+                    llm.reset()
+                time.sleep(1 + 2 * attempt)
+        raise RuntimeError("unreachable")
+
     def count_tokens(self, text: str) -> int:
         """Count tokens with the model's own tokenizer, not a character estimate."""
         if not text:
@@ -184,7 +204,6 @@ class LlamaCppSummarizer(Summarizer):
         json_mode: bool = False,
         json_schema: dict | None = None,
     ) -> str:
-        llm = self._get_llm()
         messages = [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_prompt},
@@ -206,7 +225,7 @@ class LlamaCppSummarizer(Summarizer):
                 kwargs: dict = {}
                 if fmt is not None:
                     kwargs["response_format"] = fmt
-                response = llm.create_chat_completion(messages=messages, **kwargs)
+                response = self._completion(messages=messages, **kwargs)
                 return clean_response(response["choices"][0]["message"]["content"] or "")
             except Exception:
                 continue
@@ -221,8 +240,7 @@ class LlamaCppSummarizer(Summarizer):
             return False
 
     def _complete(self, system_prompt: str, user_prompt: str) -> str:
-        llm = self._get_llm()
-        response = llm.create_chat_completion(
+        response = self._completion(
             messages=[
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
@@ -236,8 +254,7 @@ class LlamaCppSummarizer(Summarizer):
     def generate_title(self, summary_text: str) -> str:
         from ownscribe.summarization.prompts import TITLE_PROMPT, TITLE_SYSTEM
 
-        llm = self._get_llm()
-        response = llm.create_chat_completion(
+        response = self._completion(
             messages=[
                 {"role": "system", "content": TITLE_SYSTEM},
                 {"role": "user", "content": TITLE_PROMPT.format(summary=summary_text)},
