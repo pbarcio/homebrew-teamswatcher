@@ -175,6 +175,30 @@ def rename_speakers(
         path = folder / RECORD_FILE
         path.write_text(json.dumps(record, indent=2, ensure_ascii=False) + "\n")
         result.changed_files.append(path)
+
+    # Action items owned by a renamed speaker, and mentions of them in the task text.
+    from ownscribe.actions import ACTIONS_FILE
+
+    actions_path = folder / ACTIONS_FILE
+    if actions_path.exists():
+        try:
+            data = json.loads(actions_path.read_text())
+            changed = False
+            for item in data.get("items", []):
+                if item.get("owner") in names:
+                    item["owner"] = names[item["owner"]]
+                    changed = True
+                for old_label, new_name in names.items():
+                    if old_label.startswith("Speaker "):
+                        text = _mention_re(old_label).sub(new_name, item.get("text", ""))
+                        if text != item.get("text"):
+                            item["text"] = text
+                            changed = True
+            if changed:
+                actions_path.write_text(json.dumps(data, indent=2, ensure_ascii=False))
+                result.changed_files.append(actions_path)
+        except (OSError, ValueError):
+            result.problems.append(f"Couldn't update {actions_path.name}")
     return result
 
 

@@ -1,0 +1,125 @@
+from __future__ import annotations
+
+import json
+from datetime import date
+
+from click.testing import CliRunner
+
+from ownscribe.actions import (
+    ActionItem,
+    all_actions,
+    extract_actions,
+    read_actions,
+    set_done,
+    timed_transcript,
+    write_actions,
+)
+from ownscribe.transcription.models import Segment, TranscriptResult
+
+
+def _result():
+    return TranscriptResult(segments=[
+        Segment(text="Can you send the runbook by Thursday?", start=65, end=70, speaker="Speaker 1"),
+        Segment(text="Sure, I'll send it.", start=71, end=73, speaker="Pierce"),
+        Segment(text="Te lo mando.", start=74, end=75, speaker="Pierce", translation="I'll send it to you."),
+    ])
+
+
+class FakeModel:
+    context_size = 32768
+
+    def __init__(self, reply):
+        self.reply = reply
+        self.prompts = []
+
+    def _input_budget(self, system, template):
+        return 20000
+
+    def count_tokens(self, text):
+        return len(text) // 4
+
+    def chat(self, system, prompt, json_mode=False, json_schema=None):
+        self.prompts.append(prompt)
+        return self.reply
+
+
+def test_timed_transcript_merges_turns_and_uses_translations():
+    text = timed_transcript(_result())
+    assert text.splitlines() == [
+        "[1:05] Speaker 1: Can you send the runbook by Thursday?",
+        "[1:11] Pierce: Sure, I'll send it. I'll send it to you.",
+    ]
+
+
+def test_extract_actions_parses_and_cleans():
+    reply = json.dumps({"items": [
+        {"task": "Send the runbook", "owner": "Pierce", "due": "Thursday", "due_date": "2026-12-10", "at": "1:11"},
+        {"task": "send the runbook!", "owner": None, "due": None, "due_date": "next week", "at": None},
+        {"task": "", "owner": None, "due": None, "due_date": None, "at": None},
+    ]})
+    model = FakeModel(reply)
+    items = extract_actions(model, _result(), "Pierce", date(2026, 12, 4))
+    assert len(items) == 1
+    item = items[0]
+    assert (item.text, item.owner, item.due, item.due_date, item.at) == (
+        "Send the runbook", "Pierce", "Thursday", "2026-12-10", 71.0)
+    assert "Friday 2026-12-04" in model.prompts[0]
+    assert extract_actions(FakeModel("nonsense"), _result(), "Pierce") == []
+
+
+def test_write_keeps_done_state_and_ids(tmp_path):
+    first = write_actions(tmp_path, [ActionItem("Send the runbook"), ActionItem("Book the room")])
+    assert first.exists()
+    items = read_actions(tmp_path)
+    assert set_done(tmp_path, items[0].id)
+    write_actions(tmp_path, [ActionItem("Send the runbook."), ActionItem("Call the vendor")])
+    again = read_actions(tmp_path)
+    assert again[0].done and again[0].id == items[0].id
+    assert not again[1].done
+
+
+def test_all_actions_across_meetings(tmp_path):
+    a = tmp_path / "2026" / "2026-12 December" / "2026-12-03 Thu 10.00 – Vendor sync"
+    b = tmp_path / "2026" / "2026-12 December" / "2026-12-04 Fri 09.00 – Standup"
+    for folder in (a, b):
+        folder.mkdir(parents=True)
+        (folder / "Transcript.md").write_text("# Transcript\n")
+    write_actions(a, [ActionItem("Send the runbook")])
+    write_actions(b, [ActionItem("Book the room", owner="Pierce")])
+    set_done(b, read_actions(b)[0].id)
+    rows = all_actions(tmp_path)
+    assert [r["meeting"] for r in rows] == ["Standup", "Vendor sync"]
+    assert [r["text"] for r in all_actions(tmp_path, open_only=True)] == ["Send the runbook"]
+
+
+def test_rename_speakers_updates_action_owners(tmp_path):
+    from ownscribe.speakers.rename import rename_speakers
+
+    (tmp_path / "Transcript.md").write_text("# Transcript\n\n**Speaker 1** [00:01]\nHello\n")
+    write_actions(tmp_path, [ActionItem("Ask Speaker 1 for the file", owner="Speaker 1")])
+    rename_speakers(tmp_path, {"Speaker 1": "Sarah"})
+    item = read_actions(tmp_path)[0]
+    assert item.owner == "Sarah" and item.text == "Ask Sarah for the file"
+
+
+def test_cli_list_and_done(tmp_path):
+    from unittest import mock
+
+    from ownscribe.cli import cli
+    from ownscribe.config import Config
+
+    folder = tmp_path / "2026-12-04 Fri 09.00 – Standup"
+    folder.mkdir()
+    (folder / "Transcript.md").write_text("# Transcript\n")
+    write_actions(folder, [ActionItem("Book the room", owner="Pierce", due="Friday")])
+    config = Config()
+    config.output.dir = str(tmp_path)
+    runner = CliRunner()
+    with mock.patch("ownscribe.cli.Config.load", return_value=config):
+        out = runner.invoke(cli, ["actions", "list", "--json"])
+        rows = json.loads(out.output)
+        assert rows[0]["text"] == "Book the room"
+        done = runner.invoke(cli, ["actions", "done", str(folder), rows[0]["id"]])
+        assert done.exit_code == 0 and read_actions(folder)[0].done
+        text = runner.invoke(cli, ["actions", "list"]).output
+        assert "[x] Book the room (Pierce, Friday)" in text

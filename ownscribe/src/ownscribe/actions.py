@@ -1,0 +1,220 @@
+"""Action items: who agreed to do what, by when, pulled from a meeting by the local model.
+
+Each recording folder can hold actions.json:
+
+    {"version": 1, "items": [{"id": "a1b2c3", "text": "Send the updated runbook",
+      "owner": "Pierce", "due": "Thursday", "due_date": "2026-12-10", "at": 183.0,
+      "done": false}]}
+
+TeamsWatcher ticks items off by setting "done" in place. Extracting again keeps the done
+state of items whose text matches.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import uuid
+from dataclasses import asdict, dataclass
+from datetime import date
+from pathlib import Path
+
+ACTIONS_FILE = "actions.json"
+
+
+@dataclass
+class ActionItem:
+    text: str
+    owner: str | None = None
+    due: str | None = None  # as said: "Thursday", "end of month"
+    due_date: str | None = None  # YYYY-MM-DD when the model could work it out
+    at: float | None = None  # seconds into the recording where it was agreed
+    done: bool = False
+    id: str = ""
+
+    def __post_init__(self) -> None:
+        if not self.id:
+            self.id = uuid.uuid4().hex[:8]
+
+
+def read_actions(folder: Path) -> list[ActionItem]:
+    path = Path(folder) / ACTIONS_FILE
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return []
+    items = []
+    for raw in data.get("items", []) if isinstance(data, dict) else []:
+        if not isinstance(raw, dict) or not str(raw.get("text", "")).strip():
+            continue
+        items.append(
+            ActionItem(
+                text=str(raw["text"]).strip(),
+                owner=raw.get("owner") or None,
+                due=raw.get("due") or None,
+                due_date=raw.get("due_date") or None,
+                at=float(raw["at"]) if isinstance(raw.get("at"), (int, float)) else None,
+                done=bool(raw.get("done", False)),
+                id=str(raw.get("id") or ""),
+            )
+        )
+    return items
+
+
+def write_actions(folder: Path, items: list[ActionItem]) -> Path:
+    """Writes actions.json, keeping "done" from any existing item with the same text."""
+    path = Path(folder) / ACTIONS_FILE
+    previous = {_key(i.text): i for i in read_actions(folder)}
+    for item in items:
+        old = previous.get(_key(item.text))
+        if old:
+            item.done = old.done
+            item.id = old.id
+    path.write_text(json.dumps({"version": 1, "items": [asdict(i) for i in items]}, indent=2, ensure_ascii=False))
+    return path
+
+
+def _key(text: str) -> str:
+    return re.sub(r"\W+", " ", text.lower()).strip()
+
+
+def _clock(seconds: float) -> str:
+    m, s = divmod(int(seconds), 60)
+    h, m = divmod(m, 60)
+    return f"{h:d}:{m:02d}:{s:02d}" if h else f"{m:d}:{s:02d}"
+
+
+def _parse_clock(value) -> float | None:
+    if isinstance(value, (int, float)):
+        return float(value)
+    if not isinstance(value, str):
+        return None
+    parts = value.strip().strip("[]").split(":")
+    if not all(p.isdigit() for p in parts) or not 2 <= len(parts) <= 3:
+        return None
+    seconds = 0
+    for p in parts:
+        seconds = seconds * 60 + int(p)
+    return float(seconds)
+
+
+def timed_transcript(result) -> str:
+    """'[m:ss] Speaker: words' turns, so the model can say where an item was agreed."""
+    lines: list[str] = []
+    speaker = object()
+    for seg in result.segments:
+        text = seg.reading_text
+        if not text:
+            continue
+        if lines and seg.speaker == speaker:
+            lines[-1] += " " + text
+        else:
+            who = f"{seg.speaker}: " if seg.speaker else ""
+            lines.append(f"[{_clock(seg.start)}] {who}{text}")
+            speaker = seg.speaker
+    return "\n".join(lines)
+
+
+def extract_actions(summarizer, result, me: str, meeting_date: date | None = None) -> list[ActionItem]:
+    """Action items in *result*, via the summary model. Empty when there are none."""
+    from ownscribe.summarization.chunking import truncate_to_tokens
+    from ownscribe.summarization.prompts import ACTIONS_PROMPT, ACTIONS_SYSTEM
+
+    system = ACTIONS_SYSTEM.format(me=me)
+    when = meeting_date.strftime("%A %Y-%m-%d") if meeting_date else "unknown"
+    template = ACTIONS_PROMPT.replace("{date}", when)
+    budget = summarizer._input_budget(system, template)
+    text = truncate_to_tokens(timed_transcript(result), budget, summarizer.count_tokens)
+    if not text.strip():
+        return []
+    schema = {
+        "type": "object",
+        "properties": {
+            "items": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "task": {"type": "string"},
+                        "owner": {"type": ["string", "null"]},
+                        "due": {"type": ["string", "null"]},
+                        "due_date": {"type": ["string", "null"]},
+                        "at": {"type": ["string", "null"]},
+                    },
+                    "required": ["task", "owner", "due", "due_date", "at"],
+                },
+            }
+        },
+        "required": ["items"],
+    }
+    reply = summarizer.chat(system, template.format(transcript=text), json_mode=True, json_schema=schema)
+    start, end = reply.find("{"), reply.rfind("}")
+    if start < 0 or end <= start:
+        return []
+    try:
+        data = json.loads(reply[start : end + 1])
+    except ValueError:
+        return []
+    items: list[ActionItem] = []
+    seen: set[str] = set()
+    for raw in data.get("items", []) if isinstance(data, dict) else []:
+        if not isinstance(raw, dict):
+            continue
+        task = str(raw.get("task") or "").strip()
+        if not task or _key(task) in seen:
+            continue
+        seen.add(_key(task))
+        due_date = raw.get("due_date")
+        if not (isinstance(due_date, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", due_date)):
+            due_date = None
+        items.append(
+            ActionItem(
+                text=task,
+                owner=(str(raw.get("owner")).strip() or None) if raw.get("owner") else None,
+                due=(str(raw.get("due")).strip() or None) if raw.get("due") else None,
+                due_date=due_date,
+                at=_parse_clock(raw.get("at")),
+            )
+        )
+    return items
+
+
+def all_actions(output_dir: Path, open_only: bool = False) -> list[dict]:
+    """Every meeting's action items, newest meeting first, each with its meeting."""
+    from ownscribe.output.naming import find_notes, recording_folders
+
+    rows = []
+    for folder, parsed in recording_folders(Path(output_dir)):
+        items = read_actions(folder)
+        if not items:
+            continue
+        try:
+            started = parsed.started
+        except ValueError:
+            continue
+        notes = find_notes(folder)
+        for item in items:
+            if open_only and item.done:
+                continue
+            row = asdict(item)
+            row.update(
+                meeting=parsed.title or "Recording",
+                started=started.isoformat(timespec="minutes"),
+                folder=str(folder),
+                notes=str(notes) if notes else None,
+            )
+            rows.append(row)
+    rows.sort(key=lambda r: r["started"], reverse=True)
+    return rows
+
+
+def set_done(folder: Path, item_id: str, done: bool = True) -> bool:
+    items = read_actions(folder)
+    for item in items:
+        if item.id == item_id:
+            item.done = done
+            path = Path(folder) / ACTIONS_FILE
+            path.write_text(json.dumps({"version": 1, "items": [asdict(i) for i in items]},
+                                       indent=2, ensure_ascii=False))
+            return True
+    return False

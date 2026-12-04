@@ -161,6 +161,9 @@ class ExportConfig:
     # With no meeting name from the app and no summary, have the summary model write a title
     # from the transcript (only when that model is already downloaded).
     titles_from_transcript: bool = True
+    # After each call, list its action items (who, what, by when) in actions.json, using the
+    # summary model (only when it's already downloaded).
+    action_items: bool = True
     dir: str = ""  # deprecated: earlier name for copy_to
 
     @property

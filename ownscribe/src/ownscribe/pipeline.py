@@ -378,6 +378,40 @@ def _translate_segments(config: Config, result) -> int:
         summarizer.close()
 
 
+def _extract_actions(config: Config, result, out_dir: Path) -> int:
+    """Writes the meeting's action items to actions.json with the summary model, if it's
+    downloaded. Never downloads it for this and never fails the run. Returns the count."""
+    if not config.export.action_items:
+        return 0
+    from ownscribe.summarization import model_is_cached
+
+    if config.summarization.backend == "local" and not model_is_cached(config.summarization.model):
+        return 0
+    try:
+        summarizer = create_summarizer(config)
+    except ImportError:
+        return 0
+    try:
+        if not summarizer.is_available():
+            return 0
+        from ownscribe.actions import extract_actions, write_actions
+        from ownscribe.output.export import started_at
+
+        click.echo("Listing action items...")
+        try:
+            meeting_date = started_at(out_dir).date()
+        except (ValueError, AttributeError):
+            meeting_date = None
+        items = extract_actions(summarizer, result, config.speakers.me_label, meeting_date)
+        write_actions(out_dir, items)
+        return len(items)
+    except Exception:
+        logging.getLogger(__name__).warning("Could not list action items", exc_info=True)
+        return 0
+    finally:
+        summarizer.close()
+
+
 def _title_from_transcript(config: Config, result, speakers: list | None = None, want_title: bool = True) -> str:
     """A title written by the summary model from the transcript, or "".
 
@@ -1042,6 +1076,8 @@ def _do_transcribe_and_summarize(
         if need_title or (speakers and not names_suggested):
             title = _title_from_transcript(config, result, speakers, want_title=need_title) or title
         title = meeting_title or title or _default_title()
+        if not no_speech:
+            _extract_actions(config, result, out_dir)
     speakers_path = None
     if speakers:
         from ownscribe.speakers.assign import write_record
