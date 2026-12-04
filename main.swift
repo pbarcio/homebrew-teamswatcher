@@ -127,7 +127,10 @@ struct Config: Codable {
     /// Keep the audio files after transcription (menu: Save Recording).
     var saveRecording = false
     /// Create an AI summary with the local model (menu: Create Summary).
-    var createSummary = false
+    /// Summary, action items, chapters and follow-up email after each call (on by default).
+    var createSummary = true
+    /// Set once Create Summary has been turned on by default, so turning it off afterwards sticks.
+    var summaryOnByDefault = true
     var notifications = true
     /// Name recordings after the meeting app's window title (e.g. the Teams meeting name).
     var useWindowTitles = true
@@ -156,6 +159,8 @@ struct Config: Codable {
         if let v = try c.decodeIfPresent(String.self, forKey: .appFlag) { appFlag = v }
         if let v = try c.decodeIfPresent(Bool.self, forKey: .saveRecording) { saveRecording = v }
         if let v = try c.decodeIfPresent(Bool.self, forKey: .createSummary) { createSummary = v }
+        // Create Summary used to be off by default: turn it on once for configs from then.
+        if try c.decodeIfPresent(Bool.self, forKey: .summaryOnByDefault) == nil { createSummary = true }
         if let v = try c.decodeIfPresent(Bool.self, forKey: .notifications) { notifications = v }
         if let v = try c.decodeIfPresent(Bool.self, forKey: .useWindowTitles) { useWindowTitles = v }
         if let v = try c.decodeIfPresent(Bool.self, forKey: .bookmarkShortcut) { bookmarkShortcut = v }

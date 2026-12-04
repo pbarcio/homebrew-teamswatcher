@@ -38,7 +38,7 @@ remember_voices = false
 enabled = false            # not needed: [speakers] already separates you from everyone else
 
 [summarization]
-enabled = false            # off by default; turn on with "Create Summary" in the TeamsWatcher menu
+enabled = true             # on by default; turn off with "Create Summary" in the TeamsWatcher menu
 backend = "local"          # built-in llama.cpp; never calls an external service
 # Qwen 3.6 35B-A3B, Q4_K_M: a mixture-of-experts model (35B parameters, about 3B used per
 # word), so it writes like a large model at the speed of a small one. ~21 GB file, ~24 GB in

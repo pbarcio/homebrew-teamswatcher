@@ -18,10 +18,10 @@ Requires an Apple Silicon Mac with macOS 14.2 or later.
 - **Ask My Meetings.** Ask questions across all your transcripts, like "what did we decide about the go-live date?" or "what was I asked to do last week?". The local model answers and lists the meetings it used; click one to open its notes.
 - **A notification when it's done.** Clicking it opens Finder at that recording's folder, with the notes selected, or the Name Speakers window when there are voices to name.
 
-Two options are **off by default** and can be turned on from the menu (a checkmark shows when they're on):
+Two options are in the menu (a checkmark shows when they're on):
 
-- **Save Recording:** keep the audio files. When it's off, audio is deleted once it's transcribed.
-- **Create Summary:** add a summary to the notes, with key points, action items and decisions, made by a local AI model (Qwen 3.6 35B-A3B). The first summary downloads that model, about 21 GB, so it takes longer. It needs about 24 GB of free memory while it runs, so it suits Macs with 32 GB or more; it's freed again when the summary is done.
+- **Create Summary (on by default):** after each call, the local AI model (Qwen 3.6 35B-A3B) writes the summary, with key points, decisions and open questions, plus the action items, chapters and a follow-up email draft. The first call downloads the model, about 21 GB, so it takes longer. It needs about 24 GB of free memory while it runs and is freed again when it's done. Updating from a version where this was off turns it on once; turn it off from the menu if you don't want it.
+- **Save Recording (off by default):** keep the audio files. When it's off, audio is deleted once it's transcribed. Audio clips need it on.
 
 Both are remembered between calls. Changing one during a call applies to that call, as long as you change it before the call ends.
 

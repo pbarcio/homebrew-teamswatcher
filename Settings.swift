@@ -37,7 +37,7 @@ let knownWhisperModels: [WhisperModelOption] = [
 final class SettingsModel: ObservableObject {
     // TeamsWatcher (config.json)
     @Published var saveRecording = false
-    @Published var createSummary = false
+    @Published var createSummary = true
     @Published var notifications = true
     @Published var captureAppAudioOnly = true
     @Published var useWindowTitles = true
