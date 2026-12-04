@@ -732,7 +732,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         bookmarkItem.keyEquivalentModifierMask = [.control, .option]
         bookmarkItem.toolTip = "Mark this moment of the call as important (\(bookmarkShortcutLabel) works in any app)."
         liveCaptionsItem = item("Live Captions", #selector(toggleLiveCaptions))
-        liveCaptionsItem.toolTip = "Show what's being said as it's said, optionally translated (on this Mac)."
+        liveCaptionsItem.toolTip = "Open the call in TeamsWatcher: captions as they're said, notes and questions "
+            + "(on this Mac). Option-click for the small caption strip."
         if #unavailable(macOS 26) { liveCaptionsItem.isHidden = true }
         [startItem, stopItem, bookmarkItem, liveCaptionsItem, skipItem, pauseItem].forEach { menu.addItem($0) }
 
@@ -964,6 +965,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             live.recordingStarted(at: session.started)
             if config.liveCaptions { live.show() }
         }
+        libraryModel?.liveTitle = nil
+        libraryModel?.liveActive = true
+        // Live captions and notes stay out of screen sharing while a call is recorded.
+        libraryWindow?.sharingType = .none
         sampleMeetingTitle(session)
         log("Started ownscribe (\(automatic ? "auto" : "manual"), \(appName)) args=\(args) log=\(sessionLog.lastPathComponent)")
         notify("Recording \(appName) call",
@@ -1123,6 +1128,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         let before = session.meetingTitle
         for candidate in candidates { session.titleVotes[candidate, default: 0] += 1 }
         if session.meetingTitle != before {
+            libraryModel?.liveTitle = session.meetingTitle
+            if #available(macOS 26, *) { live.model.meetingTitle = session.meetingTitle }
             log("Meeting title: \(session.meetingTitle ?? "-") (\(session.appName) windows: \(titles))")
             writeOptions(session)
             updateUI()
@@ -1162,6 +1169,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         model.rootPath = expand(config.transcriptsDir)
         model.ownscribePath = expand(config.ownscribePath)
         model.openNotes = { [weak self] folder in self?.openNotes(in: folder) }
+        if #available(macOS 26, *), model.liveView == nil {
+            model.liveView = { [weak self] in
+                guard let self else { return AnyView(EmptyView()) }
+                let controller = self.live
+                return AnyView(LiveCallPage(
+                    model: controller.model,
+                    companion: controller.companion,
+                    popOut: { [weak self] in self?.live.show() },
+                    bookmark: { [weak self] in self?.bookmarkMoment() },
+                    onVisible: { [weak self] visible in self?.live.setPageVisible(visible) }))
+            }
+        }
+        model.liveActive = current != nil
+        model.liveTitle = current?.meetingTitle
         libraryModel = model
         model.reload()
         let window = libraryWindow ?? {
@@ -1174,9 +1195,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             if !w.setFrameUsingName("TeamsWatcherLibrary") { w.center() }
             return w
         }()
+        window.sharingType = current != nil ? .none : .readOnly
         libraryWindow = window
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
+    }
+
+    /// Opens the TeamsWatcher window on the live call page.
+    func openLiveInLibrary() {
+        openLibrary()
+        if current != nil { libraryModel?.selection = LibraryModel.liveID }
     }
 
     /// Refreshes the meetings window after a recording is processed.
@@ -1274,6 +1302,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             saveConfig(self.config)
         }
         controller.companion.ownscribePath = expand(config.ownscribePath)
+        controller.onOpenFull = { [weak self] in self?.openLiveInLibrary() }
+        controller.model.meetingTitle = current?.meetingTitle
         controller.companion.onNote = { [weak self] at, text in
             guard let self, let session = self.current else { return false }
             session.notes.append((at, text))
@@ -1285,14 +1315,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         return controller
     }
 
+    /// Opens the live call page in the TeamsWatcher window; with Option held (or with no
+    /// call recording), toggles the small floating caption strip instead.
     @objc func toggleLiveCaptions() {
         guard #available(macOS 26, *) else { return }
-        live.toggle()
+        if current != nil, !NSEvent.modifierFlags.contains(.option) {
+            openLiveInLibrary()
+        } else {
+            live.toggle()
+        }
     }
 
     func endLiveCaptions(_ session: Session) {
         session.liveServer?.stop()
         session.liveServer = nil
+        libraryModel?.liveActive = false
+        libraryWindow?.sharingType = .readOnly
         if #available(macOS 26, *), let controller = liveCaptionsController as? LiveCaptionsController {
             controller.recordingEnded()
         }

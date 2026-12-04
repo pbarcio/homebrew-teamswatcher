@@ -235,11 +235,20 @@ final class LiveTranscriber: @unchecked Sendable {
 @available(macOS 26.0, *)
 final class LiveCaptionsModel: ObservableObject {
     struct Line: Identifiable {
-        let id = UUID()
-        let at = Date()
+        var id = UUID()
+        var at = Date()
         let isMe: Bool
         let text: String
         var translation: String?
+    }
+
+    /// A line as shown: finished, or still being heard (live).
+    struct Row: Identifiable, Equatable {
+        let id: UUID
+        let isMe: Bool
+        let text: String
+        let translation: String?
+        let live: Bool
     }
 
     @Published var lines: [Line] = []
@@ -267,6 +276,8 @@ final class LiveCaptionsModel: ObservableObject {
     @Published var downloadConfig: TranslationSession.Configuration?
     /// Bumped on every change, so the view can scroll to the newest line.
     @Published var revision = 0
+    /// The meeting's name, when the app knows it.
+    @Published var meetingTitle: String?
 
     var onLanguageChange: (() -> Void)?
     var onTranslateChange: (() -> Void)?
@@ -296,6 +307,8 @@ final class LiveCaptionsModel: ObservableObject {
     private var sessionKey = ""
     /// A separate session for the in-progress words, so they never queue behind finished lines.
     private var partialSession: TranslationSession?
+    /// The id the in-progress line of each side will keep when it's finished.
+    private var partialIDs: [UInt8: UUID] = [:]
     private var partialKey = ""
     private var partialInFlight: Set<UInt8> = []
     private var partialDirty: Set<UInt8> = []
@@ -311,20 +324,38 @@ final class LiveCaptionsModel: ObservableObject {
     var sourceCode: String { liveLanguageCode(language) }
     var translating: Bool { !translateTo.isEmpty && translateTo != sourceCode }
 
+    /// Finished lines, then what's being heard now, with ids that don't change when a line
+    /// is finished (so it settles in place instead of being replaced).
+    var rows: [Row] {
+        var out = lines.map { Row(id: $0.id, isMe: $0.isMe, text: $0.text, translation: $0.translation, live: false) }
+        for source in partial.keys.sorted() {
+            guard let text = partial[source], !text.isEmpty else { continue }
+            out.append(Row(id: partialIDs[source] ?? UUID(), isMe: source == 0, text: text,
+                           translation: partialTranslation[source], live: true))
+        }
+        return out
+    }
+
     func update(source: UInt8, text: String, final: Bool) {
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if final {
             partial[source] = nil
+            let id = partialIDs.removeValue(forKey: source) ?? UUID()
             // Show the last in-progress translation until the finished one replaces it.
             let interim = partialTranslation.removeValue(forKey: source)
             partialDirty.remove(source)
             if !clean.isEmpty {
-                lines.append(Line(isMe: source == 0, text: clean, translation: interim))
+                lines.append(Line(id: id, isMe: source == 0, text: clean, translation: interim))
                 if lines.count > 1000 { lines.removeFirst(lines.count - 1000) }
                 translate(lines[lines.count - 1].id)
             }
         } else {
             partial[source] = clean.isEmpty ? nil : clean
+            if clean.isEmpty {
+                partialIDs[source] = nil
+            } else if partialIDs[source] == nil {
+                partialIDs[source] = UUID()
+            }
             if clean.isEmpty {
                 partialTranslation[source] = nil
             } else {
@@ -337,6 +368,7 @@ final class LiveCaptionsModel: ObservableObject {
     func clear() {
         lines = []
         partial = [:]
+        partialIDs = [:]
         partialTranslation = [:]
         revision += 1
     }
@@ -442,6 +474,12 @@ final class LiveCaptionsController: NSObject, NSWindowDelegate {
     let companion = CallCompanion()
     /// Saves the language choices to TeamsWatcher's config.
     var onSettingsChanged: ((_ language: String, _ translateTo: String) -> Void)?
+    /// Opens the full live page in the TeamsWatcher window.
+    var onOpenFull: (() -> Void)?
+    /// Bookmarks this moment of the call.
+    var onBookmark: (() -> Void)?
+    /// Whether the live page in the TeamsWatcher window is on screen.
+    private(set) var pageVisible = false
 
     private var panel: NSPanel?
     private let lock = NSLock()
@@ -463,16 +501,18 @@ final class LiveCaptionsController: NSObject, NSWindowDelegate {
         }
     }
 
+    /// Whether the pop-out caption strip is on screen.
     var isOpen: Bool { panel?.isVisible ?? false }
 
     func toggle() {
         if isOpen { panel?.close() } else { show() }
     }
 
+    /// Shows the pop-out caption strip: a few lines that float over the meeting app.
     func show() {
         if panel == nil {
-            let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 580, height: 460),
-                                styleMask: [.titled, .closable, .resizable, .utilityWindow],
+            let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 520, height: 170),
+                                styleMask: [.titled, .closable, .resizable, .utilityWindow, .nonactivatingPanel],
                                 backing: .buffered, defer: false)
             panel.title = "Live Captions"
             panel.isFloatingPanel = true
@@ -480,26 +520,46 @@ final class LiveCaptionsController: NSObject, NSWindowDelegate {
             panel.hidesOnDeactivate = false
             panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
             panel.isReleasedWhenClosed = false
-            panel.contentView = NSHostingView(rootView: LiveCaptionsView(model: model, companion: companion))
+            // Captions and notes are private: keep them out of screen sharing and recordings.
+            panel.sharingType = .none
+            panel.contentView = NSHostingView(rootView: LiveStripView(
+                model: model,
+                openFull: { [weak self] in self?.onOpenFull?() }))
             panel.delegate = self
-            panel.center()
-            panel.setFrameAutosaveName("LiveCaptions")
+            panel.setFrameAutosaveName("LiveCaptionsStrip")
+            if !panel.setFrameUsingName("LiveCaptionsStrip"), let screen = NSScreen.main {
+                let area = screen.visibleFrame
+                panel.setFrameOrigin(NSPoint(x: area.midX - 260, y: area.minY + 40))
+            }
             self.panel = panel
         }
         panel?.orderFrontRegardless()
         startIfNeeded()
     }
 
+    /// Closes the pop-out strip (the live page keeps the captions going if it's open).
+    func closeStrip() {
+        panel?.close()
+    }
+
     func windowWillClose(_ notification: Notification) {
-        stopTranscribers()
+        if !pageVisible { stopTranscribers() }
+    }
+
+    /// The live page in the TeamsWatcher window appeared or went away.
+    func setPageVisible(_ visible: Bool) {
+        pageVisible = visible
+        if visible { startIfNeeded() } else if !isOpen { stopTranscribers() }
     }
 
     func recordingStarted(at start: Date = Date()) {
         model.recording = true
         model.recordingStart = start
+        model.meetingTitle = nil
+        model.clear()
         companion.notesSaved = []
         model.status = ""
-        if isOpen { startIfNeeded() }
+        if isOpen || pageVisible { startIfNeeded() }
     }
 
     func recordingEnded() {
@@ -760,87 +820,287 @@ struct CompanionBar: View {
     }
 }
 
+// MARK: - Live views
+
+/// Lays words out left to right, wrapping like text, so each word can animate in on its own.
+struct WordFlow: Layout {
+    var spacing: CGFloat = 4
+    var lineSpacing: CGFloat = 2
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? .infinity
+        var x: CGFloat = 0, y: CGFloat = 0, lineHeight: CGFloat = 0, widest: CGFloat = 0
+        for view in subviews {
+            let size = view.sizeThatFits(.unspecified)
+            if x > 0, x + size.width > width {
+                y += lineHeight + lineSpacing
+                x = 0
+                lineHeight = 0
+            }
+            x += size.width + spacing
+            widest = max(widest, x - spacing)
+            lineHeight = max(lineHeight, size.height)
+        }
+        return CGSize(width: proposal.width ?? widest, height: y + lineHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX, y = bounds.minY, lineHeight: CGFloat = 0
+        for view in subviews {
+            let size = view.sizeThatFits(.unspecified)
+            if x > bounds.minX, x + size.width > bounds.maxX {
+                y += lineHeight + lineSpacing
+                x = bounds.minX
+                lineHeight = 0
+            }
+            view.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+            x += size.width + spacing
+            lineHeight = max(lineHeight, size.height)
+        }
+    }
+}
+
+/// The captions: finished lines and what's being heard now. New words fade up as they're
+/// heard and stay grey until they're final; a finished line settles in place; translations
+/// fade in under the line. Scrolls smoothly with the call, and stops following while you
+/// read back (Jump to Live returns).
 @available(macOS 26.0, *)
-struct LiveCaptionsView: View {
+struct CaptionStream: View {
+    @ObservedObject var model: LiveCaptionsModel
+    var compact = false
+    @AppStorage("liveCaptionsTextSize") private var textSize = 15.0
+    @AppStorage("liveCaptionsTranslationFirst") private var translationFirst = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var following = true
+    @State private var userScrolling = false
+
+    var body: some View {
+        let rows = compact ? Array(model.rows.suffix(4)) : model.rows
+        let size = compact ? min(textSize, 14) : textSize
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: compact ? 6 : 12) {
+                    if rows.isEmpty {
+                        Text(model.recording ? "Listening…" : "Live captions appear here while a call is being recorded.")
+                            .foregroundColor(.secondary)
+                            .font(.system(size: size))
+                    }
+                    ForEach(rows) { row in
+                        CaptionRowView(row: row, meLabel: model.meLabel, themLabel: model.themLabel,
+                                       textSize: size, translationFirst: translationFirst,
+                                       reduceMotion: reduceMotion, compact: compact)
+                            .transition(reduceMotion ? .opacity
+                                        : .opacity.combined(with: .offset(y: 8)))
+                    }
+                    Color.clear.frame(height: 1).id("bottom")
+                }
+                .padding(compact ? 10 : 14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: rows.last?.id)
+            }
+            .onScrollPhaseChange { _, phase in
+                userScrolling = phase == .interacting || phase == .tracking || phase == .decelerating
+            }
+            .onScrollGeometryChange(for: Bool.self) { geometry in
+                geometry.contentOffset.y + geometry.containerSize.height >= geometry.contentSize.height - 60
+            } action: { _, atBottom in
+                if atBottom { following = true } else if userScrolling { following = false }
+            }
+            .onChange(of: model.revision) { _, _ in
+                guard following || compact else { return }
+                if reduceMotion {
+                    proxy.scrollTo("bottom", anchor: .bottom)
+                } else {
+                    withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("bottom", anchor: .bottom) }
+                }
+            }
+            .overlay(alignment: .bottom) {
+                if !following && !compact {
+                    Button {
+                        following = true
+                        withAnimation(.easeOut(duration: 0.3)) { proxy.scrollTo("bottom", anchor: .bottom) }
+                    } label: {
+                        Label("Jump to Live", systemImage: "arrow.down")
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                    }
+                    .buttonStyle(.borderless)
+                    .background(Capsule().fill(.regularMaterial))
+                    .overlay(Capsule().stroke(Color.secondary.opacity(0.25)))
+                    .padding(.bottom, 10)
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+                }
+            }
+            .animation(.easeOut(duration: 0.2), value: following)
+        }
+    }
+}
+
+@available(macOS 26.0, *)
+struct CaptionRowView: View {
+    let row: LiveCaptionsModel.Row
+    let meLabel: String
+    let themLabel: String
+    let textSize: Double
+    let translationFirst: Bool
+    let reduceMotion: Bool
+    let compact: Bool
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            HStack(spacing: 4) {
+                if row.live && !reduceMotion {
+                    Image(systemName: "waveform")
+                        .font(.system(size: textSize * 0.6))
+                        .symbolEffect(.variableColor.iterative, options: .repeating)
+                }
+                Text(row.isMe ? meLabel : themLabel)
+                    .font(.system(size: textSize * 0.8, weight: .semibold))
+            }
+            .foregroundColor(row.isMe ? .accentColor : .orange)
+            .frame(width: textSize * (compact ? 4 : 4.6), alignment: .trailing)
+            VStack(alignment: .leading, spacing: 3) {
+                if translationFirst, let translation = row.translation {
+                    Text(translation)
+                        .font(.system(size: textSize))
+                        .foregroundColor(row.live ? .secondary : .primary)
+                        .contentTransition(.opacity)
+                    spoken(size: textSize * 0.8, color: .secondary)
+                } else {
+                    spoken(size: textSize, color: row.live ? .secondary : .primary)
+                    if let translation = row.translation {
+                        Text(translation)
+                            .font(.system(size: textSize * 0.9))
+                            .italic()
+                            .foregroundColor(.secondary)
+                            .textSelection(.enabled)
+                            .contentTransition(.opacity)
+                            .transition(.opacity)
+                    }
+                }
+            }
+            .animation(reduceMotion ? nil : .easeIn(duration: 0.35), value: row.translation)
+            .animation(.easeOut(duration: 0.3), value: row.live)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    /// While a line is still being heard, its words appear one by one; once it's final it's
+    /// ordinary selectable text.
+    @ViewBuilder
+    private func spoken(size: Double, color: Color) -> some View {
+        if row.live {
+            let words = row.text.split(separator: " ").map(String.init)
+            WordFlow(spacing: size * 0.28) {
+                ForEach(Array(words.enumerated()), id: \.offset) { _, word in
+                    Text(word)
+                        .font(.system(size: size))
+                        .foregroundColor(color)
+                        .contentTransition(.opacity)
+                        .transition(reduceMotion ? .opacity
+                                    : .opacity.combined(with: .offset(y: 5)))
+                }
+            }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: words.count)
+        } else {
+            Text(row.text)
+                .font(.system(size: size))
+                .foregroundColor(color)
+                .textSelection(.enabled)
+        }
+    }
+}
+
+/// Language choices, download prompt and status under the captions.
+@available(macOS 26.0, *)
+struct LiveStatusBar: View {
+    @ObservedObject var model: LiveCaptionsModel
+
+    var body: some View {
+        if !model.status.isEmpty || model.needsDownload {
+            HStack {
+                if model.needsDownload {
+                    Text("Translating \(liveLanguageName(model.sourceCode)) to \(liveLanguageName(model.translateTo)) "
+                         + "needs a one-time download.")
+                    Spacer()
+                    Button("Download") { model.downloadLanguages() }
+                } else {
+                    Text(model.status)
+                    Spacer()
+                }
+            }
+            .font(.callout)
+            .foregroundColor(.secondary)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+        }
+    }
+}
+
+/// The whole call on one page in the TeamsWatcher window: captions, notes and questions.
+@available(macOS 26.0, *)
+struct LiveCallPage: View {
     @ObservedObject var model: LiveCaptionsModel
     let companion: CallCompanion
+    var popOut: () -> Void
+    var bookmark: () -> Void
+    var onVisible: (Bool) -> Void
     @AppStorage("liveCaptionsTextSize") private var textSize = 15.0
     @AppStorage("liveCaptionsTranslationFirst") private var translationFirst = false
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                Picker("Spoken", selection: $model.language) {
-                    ForEach(liveLanguages, id: \.id) { Text($0.name).tag($0.id) }
+            HStack(spacing: 10) {
+                if model.recording {
+                    Circle().fill(Color.red).frame(width: 9, height: 9)
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        Text(elapsed(at: context.date)).monospacedDigit().foregroundColor(.secondary)
+                    }
+                } else {
+                    Circle().fill(Color.secondary).frame(width: 9, height: 9)
+                    Text("Not recording").foregroundColor(.secondary)
                 }
-                .fixedSize()
-                Picker("Translate to", selection: $model.translateTo) {
-                    Text("Off").tag("")
-                    ForEach(liveLanguages, id: \.id) { Text($0.name).tag(liveLanguageCode($0.id)) }
-                }
-                .fixedSize()
-                if model.translating {
-                    Toggle("English first", isOn: $translationFirst)
-                        .toggleStyle(.checkbox)
-                        .help("Show the translation in large type, with what was said under it")
-                }
+                Text(model.meetingTitle ?? "Live call").font(.title3.bold()).lineLimit(1)
                 Spacer()
-                Button { textSize = max(11, textSize - 2) } label: { Image(systemName: "textformat.size.smaller") }
-                    .help("Smaller text")
-                Button { textSize = min(32, textSize + 2) } label: { Image(systemName: "textformat.size.larger") }
-                    .help("Larger text")
-                Button(action: model.clear) { Image(systemName: "trash") }
-                    .help("Clear the window (the saved transcript isn't affected)")
+                Button(action: bookmark) { Image(systemName: "bookmark") }
+                    .help("Bookmark this moment (\(bookmarkShortcutLabel))")
+                    .disabled(!model.recording)
+                Menu {
+                    Picker("Spoken", selection: $model.language) {
+                        ForEach(liveLanguages, id: \.id) { Text($0.name).tag($0.id) }
+                    }
+                    Picker("Translate to", selection: $model.translateTo) {
+                        Text("Off").tag("")
+                        ForEach(liveLanguages, id: \.id) { Text($0.name).tag(liveLanguageCode($0.id)) }
+                    }
+                    if model.translating {
+                        Toggle("Show the Translation First", isOn: $translationFirst)
+                    }
+                    Divider()
+                    Button("Larger Text") { textSize = min(32, textSize + 2) }
+                    Button("Smaller Text") { textSize = max(11, textSize - 2) }
+                    Divider()
+                    Button("Clear Captions", action: model.clear)
+                } label: {
+                    Image(systemName: "slider.horizontal.3")
+                }
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("Language, translation and text size")
+                Button(action: popOut) { Image(systemName: "pip.exit") }
+                    .help("Pop out a small caption strip that floats over the meeting")
             }
             .buttonStyle(.borderless)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
             Divider()
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 10) {
-                        if model.lines.isEmpty && model.partial.isEmpty {
-                            Text(model.recording ? "Listening…" : "Live captions appear here while a call is being recorded.")
-                                .foregroundColor(.secondary)
-                        }
-                        ForEach(model.lines) { line in
-                            row(isMe: line.isMe, text: line.text, translation: line.translation, live: false)
-                        }
-                        ForEach(model.partial.keys.sorted(), id: \.self) { source in
-                            row(isMe: source == 0, text: model.partial[source] ?? "",
-                                translation: model.partialTranslation[source], live: true)
-                        }
-                        Color.clear.frame(height: 1).id("bottom")
-                    }
-                    .padding(12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .onChange(of: model.revision) { _, _ in
-                    proxy.scrollTo("bottom", anchor: .bottom)
-                }
-            }
+            CaptionStream(model: model)
             Divider()
             CompanionBar(companion: companion, recording: model.recording)
-            if !model.status.isEmpty || model.needsDownload {
-                Divider()
-                HStack {
-                    if model.needsDownload {
-                        Text("Translating \(liveLanguageName(model.sourceCode)) to \(liveLanguageName(model.translateTo)) "
-                             + "needs a one-time download.")
-                        Spacer()
-                        Button("Download") { model.downloadLanguages() }
-                    } else {
-                        Text(model.status)
-                        Spacer()
-                    }
-                }
-                .font(.callout)
-                .foregroundColor(.secondary)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-            }
+            LiveStatusBar(model: model)
         }
-        .frame(minWidth: 380, minHeight: 200)
+        .onAppear { onVisible(true) }
+        .onDisappear { onVisible(false) }
         .translationTask(model.downloadConfig) { session in
             do {
                 try await session.prepareTranslation()
@@ -854,38 +1114,41 @@ struct LiveCaptionsView: View {
         }
     }
 
-    @ViewBuilder
-    private func row(isMe: Bool, text: String, translation: String?, live: Bool) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text(isMe ? model.meLabel : model.themLabel)
-                .font(.system(size: textSize * 0.8, weight: .semibold))
-                .foregroundColor(isMe ? .accentColor : .orange)
-                .frame(width: textSize * 3.6, alignment: .trailing)
-            VStack(alignment: .leading, spacing: 2) {
-                if translationFirst, let translation {
-                    Text(translation)
-                        .font(.system(size: textSize))
-                        .foregroundColor(live ? .secondary : .primary)
-                        .textSelection(.enabled)
-                    Text(text)
-                        .font(.system(size: textSize * 0.8))
+    private func elapsed(at now: Date) -> String {
+        let total = Int(max(0, now.timeIntervalSince(model.recordingStart)))
+        let (h, m, s) = (total / 3600, (total % 3600) / 60, total % 60)
+        return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
+    }
+}
+
+/// The pop-out: the last few caption lines, floating over the meeting app.
+@available(macOS 26.0, *)
+struct LiveStripView: View {
+    @ObservedObject var model: LiveCaptionsModel
+    var openFull: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 6) {
+                Circle().fill(model.recording ? Color.red : Color.secondary).frame(width: 7, height: 7)
+                Text(model.meetingTitle ?? (model.recording ? "Live captions" : "Not recording"))
+                    .font(.caption.bold())
+                    .lineLimit(1)
+                Spacer()
+                if model.needsDownload || !model.status.isEmpty {
+                    Text(model.needsDownload ? "Translation needs a download" : model.status)
+                        .font(.caption)
                         .foregroundColor(.secondary)
-                        .textSelection(.enabled)
-                } else {
-                    Text(text)
-                        .font(.system(size: textSize))
-                        .foregroundColor(live ? .secondary : .primary)
-                        .textSelection(.enabled)
-                    if let translation {
-                        Text(translation)
-                            .font(.system(size: textSize * 0.9))
-                            .italic()
-                            .foregroundColor(.secondary)
-                            .textSelection(.enabled)
-                    }
+                        .lineLimit(1)
                 }
+                Button(action: openFull) { Image(systemName: "arrow.up.left.and.arrow.down.right") }
+                    .buttonStyle(.borderless)
+                    .help("Open the whole call in TeamsWatcher: notes, questions, options")
             }
-            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            CaptionStream(model: model, compact: true)
         }
+        .frame(minWidth: 320, minHeight: 110)
     }
 }
