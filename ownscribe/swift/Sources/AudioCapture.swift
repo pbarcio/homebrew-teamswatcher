@@ -751,22 +751,26 @@ func splitTrackPaths(for outputPath: String) -> (me: String, them: String) {
 func mergeAudioFiles(systemPath: String, micPath: String,
                      systemStartHostTime: UInt64, micStartHostTime: UInt64,
                      outputPath: String, splitTracks: Bool = false) throws {
-    // A standard WAV file header (RIFF + fmt + data chunk header) is 44 bytes.
-    // Files at or below this size contain no audio frames.
-    let wavHeaderSize = 44
+    // A track is empty when it has no frames or never received a buffer (start time 0),
+    // e.g. when the microphone permission is denied. Judge by frame count, not file size:
+    // AVAudioFile writes a 4 KB header (with a JUNK chunk) even when no audio follows.
     let fm = FileManager.default
-    let systemFileSize = (try? fm.attributesOfItem(atPath: systemPath)[.size] as? Int) ?? 0
-    let micFileSize = (try? fm.attributesOfItem(atPath: micPath)[.size] as? Int) ?? 0
+    func frameCount(_ path: String) -> Int {
+        guard let file = try? AVAudioFile(forReading: URL(fileURLWithPath: path)) else { return 0 }
+        return Int(file.length)
+    }
+    let systemFrames = systemStartHostTime == 0 ? 0 : frameCount(systemPath)
+    let micFrames = micStartHostTime == 0 ? 0 : frameCount(micPath)
 
     // Both empty — clean up temp files and let the caller handle it
-    if systemFileSize <= wavHeaderSize && micFileSize <= wavHeaderSize {
+    if systemFrames == 0 && micFrames == 0 {
         try? fm.removeItem(atPath: systemPath)
         try? fm.removeItem(atPath: micPath)
         return
     }
 
     // Mic empty but system has data — just rename system file
-    if micFileSize <= wavHeaderSize && systemFileSize > wavHeaderSize {
+    if micFrames == 0 && systemFrames > 0 {
         try? fm.removeItem(atPath: micPath)
         try fm.moveItem(atPath: systemPath, toPath: outputPath)
         if splitTracks {
@@ -778,7 +782,7 @@ func mergeAudioFiles(systemPath: String, micPath: String,
     }
 
     // Open files — system is optional (may be empty when only mic captured audio)
-    let systemFile: AVAudioFile? = systemFileSize > wavHeaderSize
+    let systemFile: AVAudioFile? = systemFrames > 0
         ? try AVAudioFile(forReading: URL(fileURLWithPath: systemPath)) : nil
     let micFile = try AVAudioFile(forReading: URL(fileURLWithPath: micPath))
 
@@ -794,7 +798,14 @@ func mergeAudioFiles(systemPath: String, micPath: String,
         let systemStartNanos = Double(systemStartHostTime) * ticksToNanos
         let micStartNanos = Double(micStartHostTime) * ticksToNanos
         let offsetSeconds = (micStartNanos - systemStartNanos) / 1_000_000_000.0
-        offsetFrames = Int64(offsetSeconds * outputSampleRate)
+        // The two streams start within a second or two of each other. A larger gap means a
+        // bad timestamp, and padding by it would write hours of silence; align at the start.
+        if abs(offsetSeconds) > 30 {
+            fputs("Warning: mic and system audio start \(Int(offsetSeconds)) s apart; aligning at the start\n", stderr)
+            offsetFrames = 0
+        } else {
+            offsetFrames = Int64(offsetSeconds * outputSampleRate)
+        }
     } else {
         offsetFrames = 0
     }
