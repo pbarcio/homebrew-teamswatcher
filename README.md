@@ -131,6 +131,24 @@ Choose **Live Captions** from the menu during a call (or turn on **Settings › 
 - It all runs on this Mac with Apple's built-in speech recognition and translation (macOS 26 or later). The first use of a language downloads its speech model, once.
 - Live captions are a preview. They're less accurate than the saved transcript, which Whisper still makes after the call with speakers told apart and names. Nothing in the window is saved, and closing it doesn't affect the recording.
 
+## Action items
+
+After each call, the local model (once it's downloaded) lists the call's action items: what, who, by when, and the moment it was agreed. They're saved in `actions.json` in the recording's folder.
+
+- From Terminal: `ownscribe actions list` (`--open` for just the ones not done), `ownscribe actions done <folder> <id>` to tick one off.
+- For recordings made before this: `ownscribe actions extract --missing` (about 30 seconds per hour of meeting).
+- Naming speakers also renames who owns each item.
+
+## Claude and other AI agents (MCP)
+
+`ownscribe mcp` is a read-only MCP server, so Claude Code or Claude desktop can search your meetings, read a meeting's summary, action items and transcript, and list open action items. To add it to Claude Code:
+
+```
+claude mcp add ownscribe -- ~/.local/bin/ownscribe mcp
+```
+
+Then ask Claude things like "what did we decide about the sandbox server in my meetings last week?". The server only reads your recordings folder and never changes anything, but **whatever Claude reads from your meetings is sent to Claude**, like anything else you share with it. Don't use it for calls that must stay on the Mac.
+
 ## Meeting apps
 
 Teams, Zoom and Webex are on by default. To change the list, open **Settings… › Meeting Apps** and check or uncheck apps.

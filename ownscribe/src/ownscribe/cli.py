@@ -479,6 +479,18 @@ def actions_done(folder: str, item_id: str, undo: bool) -> None:
         raise SystemExit(1)
 
 
+@cli.command("mcp")
+@click.pass_context
+def mcp_cmd(ctx: click.Context) -> None:
+    """Read-only MCP server (stdio) so Claude and other agents can search your meetings.
+
+    Add it to Claude Code with: claude mcp add ownscribe -- ownscribe mcp
+    """
+    from ownscribe.mcp_server import serve
+
+    serve(ctx.obj["config"])
+
+
 @cli.group()
 def voices() -> None:
     """Remembered voices (kept only on this Mac)."""
