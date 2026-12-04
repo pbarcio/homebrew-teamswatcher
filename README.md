@@ -126,7 +126,7 @@ From Terminal: `ownscribe speakers name "<recording folder>" "Speaker 1=Sarah" "
 Choose **Live Captions** from the menu during a call (or turn on **Settings › General › Show live captions when a recording starts**). A floating window shows each line as it's spoken, labeled You or Them, and stays on top of the meeting.
 
 - **Spoken:** the language of the call. Live captions follow one language at a time; switch it mid-call if the conversation changes language.
-- **Translate to:** adds a translation under each finished line. The first time you pick a language pair, macOS asks to download it.
+- **Translate to:** adds a translation under each line, updated a few times a second while the sentence is still being spoken and corrected once it's finished. **English first** shows the translation in large type with what was said under it. The first time you pick a language pair, macOS asks to download it.
 - The text buttons change the size; the trash button clears the window.
 - It all runs on this Mac with Apple's built-in speech recognition and translation (macOS 26 or later). The first use of a language downloads its speech model, once.
 - Live captions are a preview. They're less accurate than the saved transcript, which Whisper still makes after the call with speakers told apart and names. Nothing in the window is saved, and closing it doesn't affect the recording.
