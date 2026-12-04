@@ -66,10 +66,13 @@ line-length = 120
 
 [tool.ruff.lint]
 select = ["E", "W", "F", "I", "UP", "B", "SIM", "RUF"]
+# Folder names use an en dash between the time and the title.
+allowed-confusables = ["–"]
 
 [tool.pytest.ini_options]
 markers = [
     "macos: tests that require macOS",
     "hardware: tests that require audio hardware",
     "slow: slow-running tests",
+    "real_titles: don't stub out titling recordings with the local model",
 ]

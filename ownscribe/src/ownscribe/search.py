@@ -102,14 +102,13 @@ _FOLDER_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})_(\d{2})(\d{2})(?:_(.+))?$")
 
 
 def _parse_folder_name(name: str) -> tuple[str, str] | None:
-    """Parse a folder name like '2026-02-13_1501_quarterly-planning'.
+    """Parse a recording folder name, e.g. '2026-02-13 Fri 15.01 – Quarterly planning',
+    '2026-02-13 1501 - Quarterly planning' or upstream's '2026-02-13_1501_quarterly-planning'.
 
-    Also accepts folders without a slug, e.g. '2026-02-16_1433'.
     Returns (date_str, display_name) or None if the name doesn't match.
     """
     m = _FOLDER_RE.match(name)
     if not m:
-        # TeamsWatcher-style names: "2026-02-13 1501 - Quarterly planning"
         from ownscribe.output.naming import parse_folder_name
 
         parsed = parse_folder_name(name)
@@ -129,40 +128,27 @@ def _parse_folder_name(name: str) -> tuple[str, str] | None:
 def _discover_meetings(
     output_dir: Path, since: str | None, limit: int | None,
 ) -> tuple[list[Meeting], int]:
+    from ownscribe.output.naming import find_summary, find_transcript, recording_folders
+
     if not output_dir.exists():
         return [], 0
 
     meetings: list[Meeting] = []
     skipped = 0
 
-    for folder in sorted(output_dir.iterdir(), reverse=True):
-        if not folder.is_dir():
-            continue
+    folders = sorted(recording_folders(output_dir), key=lambda item: (item[1].started_key, item[0].name), reverse=True)
+    for folder, _ in folders:
         parsed = _parse_folder_name(folder.name)
         if parsed is None:
             continue
 
         date_str, display_name = parsed
 
-        # Find summary file
-        summary_path = None
-        for ext in ("summary.md", "summary.json"):
-            candidate = folder / ext
-            if candidate.exists():
-                summary_path = candidate
-                break
-
+        summary_path = find_summary(folder)
         if summary_path is None:
             skipped += 1
             continue
-
-        # Find transcript file
-        transcript_path = None
-        for ext in ("transcript.md", "transcript.json"):
-            candidate = folder / ext
-            if candidate.exists():
-                transcript_path = candidate
-                break
+        transcript_path = find_transcript(folder)
 
         # Apply --since filter
         if since:

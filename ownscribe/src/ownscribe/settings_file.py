@@ -29,6 +29,7 @@ EDITABLE: dict[str, type] = {
     "export.notes": bool,
     "export.include_transcript": bool,
     "export.copy_to": str,
+    "export.titles_from_transcript": bool,
 }
 
 _SECTION_RE = re.compile(r"^\s*\[([^\[\]]+)\]\s*(#.*)?$")

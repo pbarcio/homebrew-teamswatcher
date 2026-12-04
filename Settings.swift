@@ -63,6 +63,7 @@ final class SettingsModel: ObservableObject {
     @Published var outputDir = "~/ownscribe"
     @Published var writeNotes = true
     @Published var includeTranscript = true
+    @Published var titlesFromTranscript = true
     @Published var copyMode: CopyMode = .none
     @Published var copyFolder = ""
 
@@ -109,6 +110,7 @@ final class SettingsModel: ObservableObject {
         outputDir = values["output.dir"] as? String ?? "~/ownscribe"
         writeNotes = values["export.notes"] as? Bool ?? true
         includeTranscript = values["export.include_transcript"] as? Bool ?? true
+        titlesFromTranscript = values["export.titles_from_transcript"] as? Bool ?? true
 
         let copyTo = (values["export.copy_to"] as? String ?? "").trimmingCharacters(in: .whitespaces)
         switch copyTo.lowercased() {
@@ -193,6 +195,7 @@ final class SettingsModel: ObservableObject {
             "export.notes": writeNotes,
             "export.include_transcript": includeTranscript,
             "export.copy_to": copyTo,
+            "export.titles_from_transcript": titlesFromTranscript,
         ]
         var changes: [String: Any] = [:]
         for (key, value) in wanted {
@@ -414,10 +417,14 @@ struct NotesTab: View {
             Form {
                 Section {
                     FolderRow(title: "Recordings folder", path: $model.outputDir)
+                    Toggle("Title recordings from what was said", isOn: $model.titlesFromTranscript)
                 } header: {
                     Text("Where recordings are saved")
                 } footer: {
-                    Text("Each recording gets its own folder here, named with the date, time and title.")
+                    Text("Recordings are grouped by year and month, one folder each, like "
+                         + "2026 › 2026-10 October › 2026-10-19 Mon 14.05 – Spec handoff, with Notes.md, "
+                         + "Transcript.md and Summary.md inside. The title is the meeting's name from Teams; "
+                         + "without one, the local model writes a title from what was said (once it's downloaded).")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

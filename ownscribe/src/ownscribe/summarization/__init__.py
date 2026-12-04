@@ -13,6 +13,20 @@ _INSTALL_HINTS = {
 }
 
 
+def model_is_cached(model: str) -> bool:
+    """Whether a local model ("hf:owner/repo/file.gguf") is already downloaded.
+    Paths and built-in names count as available; so does anything that can't be checked."""
+    if not model.startswith("hf:"):
+        return True
+    try:
+        from huggingface_hub import try_to_load_from_cache
+
+        repo, filename = model[3:].rsplit("/", 1)
+        return isinstance(try_to_load_from_cache(repo, filename), str)
+    except Exception:
+        return True
+
+
 def create_summarizer(config: Config) -> Summarizer:
     """Create the appropriate summarizer based on config."""
     backend = config.summarization.backend

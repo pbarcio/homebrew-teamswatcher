@@ -160,6 +160,20 @@ class Summarizer(abc.ABC):
     def generate_title(self, summary_text: str) -> str:
         """Generate a short meeting title from a summary."""
 
+    def generate_title_from_transcript(self, transcript_text: str, max_tokens: int = 6000) -> str:
+        """A short meeting title from the start of a transcript (when there is no summary).
+
+        The opening of a call usually says what it is about, so only the first
+        *max_tokens* (within the context window) are used: it keeps this quick.
+        """
+        from ownscribe.summarization.prompts import TITLE_SYSTEM, TRANSCRIPT_TITLE_PROMPT
+
+        budget = min(max_tokens, self._input_budget(TITLE_SYSTEM, TRANSCRIPT_TITLE_PROMPT))
+        text = truncate_to_tokens(transcript_text.strip(), budget, self.count_tokens)
+        if not text:
+            return ""
+        return self._complete(TITLE_SYSTEM, TRANSCRIPT_TITLE_PROMPT.format(transcript=text)).strip()
+
     @abc.abstractmethod
     def chat(
         self, system_prompt: str, user_prompt: str,

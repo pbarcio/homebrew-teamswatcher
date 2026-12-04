@@ -146,6 +146,9 @@ class ExportConfig:
     notes: bool = True  # write the one-file notes into the recording's folder
     include_transcript: bool = True
     copy_to: str = ""  # "" = no extra copy; "auto" = work OneDrive "Meeting Notes"; or a path
+    # With no meeting name from the app and no summary, have the summary model write a title
+    # from the transcript (only when that model is already downloaded).
+    titles_from_transcript: bool = True
     dir: str = ""  # deprecated: earlier name for copy_to
 
     @property

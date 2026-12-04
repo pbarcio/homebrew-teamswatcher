@@ -61,18 +61,26 @@ def _check_audio_silence(audio_path: Path) -> None:
 
 
 def _get_output_dir(config: Config) -> Path:
-    """Create and return this recording's folder, named "YYYY-MM-DD HHMM" until it gets a title."""
-    from ownscribe.output.naming import stamp_for, unique_path
+    """Create and return this recording's folder, in its year/month folder:
+    "2026/2026-10 October/2026-10-19 Mon 14.05" until it gets a title."""
+    from ownscribe.output.naming import month_dir, stamp_for, unique_path
 
-    base = config.output.resolved_dir
-    out_dir = unique_path(base / stamp_for(datetime.now()))
+    now = datetime.now()
+    out_dir = unique_path(month_dir(config.output.resolved_dir, now) / stamp_for(now))
     out_dir.mkdir(parents=True, exist_ok=True)
     return out_dir
 
 
+def _audio_dir_for(config: Config, out_dir: Path) -> Path:
+    """Where a separate audio folder for *out_dir* goes: the same path under audio_dir."""
+    from ownscribe.output.naming import relative_to_base
+
+    return config.output.resolved_audio_dir / relative_to_base(out_dir, config.output.resolved_dir)
+
+
 def _get_output_audio_dir(config: Config, out_dir: Path) -> Path:
-    """Create and return the audio directory for a run, mirroring out_dir's name."""
-    audio_dir = config.output.resolved_audio_dir / out_dir.name
+    """Create and return the audio directory for a run, mirroring out_dir's path."""
+    audio_dir = _audio_dir_for(config, out_dir) if config.output.uses_separate_audio_dir else out_dir
     audio_dir.mkdir(parents=True, exist_ok=True)
     return audio_dir
 
@@ -226,7 +234,7 @@ def _generate_title(summary: str, summarizer) -> str:
         title = summarizer.generate_title(summary)
         if not isinstance(title, str):
             return ""
-        return title.strip().strip('"').strip()
+        return _clean_title(title)
     except Exception:
         logging.getLogger(__name__).warning("Could not generate title", exc_info=True)
         return ""
@@ -260,6 +268,42 @@ def _transcribe(config: Config, transcriber, audio_path: Path):
     return result
 
 
+def _clean_title(title: str) -> str:
+    """A model's title without quotes, a "Title:" label or a trailing full stop."""
+    title = (title or "").strip().splitlines()[0] if (title or "").strip() else ""
+    title = re.sub(r"^(?:title|meeting title)\s*:\s*", "", title, flags=re.IGNORECASE)
+    title = title.strip().strip("\"'*#\u201c\u201d\u2018\u2019").strip().rstrip(".").strip()
+    return title if 0 < len(title) <= 80 else ""
+
+
+def _title_from_transcript(config: Config, result) -> str:
+    """A title written by the summary model from the transcript, or "".
+
+    Used when the meeting app gave no name and there is no summary. Never downloads a
+    model for this (the first summary or question does that), and never fails the run.
+    """
+    if not config.export.titles_from_transcript:
+        return ""
+    from ownscribe.summarization import model_is_cached
+
+    if config.summarization.backend == "local" and not model_is_cached(config.summarization.model):
+        return ""
+    try:
+        summarizer = create_summarizer(config)
+    except ImportError:
+        return ""
+    try:
+        if not summarizer.is_available():
+            return ""
+        click.echo("Writing a title from the transcript...")
+        return _clean_title(summarizer.generate_title_from_transcript(result.speaker_text))
+    except Exception:
+        logging.getLogger(__name__).warning("Could not write a title from the transcript", exc_info=True)
+        return ""
+    finally:
+        summarizer.close()
+
+
 def _default_title() -> str:
     """Title when there is no summary to generate one from: the app that was recorded."""
     source = os.environ.get("OWNSCRIBE_SOURCE_APP", "").strip()
@@ -277,19 +321,16 @@ def _rename_dir_to(directory: Path, target: Path) -> Path:
 
 
 def _finalize_folder(config: Config, out_dir: Path, audio_path: Path, title: str) -> tuple[Path, Path]:
-    """Rename this recording's folder to "YYYY-MM-DD HHMM - Title" (audio folder too, if separate).
+    """Rename this recording's folder to "2026-10-19 Mon 14.05 – Title" (audio folder too,
+    if separate).
 
     Only folders ownscribe created in the output directory are renamed, never a folder
     that `ownscribe resume`/`transcribe` was pointed at elsewhere.
     """
-    from ownscribe.output.naming import folder_name, parse_folder_name, unique_path
+    from ownscribe.output.naming import folder_name, in_recordings_tree, parse_folder_name, unique_path
 
     parsed = parse_folder_name(out_dir.name)
-    try:
-        in_output_dir = out_dir.parent.resolve() == config.output.resolved_dir.resolve()
-    except OSError:
-        in_output_dir = False
-    if parsed is None or not in_output_dir:
+    if parsed is None or not in_recordings_tree(out_dir, config.output.resolved_dir):
         return out_dir, audio_path
 
     new_name = folder_name(parsed.stamp, title)
@@ -309,9 +350,10 @@ def _finalize_folder(config: Config, out_dir: Path, audio_path: Path, title: str
 def _write_notes(
     config: Config, out_dir: Path, result, summary: str | None, title: str, bookmarks: list[float] | None = None,
 ) -> Path | None:
-    """Save the one-file notes ("<folder name>.md") in the recording's folder, plus an
-    optional copy elsewhere. Never fails the run; returns the notes path."""
+    """Save the one-file notes (Notes.md) in the recording's folder, plus an optional copy
+    elsewhere named after the folder. Never fails the run; returns the notes path."""
     from ownscribe.output.export import format_export, resolve_export_dir, started_at, write_export
+    from ownscribe.output.naming import NOTES_FILE
 
     if not config.export.notes:
         return None
@@ -325,8 +367,8 @@ def _write_notes(
         include_transcript=config.export.include_transcript,
         bookmarks=bookmarks,
     )
-    filename = f"{out_dir.name}.md"
-    notes_path = out_dir / filename
+    filename = f"{out_dir.name}.md"  # the copy stands alone, so it carries the full name
+    notes_path = out_dir / NOTES_FILE
     try:
         notes_path.write_text(content)
     except OSError as exc:
@@ -682,22 +724,24 @@ def run_summarize(config: Config, transcript_file: str) -> None:
     finally:
         summarizer.close()
 
+    from ownscribe.output.naming import summary_name
+
     summary_md = format_summary(summary)
-    summary_path = out_dir / "summary.md"
+    summary_path = out_dir / summary_name("md")
     summary_path.write_text(summary_md)
 
     if title:
-        # Retitle the recording's folder ("YYYY-MM-DD HHMM - Title"), and a separate
+        # Retitle the recording's folder ("2026-10-19 Mon 14.05 – Title"), and a separate
         # audio folder of the same name if one exists. _finalize_folder leaves folders
         # outside the output tree alone.
         audio_dir = out_dir
         if config.output.uses_separate_audio_dir:
-            candidate = config.output.resolved_audio_dir / out_dir.name
+            candidate = _audio_dir_for(config, out_dir)
             if candidate.is_dir():
                 audio_dir = candidate
         out_dir, _ = _finalize_folder(config, out_dir, audio_dir / "recording.wav", title)
 
-    summary_path = out_dir / "summary.md"
+    summary_path = out_dir / summary_path.name
 
     click.echo(f"\n{summary_md}")
     click.echo(f"Summary saved to {summary_path}")
@@ -755,8 +799,10 @@ def _do_transcribe_and_summarize(
             from ownscribe.output.markdown import format_transcript
 
             transcript_str = format_transcript(result, bookmarks)
+        from ownscribe.output.naming import summary_name, transcript_name
+
         ext = "json" if config.output.format == "json" else "md"
-        transcript_path = out_dir / f"transcript.{ext}"
+        transcript_path = out_dir / transcript_name(ext)
         transcript_path.write_text(transcript_str)
 
         # Nothing to summarize: an LLM given an empty transcript just asks for one.
@@ -790,7 +836,7 @@ def _do_transcribe_and_summarize(
                             summary_input = result.speaker_text
                         summary = summarizer.summarize(summary_input)
                         _, summary_str = _format_output(config, result, summary)
-                        summary_path = out_dir / f"summary.{ext}"
+                        summary_path = out_dir / summary_name(ext)
                         summary_path.write_text(summary_str or summary)
                         if not meeting_title:
                             title = _generate_title(summary, summarizer)
@@ -837,16 +883,18 @@ def _do_transcribe_and_summarize(
         )
 
     if summary is not None:
-        click.echo(f"Summary saved to {out_dir / f'summary.{ext}'}")
+        click.echo(f"Summary saved to {out_dir / summary_name(ext)}")
         # summary.json holds machine-readable JSON; the console still shows the text.
         displayed = summary if config.output.format == "json" else (summary_str or summary)
         click.echo(f"\n{displayed}")
     elif not summarize:
         click.echo(f"\n{transcript_str}")
 
-    # One folder per recording: "YYYY-MM-DD HHMM - Title", with the notes inside.
+    # One folder per recording: "2026-10-19 Mon 14.05 – Title", with the notes inside.
     notes_path = None
     if summarize:
+        if not (meeting_title or title or no_speech):
+            title = _title_from_transcript(config, result)
         title = meeting_title or title or _default_title()
         out_dir, audio_path = _finalize_folder(config, out_dir, audio_path, title)
         if not no_speech:
@@ -854,7 +902,7 @@ def _do_transcribe_and_summarize(
         click.echo(f"Saved to {out_dir}")
 
     transcript_path = out_dir / transcript_path.name
-    summary_path = out_dir / f"summary.{ext}" if summary is not None else None
+    summary_path = out_dir / summary_name(ext) if summary is not None else None
 
     _write_result_file(
         output_dir=out_dir,
@@ -898,21 +946,17 @@ def _find_audio(directory: Path) -> Path | None:
 
 
 def _find_transcript(directory: Path) -> Path | None:
-    """Find a transcript file in directory."""
-    for ext in ("md", "json"):
-        path = directory / f"transcript.{ext}"
-        if path.exists():
-            return path
-    return None
+    """Find a transcript file in directory (Transcript.md, or the older transcript.md)."""
+    from ownscribe.output.naming import find_transcript
+
+    return find_transcript(directory)
 
 
 def _find_summary(directory: Path) -> Path | None:
-    """Find a summary file in directory."""
-    for ext in ("md", "json"):
-        path = directory / f"summary.{ext}"
-        if path.exists():
-            return path
-    return None
+    """Find a summary file in directory (Summary.md, or the older summary.md)."""
+    from ownscribe.output.naming import find_summary
+
+    return find_summary(directory)
 
 
 def run_resume(config: Config, directory: str) -> None:
@@ -927,7 +971,7 @@ def run_resume(config: Config, directory: str) -> None:
     # configured for audio, search that directory as well.
     audio = _find_audio(dir_path)
     if audio is None and config.output.uses_separate_audio_dir:
-        candidate = config.output.resolved_audio_dir / dir_path.name
+        candidate = _audio_dir_for(config, dir_path)
         if candidate != dir_path and candidate.is_dir():
             audio = _find_audio(candidate)
     transcript = _find_transcript(dir_path)

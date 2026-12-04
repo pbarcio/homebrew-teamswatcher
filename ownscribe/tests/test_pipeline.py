@@ -7,6 +7,8 @@ import json
 import logging
 from unittest import mock
 
+import pytest
+
 from ownscribe.config import Config
 from ownscribe.transcription.models import Segment, TranscriptResult
 
@@ -235,7 +237,7 @@ class TestFormatOutput:
         ):
             _do_transcribe_and_summarize(config, audio_path, tmp_path, summarize=True)
 
-        written = json.loads((tmp_path / "summary.json").read_text())
+        written = json.loads((tmp_path / "Summary.json").read_text())
         assert written["summary"] == "## Summary\nGood meeting."
 
 
@@ -299,7 +301,7 @@ class TestRenameOutputDir:
 
         source = tmp_path / "2026-01-01_1200"
         source.mkdir()
-        (source / "transcript.md").write_text("hi")
+        (source / "Transcript.md").write_text("hi")
 
         result = _rename_output_dir(source, "budget-review")
 
@@ -315,7 +317,7 @@ class TestRenameOutputDir:
 
         source = tmp_path / "2026-01-01_1200"
         source.mkdir()
-        (source / "transcript.md").write_text("hi")
+        (source / "Transcript.md").write_text("hi")
 
         target = tmp_path / "2026-01-01_1200_budget-review"
         target.mkdir()
@@ -335,7 +337,7 @@ class TestRenameOutputDir:
 
         source = tmp_path / "2026-01-01_1200"
         source.mkdir()
-        (source / "transcript.md").write_text("hi")
+        (source / "Transcript.md").write_text("hi")
 
         target = tmp_path / "2026-01-01_1200_budget-review"
         target.mkdir()
@@ -343,7 +345,7 @@ class TestRenameOutputDir:
         result = _rename_output_dir(source, "budget-review")
 
         assert result == target
-        assert (target / "transcript.md").read_text() == "hi"
+        assert (target / "Transcript.md").read_text() == "hi"
 
     def test_returns_original_on_unexpected_os_error(self, tmp_path, caplog):
         from pathlib import Path
@@ -372,7 +374,7 @@ class TestRenameOutputDir:
 
         source = tmp_path / "2026-01-01_1200"
         source.mkdir()
-        (source / "transcript.md").write_text("hi")
+        (source / "Transcript.md").write_text("hi")
 
         target = tmp_path / "2026-01-01_1200_budget-review"
         target.write_text("not a directory")
@@ -381,7 +383,7 @@ class TestRenameOutputDir:
             result = _rename_output_dir(source, "budget-review")
 
         assert result == source
-        assert (source / "transcript.md").read_text() == "hi"
+        assert (source / "Transcript.md").read_text() == "hi"
         assert target.read_text() == "not a directory"
         assert [record for record in caplog.records if record.levelno == logging.WARNING]
 
@@ -443,8 +445,8 @@ class TestDoTranscribeAndSummarize:
         with mock.patch("ownscribe.pipeline._create_transcriber", return_value=mock_transcriber):
             _do_transcribe_and_summarize(config, audio_path, tmp_path, summarize=False)
 
-        assert (tmp_path / "transcript.md").exists()
-        assert not (tmp_path / "summary.md").exists()
+        assert (tmp_path / "Transcript.md").exists()
+        assert not (tmp_path / "Summary.md").exists()
 
     def test_transcribe_and_summarize(self, tmp_path):
         from ownscribe.pipeline import _do_transcribe_and_summarize
@@ -469,9 +471,9 @@ class TestDoTranscribeAndSummarize:
         ):
             _do_transcribe_and_summarize(config, audio_path, tmp_path, summarize=True)
 
-        assert (tmp_path / "transcript.md").exists()
-        assert (tmp_path / "summary.md").exists()
-        assert "Summary" in (tmp_path / "summary.md").read_text()
+        assert (tmp_path / "Transcript.md").exists()
+        assert (tmp_path / "Summary.md").exists()
+        assert "Summary" in (tmp_path / "Summary.md").read_text()
 
     def test_summarizer_unavailable_skips_gracefully(self, tmp_path):
         from ownscribe.pipeline import _do_transcribe_and_summarize
@@ -494,8 +496,8 @@ class TestDoTranscribeAndSummarize:
         ):
             _do_transcribe_and_summarize(config, audio_path, tmp_path, summarize=True)
 
-        assert (tmp_path / "transcript.md").exists()
-        assert not (tmp_path / "summary.md").exists()
+        assert (tmp_path / "Transcript.md").exists()
+        assert not (tmp_path / "Summary.md").exists()
 
     def test_json_output_format(self, tmp_path):
         from ownscribe.pipeline import _do_transcribe_and_summarize
@@ -511,8 +513,8 @@ class TestDoTranscribeAndSummarize:
         with mock.patch("ownscribe.pipeline._create_transcriber", return_value=mock_transcriber):
             _do_transcribe_and_summarize(config, audio_path, tmp_path, summarize=False)
 
-        assert (tmp_path / "transcript.json").exists()
-        assert not (tmp_path / "transcript.md").exists()
+        assert (tmp_path / "Transcript.json").exists()
+        assert not (tmp_path / "Transcript.md").exists()
 
     def test_keep_recording_false_deletes_wav(self, tmp_path):
         from ownscribe.pipeline import _do_transcribe_and_summarize
@@ -529,7 +531,7 @@ class TestDoTranscribeAndSummarize:
         with mock.patch("ownscribe.pipeline._create_transcriber", return_value=mock_transcriber):
             _do_transcribe_and_summarize(config, audio_path, tmp_path, summarize=False)
 
-        assert (tmp_path / "transcript.md").exists()
+        assert (tmp_path / "Transcript.md").exists()
         assert not audio_path.exists()
 
     def test_keep_recording_true_keeps_wav(self, tmp_path):
@@ -547,7 +549,7 @@ class TestDoTranscribeAndSummarize:
         with mock.patch("ownscribe.pipeline._create_transcriber", return_value=mock_transcriber):
             _do_transcribe_and_summarize(config, audio_path, tmp_path, summarize=False)
 
-        assert (tmp_path / "transcript.md").exists()
+        assert (tmp_path / "Transcript.md").exists()
         assert audio_path.exists()
 
     def test_summarization_failure_preserves_transcript(self, tmp_path):
@@ -573,9 +575,9 @@ class TestDoTranscribeAndSummarize:
         ):
             _do_transcribe_and_summarize(config, audio_path, tmp_path, summarize=True)
 
-        assert (tmp_path / "transcript.md").exists()
-        assert "Hello world." in (tmp_path / "transcript.md").read_text()
-        assert not (tmp_path / "summary.md").exists()
+        assert (tmp_path / "Transcript.md").exists()
+        assert "Hello world." in (tmp_path / "Transcript.md").read_text()
+        assert not (tmp_path / "Summary.md").exists()
 
     def test_separate_audio_dir_renamed_alongside_out_dir(self, tmp_path):
         from ownscribe.pipeline import _do_transcribe_and_summarize
@@ -608,10 +610,10 @@ class TestDoTranscribeAndSummarize:
         ):
             _do_transcribe_and_summarize(config, audio_path, out_dir, summarize=True)
 
-        renamed_out_dir = out_dir.parent / "2026-01-01 1200 - Budget Review"
-        renamed_audio_dir = audio_dir.parent / "2026-01-01 1200 - Budget Review"
-        assert (renamed_out_dir / "transcript.md").exists()
-        assert (renamed_out_dir / "summary.md").exists()
+        renamed_out_dir = out_dir.parent / "2026-01-01 Thu 12.00 – Budget Review"
+        renamed_audio_dir = audio_dir.parent / "2026-01-01 Thu 12.00 – Budget Review"
+        assert (renamed_out_dir / "Transcript.md").exists()
+        assert (renamed_out_dir / "Summary.md").exists()
         assert (renamed_audio_dir / "recording.wav").exists()
         assert not out_dir.exists()
         assert not audio_dir.exists()
@@ -638,7 +640,7 @@ class TestDoTranscribeAndSummarize:
         with mock.patch("ownscribe.pipeline._create_transcriber", return_value=mock_transcriber):
             _do_transcribe_and_summarize(config, audio_path, out_dir, summarize=False)
 
-        assert (out_dir / "transcript.md").exists()
+        assert (out_dir / "Transcript.md").exists()
         assert not audio_path.exists()
         assert not audio_dir.exists()
 
@@ -675,9 +677,9 @@ class TestDoTranscribeAndSummarize:
         ):
             _do_transcribe_and_summarize(config, audio_path, out_dir, summarize=True)
 
-        renamed_out_dir = out_dir.parent / "2026-01-01 1200 - Budget Review"
-        assert (renamed_out_dir / "transcript.md").exists()
-        assert (renamed_out_dir / "summary.md").exists()
+        renamed_out_dir = out_dir.parent / "2026-01-01 Thu 12.00 – Budget Review"
+        assert (renamed_out_dir / "Transcript.md").exists()
+        assert (renamed_out_dir / "Summary.md").exists()
         assert not (renamed_out_dir / "recording.wav").exists()
         assert not out_dir.exists()
 
@@ -853,7 +855,10 @@ class TestRunPipelineAudioLocation:
 
         audio_path = mock_recorder.start.call_args[0][0]
         assert audio_path.is_relative_to(tmp_path / "notes")
-        assert audio_path.parent.parent == tmp_path / "notes"
+        # notes/2026/2026-10 October/<recording>/recording.wav
+        month = audio_path.parent.parent
+        assert month.parent.parent == tmp_path / "notes"
+        assert month.name.startswith(month.parent.name + "-")
 
 
 class TestRunTranscribeColocation:
@@ -883,7 +888,7 @@ class TestRunTranscribeColocation:
         ):
             run_transcribe(config, str(audio_path))
 
-        assert (audio_dir / "transcript.md").exists()
+        assert (audio_dir / "Transcript.md").exists()
 
 
 class TestRunSummarizeTranscriptText:
@@ -909,7 +914,7 @@ class TestRunSummarizeTranscriptText:
     def test_markdown_timestamps_are_stripped(self, tmp_path):
         from ownscribe.output.markdown import format_transcript
 
-        tx_path = tmp_path / "transcript.md"
+        tx_path = tmp_path / "Transcript.md"
         tx_path.write_text(
             format_transcript(
                 TranscriptResult(
@@ -933,7 +938,7 @@ class TestRunSummarizeTranscriptText:
         from ownscribe.output.json_output import format_transcript_json
         from ownscribe.transcription.models import Word
 
-        tx_path = tmp_path / "transcript.json"
+        tx_path = tmp_path / "Transcript.json"
         tx_path.write_text(
             format_transcript_json(
                 TranscriptResult(
@@ -973,7 +978,7 @@ class TestRunSummarizeColocation:
 
         tx_dir = tmp_path / "meetings" / "2026-01-01_1200"
         tx_dir.mkdir(parents=True)
-        tx_path = tx_dir / "transcript.md"
+        tx_path = tx_dir / "Transcript.md"
         tx_path.write_text("# Transcript\nHello world.")
 
         config = Config()
@@ -991,15 +996,15 @@ class TestRunSummarizeColocation:
         ):
             run_summarize(config, str(tx_path))
 
-        renamed_dir = tx_dir.parent / "2026-01-01 1200 - test-title"
-        assert (renamed_dir / "summary.md").exists()
+        renamed_dir = tx_dir.parent / "2026-01-01 Thu 12.00 – test-title"
+        assert (renamed_dir / "Summary.md").exists()
 
     def test_renames_matching_audio_dir_inside_output_tree(self, tmp_path):
         from ownscribe.pipeline import run_summarize
 
         tx_dir = tmp_path / "notes" / "2026-01-01_1200"
         tx_dir.mkdir(parents=True)
-        tx_path = tx_dir / "transcript.md"
+        tx_path = tx_dir / "Transcript.md"
         tx_path.write_text("# Transcript\nHello world.")
 
         audio_dir = tmp_path / "audio-cache" / "2026-01-01_1200"
@@ -1022,10 +1027,10 @@ class TestRunSummarizeColocation:
         ):
             run_summarize(config, str(tx_path))
 
-        renamed_audio_dir = audio_dir.parent / "2026-01-01 1200 - test-title"
+        renamed_audio_dir = audio_dir.parent / "2026-01-01 Thu 12.00 – test-title"
         assert (renamed_audio_dir / "recording.wav").exists()
         assert not audio_dir.exists()
-        assert (tmp_path / "notes" / "2026-01-01 1200 - test-title" / "summary.md").exists()
+        assert (tmp_path / "notes" / "2026-01-01 Thu 12.00 – test-title" / "Summary.md").exists()
 
     def test_leaves_audio_dir_alone_for_transcript_outside_output_tree(self, tmp_path):
         """A same-named directory under audio_dir must not be renamed when the
@@ -1034,7 +1039,7 @@ class TestRunSummarizeColocation:
 
         tx_dir = tmp_path / "elsewhere" / "2026-01-01_1200"
         tx_dir.mkdir(parents=True)
-        tx_path = tx_dir / "transcript.md"
+        tx_path = tx_dir / "Transcript.md"
         tx_path.write_text("# Transcript\nHello world.")
 
         unrelated_audio_dir = tmp_path / "audio-cache" / "2026-01-01_1200"
@@ -1057,7 +1062,7 @@ class TestRunSummarizeColocation:
             run_summarize(config, str(tx_path))
 
         # Folders outside the output tree are never renamed.
-        assert (tx_dir / "summary.md").exists()
+        assert (tx_dir / "Summary.md").exists()
         assert unrelated_audio_dir.exists()
         assert sorted(p.name for p in unrelated_audio_dir.parent.iterdir()) == ["2026-01-01_1200"]
 
@@ -1068,8 +1073,8 @@ class TestResume:
     def test_nothing_to_resume(self, tmp_path):
         from ownscribe.pipeline import run_resume
 
-        (tmp_path / "transcript.md").write_text("hello")
-        (tmp_path / "summary.md").write_text("summary")
+        (tmp_path / "Transcript.md").write_text("hello")
+        (tmp_path / "Summary.md").write_text("summary")
 
         config = Config()
         run_resume(config, str(tmp_path))
@@ -1085,14 +1090,14 @@ class TestResume:
     def test_resumes_summarize_only(self, tmp_path):
         from ownscribe.pipeline import run_resume
 
-        (tmp_path / "transcript.md").write_text("# Transcript\nHello.")
+        (tmp_path / "Transcript.md").write_text("# Transcript\nHello.")
 
         config = Config()
         config.summarization.enabled = True
 
         with mock.patch("ownscribe.pipeline.run_summarize") as mock_sum:
             run_resume(config, str(tmp_path))
-            mock_sum.assert_called_once_with(config, str(tmp_path / "transcript.md"))
+            mock_sum.assert_called_once_with(config, str(tmp_path / "Transcript.md"))
 
     def test_resumes_transcribe_and_summarize(self, tmp_path):
         from ownscribe.pipeline import run_resume
@@ -1139,13 +1144,13 @@ class TestResume:
     def test_finds_json_transcript(self, tmp_path):
         from ownscribe.pipeline import run_resume
 
-        (tmp_path / "transcript.json").write_text('{"segments": []}')
+        (tmp_path / "Transcript.json").write_text('{"segments": []}')
 
         config = Config()
 
         with mock.patch("ownscribe.pipeline.run_summarize") as mock_sum:
             run_resume(config, str(tmp_path))
-            mock_sum.assert_called_once_with(config, str(tmp_path / "transcript.json"))
+            mock_sum.assert_called_once_with(config, str(tmp_path / "Transcript.json"))
 
 
 class TestForkFeaturesEndToEnd:
@@ -1198,25 +1203,25 @@ class TestForkFeaturesEndToEnd:
         assert summarizer.summarize.call_args[0][0] == "Them: Who sends the spec?\nPierce: I'll send the spec."
 
         # Everything for the recording is in one readable folder; nothing else in the output dir.
-        final_dir = tmp_path / "out" / "2026-10-19 1405 - Spec handoff"
+        final_dir = tmp_path / "out" / "2026-10-19 Mon 14.05 – Spec handoff"
         assert [p.name for p in (tmp_path / "out").iterdir()] == [final_dir.name]
         assert sorted(p.name for p in final_dir.iterdir()) == [
-            "2026-10-19 1405 - Spec handoff.md",
+            "Notes.md",
+            "Summary.md",
+            "Transcript.md",
             "recording.me.wav",
             "recording.them.wav",
             "recording.wav",
-            "summary.md",
-            "transcript.md",
         ]
 
         paths = json.loads(result_file.read_text())
         assert paths["output_dir"] == str(final_dir)
-        assert paths["summary"] == str(final_dir / "summary.md")
-        assert paths["transcript"] == str(final_dir / "transcript.md")
-        assert paths["notes"] == str(final_dir / "2026-10-19 1405 - Spec handoff.md")
-        assert "**Pierce** [00:03]" in (final_dir / "transcript.md").read_text()
+        assert paths["summary"] == str(final_dir / "Summary.md")
+        assert paths["transcript"] == str(final_dir / "Transcript.md")
+        assert paths["notes"] == str(final_dir / "Notes.md")
+        assert "**Pierce** [00:03]" in (final_dir / "Transcript.md").read_text()
 
-        notes = (final_dir / "2026-10-19 1405 - Spec handoff.md").read_text()
+        notes = (final_dir / "Notes.md").read_text()
         assert 'source: "Microsoft Teams"' in notes
         assert 'speakers: ["Them", "Pierce"]' in notes
         assert "# Spec handoff" in notes
@@ -1237,8 +1242,8 @@ class TestForkFeaturesEndToEnd:
         monkeypatch.setenv("OWNSCRIBE_SOURCE_APP", "Zoom")
         with mock.patch("ownscribe.pipeline._create_transcriber", return_value=transcriber):
             _do_transcribe_and_summarize(config, out_dir / "recording.wav", out_dir, summarize=True)
-        assert (tmp_path / "out" / "2026-10-19 1405 - Zoom call" / "2026-10-19 1405 - Zoom call.md").exists()
-        assert (tmp_path / "copies" / "2026-10-19 1405 - Zoom call.md").exists()
+        assert (tmp_path / "out" / "2026-10-19 Mon 14.05 – Zoom call" / "Notes.md").exists()
+        assert (tmp_path / "copies" / "2026-10-19 Mon 14.05 – Zoom call.md").exists()
 
     def test_transcribe_only_leaves_folder_alone(self, tmp_path, monkeypatch):
         from ownscribe.pipeline import _do_transcribe_and_summarize
@@ -1253,7 +1258,7 @@ class TestForkFeaturesEndToEnd:
         with mock.patch("ownscribe.pipeline._create_transcriber", return_value=transcriber):
             _do_transcribe_and_summarize(config, audio_path, tmp_path, summarize=False)
         assert transcriber.transcribe.call_args[0][0] == audio_path
-        assert sorted(p.name for p in tmp_path.iterdir()) == ["recording.wav", "transcript.md"]
+        assert sorted(p.name for p in tmp_path.iterdir()) == ["Transcript.md", "recording.wav"]
 
     def test_folders_outside_output_dir_are_not_renamed(self, tmp_path, monkeypatch):
         from ownscribe.pipeline import _do_transcribe_and_summarize
@@ -1270,7 +1275,7 @@ class TestForkFeaturesEndToEnd:
         with mock.patch("ownscribe.pipeline._create_transcriber", return_value=transcriber):
             _do_transcribe_and_summarize(config, elsewhere / "recording.wav", elsewhere, summarize=True)
         assert elsewhere.exists()
-        assert (elsewhere / "2026-10-19 1405.md").exists()
+        assert (elsewhere / "Notes.md").exists()
 
 
 class TestRuntimeOptions:
@@ -1340,11 +1345,11 @@ class TestNotesWithoutSummary:
             _do_transcribe_and_summarize(config, audio_path, out_dir, summarize=True)
 
         paths = json.loads((tmp_path / "result.json").read_text())
-        final_dir = tmp_path / "2026-10-19 1405 - Zoom call"
+        final_dir = tmp_path / "2026-10-19 Mon 14.05 – Zoom call"
         assert "summary" not in paths
-        assert paths["notes"] == str(final_dir / "2026-10-19 1405 - Zoom call.md")
-        assert "# Zoom call" in (final_dir / "2026-10-19 1405 - Zoom call.md").read_text()
-        assert sorted(p.name for p in final_dir.iterdir()) == ["2026-10-19 1405 - Zoom call.md", "transcript.md"]
+        assert paths["notes"] == str(final_dir / "Notes.md")
+        assert "# Zoom call" in (final_dir / "Notes.md").read_text()
+        assert sorted(p.name for p in final_dir.iterdir()) == ["Notes.md", "Transcript.md"]
 
 
 class TestNoSpeech:
@@ -1381,8 +1386,8 @@ class TestNoSpeech:
             _do_transcribe_and_summarize(config, audio_path, out_dir, summarize=True)
 
         summarizer.summarize.assert_not_called()
-        final_dir = tmp_path / "2026-10-19 1405 - Recording"
-        assert sorted(p.name for p in final_dir.iterdir()) == ["transcript.md"]
+        final_dir = tmp_path / "2026-10-19 Mon 14.05 – Recording"
+        assert sorted(p.name for p in final_dir.iterdir()) == ["Transcript.md"]
         paths = json.loads((tmp_path / "result.json").read_text())
         assert paths["speech"] == "none"
         assert paths["system_audio"] == "silent"
@@ -1390,3 +1395,60 @@ class TestNoSpeech:
         err = capsys.readouterr().err
         assert "no speech was detected" in err
         assert "system-audio track is completely silent" in err
+
+
+class TestTitleFromTranscript:
+    def test_clean_title(self):
+        from ownscribe.pipeline import _clean_title
+
+        assert _clean_title('"Payroll cutover plan."') == "Payroll cutover plan"
+        assert _clean_title("Title: Vendor renewal\nBecause they discussed...") == "Vendor renewal"
+        assert _clean_title("") == ""
+        assert _clean_title("x" * 200) == ""
+
+    @pytest.mark.real_titles
+    def test_used_when_no_window_title_and_no_summary(self, tmp_path, monkeypatch):
+        from ownscribe.pipeline import _do_transcribe_and_summarize
+
+        out_dir = tmp_path / "2026-10-19 1405"
+        out_dir.mkdir()
+        (out_dir / "recording.wav").write_bytes(b"x")
+        transcriber = mock.MagicMock()
+        transcriber.transcribe.return_value = TranscriptResult(
+            segments=[Segment(text="Let's go over the payroll cutover.", start=0, end=1)]
+        )
+        summarizer = mock.MagicMock()
+        summarizer.generate_title_from_transcript.return_value = '"Payroll cutover."'
+
+        config = Config()
+        config.output.dir = str(tmp_path)
+        config.speakers.mode = "none"
+        config.summarization.enabled = False
+        config.summarization.backend = "ollama"  # nothing to download
+
+        with (
+            mock.patch("ownscribe.pipeline._create_transcriber", return_value=transcriber),
+            mock.patch("ownscribe.pipeline.create_summarizer", return_value=summarizer),
+        ):
+            _do_transcribe_and_summarize(config, out_dir / "recording.wav", out_dir, summarize=True)
+
+        assert (tmp_path / "2026-10-19 Mon 14.05 – Payroll cutover" / "Notes.md").exists()
+        summarizer.close.assert_called()
+
+    @pytest.mark.real_titles
+    def test_skipped_when_model_not_downloaded_or_turned_off(self):
+        from ownscribe.pipeline import _title_from_transcript
+
+        result = TranscriptResult(segments=[Segment(text="Hi.", start=0, end=1)])
+        config = Config()
+        with (
+            mock.patch("ownscribe.summarization.model_is_cached", return_value=False),
+            mock.patch("ownscribe.pipeline.create_summarizer") as create,
+        ):
+            assert _title_from_transcript(config, result) == ""
+        create.assert_not_called()
+
+        config.export.titles_from_transcript = False
+        with mock.patch("ownscribe.pipeline.create_summarizer") as create:
+            assert _title_from_transcript(config, result) == ""
+        create.assert_not_called()

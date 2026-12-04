@@ -50,10 +50,10 @@ class TestNaming:
 
     def test_filename_is_safe(self):
         name = export_filename(datetime(2026, 10, 19, 14, 5), 'ERP / CRM: "cutover" plan?')
-        assert name == "2026-10-19 1405 - ERP CRM cutover plan.md"
+        assert name == "2026-10-19 Mon 14.05 – ERP CRM cutover plan.md"
 
     def test_empty_title(self):
-        assert export_filename(datetime(2026, 10, 19, 14, 5), "  ") == "2026-10-19 1405 - Meeting.md"
+        assert export_filename(datetime(2026, 10, 19, 14, 5), "  ") == "2026-10-19 Mon 14.05 – Meeting.md"
 
 
 class TestFormat:
