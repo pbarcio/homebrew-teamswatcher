@@ -45,6 +45,8 @@ final class SettingsModel: ObservableObject {
     @Published var liveCaptions = false
     @Published var liveLanguage = "en-US"
     @Published var liveTranslateTo = ""
+    @Published var liveListenAllCall = true
+    @Published var liveRecall = true
     @Published var startDebounceSeconds = 10.0
     @Published var stopGraceSeconds = 30.0
     @Published var meetingApps: [EditableApp] = []
@@ -97,6 +99,8 @@ final class SettingsModel: ObservableObject {
         liveCaptions = config.liveCaptions
         liveLanguage = config.liveLanguage
         liveTranslateTo = config.liveTranslateTo
+        liveListenAllCall = config.liveListenAllCall
+        liveRecall = config.liveRecall
         startDebounceSeconds = config.startDebounceSeconds
         stopGraceSeconds = config.stopGraceSeconds
         let builtInNames = Set(MeetingApp.defaults.map { $0.name })
@@ -345,12 +349,16 @@ struct GeneralTab: View {
                         Text("Don't translate").tag("")
                         ForEach(liveLanguages, id: \.id) { Text($0.name).tag(liveLanguageCode($0.id)) }
                     }
+                    Toggle("Listen for questions for you all through the call", isOn: $model.liveListenAllCall)
+                    Toggle("Show earlier meetings about what's being discussed", isOn: $model.liveRecall)
                 }
             } header: {
                 Text("During a call")
             } footer: {
                 Text("Teams names its meeting window after the meeting, so notes get the real meeting name. "
-                     + "The shortcut marks the moment as important; it works in any app while a call is recorded.")
+                     + "The shortcut marks the moment as important; it works in any app while a call is recorded. "
+                     + "Listening all through the call captions it on this Mac even when the live page is closed, "
+                     + "so questions for you are pinned (with a notification) and you can catch up on time away.")
                     .font(.caption)
                     .foregroundColor(.secondary)
             }

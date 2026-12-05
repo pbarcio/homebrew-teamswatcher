@@ -230,10 +230,43 @@ final class LiveTranscriber: @unchecked Sendable {
     }
 }
 
+// MARK: - Questions for you
+
+/// Whether a line someone else said asks something of you: a question or request that says
+/// "you" or your name. Runs on every finished line, so it's plain text matching, no model.
+func isAskedOfMe(_ text: String, names: [String]) -> Bool {
+    let lower = text.lowercased()
+    let t = " " + lower.replacingOccurrences(of: #"[.,!;:¿?¡]"#, with: " $0 ", options: .regularExpression) + " "
+    let words = lower.split { !$0.isLetter && $0 != "'" }.count
+    func has(_ phrase: String) -> Bool { t.contains(" " + phrase + " ") || t.contains(" " + phrase + "'") }
+    // Call housekeeping, not something to answer.
+    let chatter = ["how are you", "can you hear me", "can you hear us", "can you see my screen", "can you see it",
+                   "are you there", "you're on mute", "you are on mute", "you're muted", "can everyone hear"]
+    if chatter.contains(where: { lower.contains($0) }) { return false }
+    let named = names.contains { !$0.isEmpty && has($0.lowercased()) }
+    let question = text.contains("?") || text.contains("¿")
+    let mentionsYou = ["you", "your", "yourself", "you've", "you'll", "tú", "usted", "te"].contains { has($0) }
+    let requests = ["can you", "could you", "would you", "will you", "are you able", "do you", "did you",
+                    "have you", "when can you", "what do you think", "your thoughts", "please send", "send me",
+                    "send us", "let me know", "let us know", "any update", "can we get", "puedes", "podrías",
+                    "me mandas", "nos mandas"]
+    let request = requests.contains { has($0) }
+    if named && (question || request || mentionsYou) { return true }
+    if request && (question || has("please") || has("send") || has("by")) { return words >= 4 }
+    return question && mentionsYou && words >= 5
+}
+
 // MARK: - Model
 
 @available(macOS 26.0, *)
 final class LiveCaptionsModel: ObservableObject {
+    /// Something you were asked during the call, pinned until you dismiss it.
+    struct PinnedAsk: Identifiable, Equatable {
+        let id: UUID  // the caption line's id
+        let at: Date
+        let text: String
+    }
+
     struct Line: Identifiable {
         var id = UUID()
         var at = Date()
@@ -249,9 +282,17 @@ final class LiveCaptionsModel: ObservableObject {
         let text: String
         let translation: String?
         let live: Bool
+        var asked = false
     }
 
     @Published var lines: [Line] = []
+    /// Questions and requests for you, newest last; dismissed ones are removed.
+    @Published var asks: [PinnedAsk] = []
+    private var askedIDs: Set<UUID> = []
+    /// Your names (first name, and the label you chose), to spot questions that name you.
+    var myNames: [String] = []
+    /// A question for you was just heard.
+    var onAsk: ((PinnedAsk) -> Void)?
     /// Words still being recognized, per side (0 you, 1 them).
     @Published var partial: [UInt8: String] = [:]
     /// Translations of the words still being recognized, refreshed a few times a second.
@@ -327,7 +368,8 @@ final class LiveCaptionsModel: ObservableObject {
     /// Finished lines, then what's being heard now, with ids that don't change when a line
     /// is finished (so it settles in place instead of being replaced).
     var rows: [Row] {
-        var out = lines.map { Row(id: $0.id, isMe: $0.isMe, text: $0.text, translation: $0.translation, live: false) }
+        var out = lines.map { Row(id: $0.id, isMe: $0.isMe, text: $0.text, translation: $0.translation, live: false,
+                                  asked: askedIDs.contains($0.id)) }
         for source in partial.keys.sorted() {
             guard let text = partial[source], !text.isEmpty else { continue }
             out.append(Row(id: partialIDs[source] ?? UUID(), isMe: source == 0, text: text,
@@ -348,6 +390,13 @@ final class LiveCaptionsModel: ObservableObject {
                 lines.append(Line(id: id, isMe: source == 0, text: clean, translation: interim))
                 if lines.count > 1000 { lines.removeFirst(lines.count - 1000) }
                 translate(lines[lines.count - 1].id)
+                if source != 0, isAskedOfMe(clean, names: myNames) {
+                    let ask = PinnedAsk(id: id, at: Date(), text: clean)
+                    askedIDs.insert(id)
+                    asks.append(ask)
+                    if asks.count > 20 { asks.removeFirst(asks.count - 20) }
+                    onAsk?(ask)
+                }
             }
         } else {
             partial[source] = clean.isEmpty ? nil : clean
@@ -365,7 +414,20 @@ final class LiveCaptionsModel: ObservableObject {
         revision += 1
     }
 
+    func dismissAsk(_ ask: PinnedAsk) {
+        asks.removeAll { $0.id == ask.id }
+    }
+
+    /// "12:40" into the call.
+    func clock(_ date: Date) -> String {
+        let t = Int(max(0, date.timeIntervalSince(recordingStart)))
+        return t >= 3600 ? String(format: "%d:%02d:%02d", t / 3600, (t % 3600) / 60, t % 60)
+            : String(format: "%d:%02d", t / 60, t % 60)
+    }
+
     func clear() {
+        asks = []
+        askedIDs = []
         lines = []
         partial = [:]
         partialIDs = [:]
@@ -543,13 +605,44 @@ final class LiveCaptionsController: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
-        if !pageVisible { stopTranscribers() }
+        if !pageVisible && !listeningAllCall { stopTranscribers() }
     }
+
+    /// Keep captioning the whole call even when nothing shows it, so questions for you are
+    /// caught, a catch-up covers the time you were away, and earlier meetings are recalled.
+    var listenAllCall = true
+    private var listeningAllCall: Bool { listenAllCall && model.recording }
+    /// Look up earlier meetings about what's being discussed.
+    var recallEnabled = true
+    private var hiddenSince: Date?
+    private var pageShownThisCall = false
+    private var recallTimer: Timer?
 
     /// The live page in the TeamsWatcher window appeared or went away.
     func setPageVisible(_ visible: Bool) {
         pageVisible = visible
-        if visible { startIfNeeded() } else if !isOpen { stopTranscribers() }
+        if visible {
+            startIfNeeded()
+            offerCatchUp()
+            pageShownThisCall = true
+            hiddenSince = nil
+        } else {
+            if model.recording { hiddenSince = Date() }
+            if !isOpen && !listeningAllCall { stopTranscribers() }
+        }
+    }
+
+    /// Coming back to the page after a while (or opening it well into the call): offer to catch up.
+    private func offerCatchUp() {
+        guard model.recording, listenAllCall, companion.catchUp == nil else { return }
+        let now = Date()
+        if let since = hiddenSince, now.timeIntervalSince(since) >= 120 {
+            companion.catchUp = CallCompanion.CatchUp(since: since, clock: model.clock(since),
+                                                      minutes: Int(now.timeIntervalSince(since) / 60))
+        } else if !pageShownThisCall, now.timeIntervalSince(model.recordingStart) >= 180 {
+            companion.catchUp = CallCompanion.CatchUp(since: nil, clock: "0:00",
+                                                      minutes: Int(now.timeIntervalSince(model.recordingStart) / 60))
+        }
     }
 
     func recordingStarted(at start: Date = Date()) {
@@ -558,12 +651,23 @@ final class LiveCaptionsController: NSObject, NSWindowDelegate {
         model.meetingTitle = nil
         model.clear()
         companion.notesSaved = []
+        companion.newCall()
+        hiddenSince = nil
+        pageShownThisCall = pageVisible
         model.status = ""
-        if isOpen || pageVisible { startIfNeeded() }
+        if isOpen || pageVisible || listenAllCall { startIfNeeded() }
+        recallTimer?.invalidate()
+        recallTimer = Timer.scheduledTimer(withTimeInterval: 45, repeats: true) { [weak self] _ in
+            guard let self, self.recallEnabled, self.model.recording else { return }
+            self.companion.recallIfNeeded()
+        }
     }
 
     func recordingEnded() {
         model.recording = false
+        recallTimer?.invalidate()
+        recallTimer = nil
+        companion.catchUp = nil
         stopTranscribers()
     }
 
@@ -640,6 +744,31 @@ final class CallCompanion: ObservableObject {
     @Published var answer = ""
     @Published var askStatus = ""
     @Published var busy = false
+    /// Offered when you come back to the page after a while, or open it well into the call.
+    @Published var catchUp: CatchUp?
+    /// Bits of earlier meetings about what's being discussed now.
+    @Published var recalled: [Recalled] = []
+
+    struct CatchUp: Equatable {
+        /// nil: from the start of the call.
+        let since: Date?
+        let clock: String
+        let minutes: Int
+    }
+
+    struct Recalled: Identifiable, Equatable {
+        var id: String { folder + "|" + String(start ?? -1) }
+        let folder: String
+        let title: String
+        let started: Date?
+        let start: Double?
+        let text: String
+    }
+
+    /// Opens an earlier meeting in the TeamsWatcher window, at a time (seconds) if given.
+    var onOpenMeeting: ((String, Double?) -> Void)?
+    private var recallRunning = false
+    private var recalledAtLength = 0
 
     /// Saves a note at the moment typing started. Returns false when nothing is recording.
     var onNote: ((Date, String) -> Bool)?
@@ -660,12 +789,43 @@ final class CallCompanion: ObservableObject {
         }
     }
 
-    func ask(_ text: String?) {
+    /// A fresh call: forget the last call's answer, catch-up and recalled meetings.
+    func newCall() {
+        stop()
+        question = ""
+        answer = ""
+        catchUp = nil
+        recalled = []
+        recalledAtLength = 0
+    }
+
+    /// Catch up on the last few minutes, the whole call, or since a time ("12:30").
+    func catchMeUp(_ kind: String, since clock: String = "") {
+        catchUp = nil
+        switch kind {
+        case "whole": ask(nil, task: "whole", title: "The call so far")
+        case "since": ask(clock, task: "since", title: "Since \(clock)")
+        default: ask(nil, task: "catchup", title: "What did I miss?")
+        }
+    }
+
+    func suggestQuestions() {
+        ask(nil, task: "suggest", title: "Questions you could ask")
+    }
+
+    func helpAnswer(_ asked: String) {
+        ask(asked, task: "reply", title: "Help me answer: “\(asked)”")
+    }
+
+    /// Asks the local model about the call so far. With a *task* (see `ownscribe ask --task`),
+    /// *text* is the task's value and *title* heads the answer.
+    func ask(_ text: String?, task: String = "", title: String? = nil) {
         guard !busy else { return }
-        let q = (text ?? askText).trimmingCharacters(in: .whitespacesAndNewlines)
+        let q = task.isEmpty ? (text ?? askText).trimmingCharacters(in: .whitespacesAndNewlines) : (text ?? "")
+        let heading = title ?? (q.isEmpty ? "What did I miss?" : q)
         let live = transcript?() ?? ""
         guard !live.isEmpty else {
-            question = q.isEmpty ? "What did I miss?" : q
+            question = heading
             answer = "Nothing has been captioned yet."
             return
         }
@@ -675,15 +835,15 @@ final class CallCompanion: ObservableObject {
         }
         let file = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("tw-live-\(UUID().uuidString).txt")
         guard (try? live.write(to: file, atomically: true, encoding: .utf8)) != nil else { return }
-        question = q.isEmpty ? "What did I miss?" : q
-        askText = ""
+        question = heading
+        if task.isEmpty { askText = "" }
         answer = ""
         askStatus = "Starting the local model…"
         busy = true
 
         let process = Process()
         process.executableURL = URL(fileURLWithPath: ownscribePath)
-        process.arguments = ["ask", "--json", "--transcript-file", file.path, q]
+        process.arguments = ["ask", "--json", "--transcript-file", file.path] + (task.isEmpty ? [] : ["--task", task]) + [q]
         var env = ProcessInfo.processInfo.environment
         env["PATH"] = shellPath
         process.environment = env
@@ -738,6 +898,53 @@ final class CallCompanion: ObservableObject {
 
     func stop() {
         process?.terminate()
+    }
+
+    /// Looks up earlier meetings about the last few minutes, when enough new has been said
+    /// since last time. No model: `ownscribe recall` is a quick keyword search.
+    func recallIfNeeded() {
+        let live = transcript?() ?? ""
+        guard !recallRunning, live.count - recalledAtLength >= 250,
+              FileManager.default.isExecutableFile(atPath: ownscribePath) else { return }
+        let file = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("tw-recall-\(UUID().uuidString).txt")
+        guard (try? String(live.suffix(4000)).write(to: file, atomically: true, encoding: .utf8)) != nil else { return }
+        recallRunning = true
+        recalledAtLength = live.count
+        let path = ownscribePath
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: path)
+            process.arguments = ["recall", "--json", "--limit", "3", "--text-file", file.path]
+            var env = ProcessInfo.processInfo.environment
+            env["PATH"] = shellPath
+            process.environment = env
+            let out = Pipe()
+            process.standardOutput = out
+            process.standardError = FileHandle.nullDevice
+            process.standardInput = FileHandle.nullDevice
+            var found: [Recalled] = []
+            if (try? process.run()) != nil {
+                let data = out.fileHandleForReading.readDataToEndOfFile()
+                process.waitUntilExit()
+                let rows = (try? JSONSerialization.jsonObject(with: data) as? [[String: Any]]) ?? []
+                let iso = DateFormatter()
+                iso.locale = Locale(identifier: "en_US_POSIX")
+                iso.dateFormat = "yyyy-MM-dd'T'HH:mm"
+                found = rows.compactMap { row in
+                    guard let folder = row["folder"] as? String, let title = row["title"] as? String else { return nil }
+                    let started = (row["started"] as? String).flatMap { iso.date(from: String($0.prefix(16))) }
+                    return Recalled(folder: folder, title: title, started: started,
+                                    start: (row["start"] as? NSNumber)?.doubleValue, text: row["text"] as? String ?? "")
+                }
+            }
+            try? FileManager.default.removeItem(at: file)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.recallRunning = false
+                // Keep showing the last matches until something new matches.
+                if !found.isEmpty { self.recalled = found }
+            }
+        }
     }
 
     func dismissAnswer() {
@@ -799,15 +1006,29 @@ struct CompanionBar: View {
                         .help(companion.notesSaved.joined(separator: "\n"))
                 }
             }
+            if !companion.recalled.isEmpty {
+                RecallList(companion: companion)
+            }
             HStack(spacing: 8) {
                 Image(systemName: "questionmark.bubble").foregroundColor(.secondary)
                 TextField("Ask about this call, e.g. \"what did they just ask me?\"", text: $companion.askText)
                     .textFieldStyle(.roundedBorder)
                     .onSubmit { companion.ask(nil) }
                     .disabled(companion.busy)
-                Button("What did I miss?") { companion.ask("") }
-                    .disabled(companion.busy)
-                    .help("A quick catch-up on the last few minutes, from the local model")
+                Menu {
+                    Button("The Last Few Minutes") { companion.catchMeUp("catchup") }
+                    Button("The Whole Call So Far") { companion.catchMeUp("whole") }
+                } label: {
+                    Text("What did I miss?")
+                } primaryAction: {
+                    companion.catchMeUp("catchup")
+                }
+                .fixedSize()
+                .disabled(companion.busy)
+                .help("A catch-up from the local model: click for the last few minutes, or pick the whole call")
+                Button { companion.suggestQuestions() } label: { Image(systemName: "lightbulb") }
+                    .disabled(companion.busy || !recording)
+                    .help("Suggest questions you could ask now")
             }
         }
         .padding(.horizontal, 12)
@@ -817,6 +1038,116 @@ struct CompanionBar: View {
     private func markdown(_ text: String) -> AttributedString {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
         return (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
+    }
+}
+
+/// Under the call's header: what you were asked (pinned until dismissed) and, after time
+/// away from the page, an offer to catch up.
+@available(macOS 26.0, *)
+struct CallHelpBar: View {
+    @ObservedObject var model: LiveCaptionsModel
+    @ObservedObject var companion: CallCompanion
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let asks = Array(model.asks.suffix(3))
+        VStack(spacing: 0) {
+            if let offer = companion.catchUp {
+                HStack(spacing: 8) {
+                    Image(systemName: "clock.arrow.circlepath").foregroundColor(.accentColor)
+                    Text(offer.since == nil ? "This call started \(offer.minutes) minutes ago."
+                                            : "You were away for \(offer.minutes) minutes.")
+                        .font(.callout)
+                    Spacer()
+                    Button("Catch Me Up") {
+                        if offer.since == nil { companion.catchMeUp("whole") } else { companion.catchMeUp("since", since: offer.clock) }
+                    }
+                    .controlSize(.small)
+                    .disabled(companion.busy)
+                    Button { companion.catchUp = nil } label: { Image(systemName: "xmark") }
+                        .buttonStyle(.borderless)
+                        .help("Dismiss")
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 7)
+                .background(Color.accentColor.opacity(0.08))
+                .transition(.opacity.combined(with: .move(edge: .top)))
+                Divider()
+            }
+            if !asks.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Label("For you", systemImage: "person.wave.2").font(.caption.bold()).foregroundColor(.orange)
+                        Spacer()
+                        if model.asks.count > asks.count {
+                            Text("\(model.asks.count - asks.count) earlier").font(.caption).foregroundColor(.secondary)
+                        }
+                    }
+                    ForEach(asks) { ask in
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text(model.clock(ask.at)).font(.caption.monospacedDigit()).foregroundColor(.secondary)
+                            Text("“\(ask.text)”").font(.callout).lineLimit(2).textSelection(.enabled)
+                            Spacer(minLength: 8)
+                            Button("Help Me Answer") { companion.helpAnswer(ask.text) }
+                                .controlSize(.small)
+                                .disabled(companion.busy)
+                            Button { withAnimation { model.dismissAsk(ask) } } label: { Image(systemName: "checkmark") }
+                                .buttonStyle(.borderless)
+                                .help("Done: unpin it")
+                        }
+                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .background(Color.orange.opacity(0.07))
+                Divider()
+            }
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: model.asks)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: companion.catchUp)
+    }
+}
+
+/// Earlier meetings about what's being discussed now. Click one to open it at that point.
+@available(macOS 26.0, *)
+struct RecallList: View {
+    @ObservedObject var companion: CallCompanion
+    @State private var expanded = true
+
+    var body: some View {
+        DisclosureGroup(isExpanded: $expanded) {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(companion.recalled) { item in
+                    Button { companion.onOpenMeeting?(item.folder, item.start) } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 4) {
+                                Text(item.title).font(.callout.bold()).lineLimit(1)
+                                if let started = item.started {
+                                    Text("· " + started.formatted(date: .abbreviated, time: .omitted))
+                                        .font(.caption).foregroundColor(.secondary)
+                                }
+                                if let start = item.start {
+                                    Text("· " + clockString(start)).font(.caption.monospacedDigit()).foregroundColor(.secondary)
+                                }
+                            }
+                            Text(item.text).font(.caption).foregroundColor(.secondary).lineLimit(2)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Open this meeting in TeamsWatcher")
+                    .transition(.opacity)
+                }
+            }
+            .padding(.top, 4)
+            .animation(.easeOut(duration: 0.25), value: companion.recalled)
+        } label: {
+            Label("From earlier meetings", systemImage: "clock.arrow.2.circlepath")
+                .font(.caption.bold())
+                .foregroundColor(.secondary)
+        }
     }
 }
 
@@ -959,6 +1290,15 @@ struct CaptionRowView: View {
             }
             .foregroundColor(row.isMe ? .accentColor : .orange)
             .frame(width: textSize * (compact ? 4 : 4.6), alignment: .trailing)
+            .overlay(alignment: .leading) {
+                if row.asked {
+                    Image(systemName: "person.wave.2.fill")
+                        .font(.system(size: textSize * 0.6))
+                        .foregroundColor(.orange)
+                        .help("Asked of you")
+                        .offset(x: -textSize * 0.4)
+                }
+            }
             VStack(alignment: .leading, spacing: 3) {
                 if translationFirst, let translation = row.translation {
                     Text(translation)
@@ -1094,6 +1434,7 @@ struct LiveCallPage: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
             Divider()
+            CallHelpBar(model: model, companion: companion)
             CaptionStream(model: model)
             Divider()
             CompanionBar(companion: companion, recording: model.recording)

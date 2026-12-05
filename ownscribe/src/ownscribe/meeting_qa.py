@@ -664,6 +664,37 @@ CATCH_UP_QUESTION = (
 )
 
 
+# The other buttons on TeamsWatcher's live call page. {value} is the question argument:
+# a time for "since", what you were asked for "reply".
+LIVE_TASKS = {
+    "catchup": CATCH_UP_QUESTION,
+    "whole": (
+        "Catch me up on this whole call so far: the topics in order, what was decided, what's still "
+        "open, and anything I was asked or promised."
+    ),
+    "since": (
+        "Catch me up on what was said since [{value}]: what was discussed, anything decided, and "
+        "anything I was asked or need to respond to."
+    ),
+    "suggest": (
+        "Suggest three short, useful questions I could ask right now, based on the last few minutes. "
+        "A numbered list, one line each, nothing else."
+    ),
+    "reply": (
+        'I was just asked: "{value}". Suggest a short reply I could give, using only what has been said '
+        "in this call. If I'd need to check something first, say what."
+    ),
+}
+
+
+def live_question(task: str, value: str = "") -> str:
+    """The question for one of the live page's buttons."""
+    template = LIVE_TASKS.get(task)
+    if template is None:
+        raise ValueError(f"Unknown task: {task}")
+    return template.format(value=value.strip())
+
+
 def recent_transcript(text: str, max_chars: int) -> str:
     """The end of *text*, cut at a line boundary, at most *max_chars* long."""
     text = text.strip()
@@ -674,10 +705,12 @@ def recent_transcript(text: str, max_chars: int) -> str:
     return ("…\n" + tail[newline + 1 :]) if 0 <= newline < len(tail) - 1 else tail
 
 
-def ask_live(config: Config, question: str, transcript: str, as_json: bool = False, summarizer=None) -> int:
-    """Answer *question* from the live transcript of a call in progress. Returns an exit status."""
+def ask_live(config: Config, question: str, transcript: str, as_json: bool = False, summarizer=None,
+             task: str = "") -> int:
+    """Answer *question* from the live transcript of a call in progress, or do one of the live
+    page's *task*s (LIVE_TASKS) with *question* as its value. Returns an exit status."""
     out = _Output(as_json)
-    question = question.strip() or CATCH_UP_QUESTION
+    question = live_question(task, question) if task else (question.strip() or CATCH_UP_QUESTION)
     if not transcript.strip():
         out.emit("answer", text="Nothing has been captioned yet.", final_only=True)
         return 0

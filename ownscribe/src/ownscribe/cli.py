@@ -145,10 +145,13 @@ def cli(
 @click.option("--transcript-file", default=None, type=click.Path(exists=True, dir_okay=False),
               help="Ask about this live transcript (a call in progress) instead of saved meetings. "
                    "An empty question catches you up on the last few minutes.")
+@click.option("--task", default="", type=click.Choice(["", "catchup", "whole", "since", "suggest", "reply"]),
+              help="With --transcript-file: catch up on the last few minutes, the whole call, or since the "
+                   "time given as QUESTION; suggest questions to ask; or suggest a reply to QUESTION.")
 @click.pass_context
 def ask(
     ctx: click.Context, question: str, since: str | None, until: str | None, limit: int | None,
-    as_json: bool, classic: bool, folder: str | None, transcript_file: str | None,
+    as_json: bool, classic: bool, folder: str | None, transcript_file: str | None, task: str,
 ) -> None:
     """Ask a question across your meetings, answered by the local model with sources.
 
@@ -160,7 +163,7 @@ def ask(
 
         with open(transcript_file, errors="replace") as f:
             text = f.read()
-        ctx.exit(ask_live(config, question, text, as_json=as_json))
+        ctx.exit(ask_live(config, question, text, as_json=as_json, task=task))
     if classic:
         from ownscribe.search import ask as run_classic
 
@@ -384,6 +387,31 @@ def _seconds(value: str) -> float:
     if seconds is None:
         raise click.BadParameter(f"{value!r} is not a time (seconds, m:ss or h:mm:ss).")
     return seconds
+
+
+@cli.command("recall")
+@click.option("--text-file", required=True, type=click.Path(exists=True, dir_okay=False),
+              help="The live transcript so far.")
+@click.option("--exclude", default=None, type=click.Path(file_okay=False), help="A recording folder to leave out.")
+@click.option("--limit", default=3, show_default=True, help="At most this many meetings.")
+@click.option("--days", default=180, show_default=True, help="Only meetings from the last this many days.")
+@click.option("--json", "as_json", is_flag=True, help="Print JSON (for apps).")
+@click.pass_context
+def recall_cmd(ctx: click.Context, text_file: str, exclude: str | None, limit: int, days: int, as_json: bool) -> None:
+    """What earlier meetings said about what's being discussed now (no model needed)."""
+    from ownscribe.recall import recall
+
+    config = ctx.obj["config"]
+    text = Path(text_file).read_text(errors="replace")
+    found = recall(config.output.resolved_dir, text, exclude=Path(exclude) if exclude else None,
+                   limit=limit, days=days)
+    if as_json:
+        click.echo(json.dumps(found))
+        return
+    if not found:
+        click.echo("Nothing in earlier meetings matches yet.")
+    for item in found:
+        click.echo(f"{item['started'][:10]} · {item['title']}\n  {item['text']}\n")
 
 
 @cli.command("cut")
