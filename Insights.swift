@@ -53,7 +53,7 @@ private let isoMinutes: DateFormatter = {
     return f
 }()
 
-private let shortDay: DateFormatter = {
+let shortDay: DateFormatter = {
     let f = DateFormatter()
     f.dateFormat = "EEE d MMM"
     return f
