@@ -111,7 +111,9 @@ struct IndexEntry: Codable, Identifiable {
 }
 
 final class InsightsModel: ObservableObject {
-    @Published var entries: [IndexEntry] = []
+    @Published var entries: [IndexEntry] = [] { didSet { generation += 1 } }
+    /// Goes up each time the entries change (for caches built from them).
+    private(set) var generation = 0
     @Published var loading = false
     @Published var loaded = false
     @Published var failed = false
@@ -579,6 +581,14 @@ final class DigestModel: ObservableObject {
         calendar.timeZone = .current
         let parts = calendar.dateComponents([.yearForWeekOfYear, .weekOfYear], from: date)
         return calendar.date(from: parts) ?? date
+    }
+
+    /// The date of a "2026-12-04" string.
+    static func parseDay(_ value: String) -> Date? {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd"
+        return f.date(from: String(value.prefix(10)))
     }
 
     static func dayString(_ date: Date) -> String {

@@ -48,9 +48,9 @@ struct TranscriptTurn: Identifiable {
 struct ActionEntry: Identifiable, Hashable {
     let id: String
     let text: String
-    let owner: String?
+    var owner: String?
     let due: String?
-    let dueDate: String?
+    var dueDate: String?
     let at: Double?
     var done: Bool
     let meetingID: String
@@ -273,6 +273,38 @@ enum ActionsFile {
         return object["items"] as? [[String: Any]] ?? []
     }
 
+    /// Sets (or, with nil, removes) one field of one item, keeping everything else in the file.
+    static func setField(_ folder: URL, id: String, _ key: String, _ value: Any?) -> Bool {
+        guard let data = try? Data(contentsOf: url(folder)),
+              var object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              var items = object["items"] as? [[String: Any]],
+              let index = items.firstIndex(where: { $0["id"] as? String == id }) else { return false }
+        if let value { items[index][key] = value } else { items[index].removeValue(forKey: key) }
+        object["items"] = items
+        guard let out = try? JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys])
+        else { return false }
+        return (try? out.write(to: url(folder))) != nil
+    }
+
+    /// Puts the items in the order of *ids*; items not named keep their places.
+    static func reorder(_ folder: URL, ids: [String]) -> Bool {
+        guard let data = try? Data(contentsOf: url(folder)),
+              var object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let items = object["items"] as? [[String: Any]] else { return false }
+        let named = Set(ids)
+        let byID = Dictionary(items.compactMap { item in (item["id"] as? String).map { ($0, item) } },
+                              uniquingKeysWith: { a, _ in a })
+        var queue = ids.compactMap { byID[$0] }[...]
+        let reordered = items.map { item -> [String: Any] in
+            guard let id = item["id"] as? String, named.contains(id), let next = queue.popFirst() else { return item }
+            return next
+        }
+        object["items"] = reordered
+        guard let out = try? JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys])
+        else { return false }
+        return (try? out.write(to: url(folder))) != nil
+    }
+
     /// Sets "done" on one item in place, keeping everything else in the file.
     static func setDone(_ folder: URL, id: String, done: Bool) -> Bool {
         guard let data = try? Data(contentsOf: url(folder)),
@@ -473,6 +505,16 @@ final class LibraryModel: ObservableObject {
 
     var openActionCount: Int { actions.filter { !$0.done }.count }
 
+    /// Each meeting's length in seconds and its index entry, from the meetings index.
+    private var entryCache: (count: Int, entries: [String: IndexEntry]) = (-1, [:])
+    func entry(_ id: String) -> IndexEntry? {
+        if entryCache.count != insights.generation {
+            entryCache = (insights.generation,
+                          Dictionary(insights.entries.map { ($0.folder, $0) }, uniquingKeysWith: { a, _ in a }))
+        }
+        return entryCache.entries[id]
+    }
+
     /// Meetings that need something from you: voices to name, or no summary yet.
     var toReview: [MeetingItem] { meetings.filter { $0.unnamed > 0 || !$0.hasSummary } }
     var unnamedVoiceCount: Int { meetings.reduce(0) { $0 + $1.unnamed } }
@@ -615,6 +657,48 @@ final class LibraryModel: ObservableObject {
         if let m = meetings.firstIndex(where: { $0.id == entry.meetingID }) {
             meetings[m].openActions = actions.filter { $0.meetingID == entry.meetingID && !$0.done }.count
         }
+    }
+
+    /// Gives an action item a due date (nil clears it).
+    func setDue(_ entry: ActionEntry, _ date: Date?) {
+        let value = date.map { DigestModel.dayString($0) }
+        guard ActionsFile.setField(URL(fileURLWithPath: entry.meetingID), id: entry.id, "due_date", value) else { return }
+        if let i = actions.firstIndex(where: { $0.id == entry.id && $0.meetingID == entry.meetingID }) {
+            actions[i].dueDate = value
+        }
+    }
+
+    /// Gives an action item to someone (nil: nobody).
+    func setOwner(_ entry: ActionEntry, _ owner: String?) {
+        guard ActionsFile.setField(URL(fileURLWithPath: entry.meetingID), id: entry.id, "owner", owner) else { return }
+        if let i = actions.firstIndex(where: { $0.id == entry.id && $0.meetingID == entry.meetingID }) {
+            actions[i].owner = owner
+        }
+    }
+
+    /// Everyone action items have been given to, most items first.
+    var actionOwners: [String] {
+        let counts = Dictionary(grouping: actions.compactMap(\.owner).filter { !$0.isEmpty }, by: { $0 })
+        return counts.sorted { $0.value.count != $1.value.count ? $0.value.count > $1.value.count : $0.key < $1.key }
+            .map(\.key)
+    }
+
+    /// Drag to reorder one meeting's action items: *visible* in their new order.
+    func reorderActions(meetingID: String, _ visible: [ActionEntry]) {
+        guard ActionsFile.reorder(URL(fileURLWithPath: meetingID), ids: visible.map(\.id)) else { return }
+        let positions = actions.indices.filter { i in visible.contains { $0.id == actions[i].id && $0.meetingID == meetingID } }
+        for (slot, entry) in zip(positions, visible) { actions[slot] = entry }
+    }
+
+    /// ⌘[ and ⌘]: the meeting before or after the selected one in the list.
+    func selectAdjacent(_ step: Int) {
+        let list = filtered
+        guard let current = list.firstIndex(where: { $0.id == selection }) else {
+            selection = list.first?.id
+            return
+        }
+        let next = current + step
+        if list.indices.contains(next) { selection = list[next].id }
     }
 
     func show(meetingID: String, at seconds: Double?) {
@@ -784,6 +868,9 @@ struct PlaybackBar: View {
     @ObservedObject var audio: AudioPlayback
     @ObservedObject var clock: PlaybackClock
     let url: URL
+    /// Who spoke when, and bookmarks and action items, drawn as a strip over the controls.
+    var segments: [SpeakerSegment] = []
+    var pins: [TimelinePin] = []
     @State private var dragging: Double?
     @State private var fileDuration: Double = 0
 
@@ -792,6 +879,27 @@ struct PlaybackBar: View {
     private var time: Double { dragging ?? (isMine ? clock.time : 0) }
 
     var body: some View {
+        VStack(spacing: 4) {
+            if !segments.isEmpty || !pins.isEmpty {
+                SpeakerTimeline(segments: segments, pins: pins, duration: max(duration, 1), time: time,
+                                seek: { target in
+                                    audio.load(url)
+                                    audio.seek(to: target)
+                                },
+                                play: { target in audio.play(url, at: target) })
+            }
+            controls
+        }
+        .buttonStyle(.borderless)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(.bar)
+        .onAppear {
+            fileDuration = (try? AVAudioPlayer(contentsOf: url))?.duration ?? 0
+        }
+    }
+
+    private var controls: some View {
         HStack(spacing: 12) {
             Button { audio.load(url); audio.skip(-15) } label: { Image(systemName: "gobackward.15") }
                 .help("Back 15 seconds")
@@ -829,13 +937,6 @@ struct PlaybackBar: View {
             .menuStyle(.borderlessButton)
             .fixedSize()
             .help("Playback speed")
-        }
-        .buttonStyle(.borderless)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-        .background(.bar)
-        .onAppear {
-            fileDuration = (try? AVAudioPlayer(contentsOf: url))?.duration ?? 0
         }
     }
 
@@ -945,7 +1046,7 @@ struct LibraryView: View {
                             collapsedGroups = set.sorted().joined(separator: "\n")
                         })) {
                         ForEach(items) { meeting in
-                            MeetingRow(meeting: meeting)
+                            MeetingRow(meeting: meeting, duration: model.entry(meeting.id)?.duration)
                                 .tag(meeting.id)
                                 .contextMenu { MeetingContextMenu(model: model, meeting: meeting) }
                         }
@@ -1011,9 +1112,14 @@ struct LibraryView: View {
             } else if let meeting = model.selectedMeeting {
                 MeetingDetailView(model: model, audio: audio, meeting: meeting)
                     .id(meeting.id)
+            } else if model.meetings.isEmpty {
+                EmptyState(symbol: "waveform.badge.mic", title: "No meetings yet",
+                           detail: "Calls in Teams, Zoom or Webex are recorded and transcribed on their own. "
+                               + "You can also import a recording or drop audio and video files here.",
+                           action: ("Import Recording…", { model.chooseFilesToImport(memo: false) }))
             } else {
-                Text(model.meetings.isEmpty ? "No meetings yet." : "Choose a meeting.")
-                    .foregroundColor(.secondary)
+                EmptyState(symbol: "sidebar.left", title: "Choose a meeting",
+                           detail: "Or press ⌃⇧Space in any app to search everything that was said.")
             }
         }
         .searchable(text: $model.searchText, placement: .sidebar, prompt: "Search meetings")
@@ -1164,6 +1270,8 @@ struct LibraryView: View {
 
 struct MeetingRow: View {
     let meeting: MeetingItem
+    /// Seconds, from the meetings index (nil until it's built).
+    var duration: Double? = nil
 
     private static let format: DateFormatter = {
         let f = DateFormatter()
@@ -1171,9 +1279,17 @@ struct MeetingRow: View {
         return f
     }()
 
-    /// "Mon 19 · 2:05 PM · 2 voices to name": the one thing that needs you, if any.
-    static func subtitle(_ meeting: MeetingItem) -> String {
+    /// "42 min", "1 h 05".
+    static func length(_ seconds: Double?) -> String? {
+        guard let seconds, seconds >= 60 else { return nil }
+        let minutes = Int((seconds / 60).rounded())
+        return minutes < 60 ? "\(minutes) min" : String(format: "%d h %02d", minutes / 60, minutes % 60)
+    }
+
+    /// "Mon 19 · 2:05 PM · 42 min · 2 voices to name": the one thing that needs you, if any.
+    static func subtitle(_ meeting: MeetingItem, duration: Double? = nil) -> String {
         var parts = [format.string(from: meeting.started)]
+        if let length = length(duration) { parts.append(length) }
         if meeting.unnamed > 0 {
             parts.append(meeting.unnamed == 1 ? "1 voice to name" : "\(meeting.unnamed) voices to name")
         } else if meeting.openActions > 0 {
@@ -1186,17 +1302,77 @@ struct MeetingRow: View {
 
     var body: some View {
         Label {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(meeting.title).lineLimit(1)
-                Text(Self.subtitle(meeting))
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-                    .lineLimit(1)
+            HStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(meeting.title).lineLimit(1)
+                    Text(subtitleLine)
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                badge
             }
         } icon: {
             Image(systemName: meeting.kindSymbol).foregroundColor(.secondary).help(meeting.kindLabel)
         }
         .padding(.vertical, 2)
+    }
+
+    private var subtitleLine: String {
+        var parts = [Self.format.string(from: meeting.started)]
+        if let length = Self.length(duration) { parts.append(length) }
+        if !meeting.hasSummary && meeting.unnamed == 0 && meeting.openActions == 0 { parts.append("no summary") }
+        return parts.joined(separator: " · ")
+    }
+
+    /// What needs you: voices to name (orange), else open action items (a count).
+    @ViewBuilder private var badge: some View {
+        if meeting.unnamed > 0 {
+            Image(systemName: "person.crop.circle.badge.questionmark")
+                .foregroundColor(.orange)
+                .help(meeting.unnamed == 1 ? "1 voice to name" : "\(meeting.unnamed) voices to name")
+        } else if meeting.openActions > 0 {
+            Text("\(meeting.openActions)")
+                .font(.caption2.weight(.semibold))
+                .monospacedDigit()
+                .foregroundColor(.white)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 1)
+                .background(Capsule().fill(Color.orange.opacity(0.85)))
+                .help(meeting.openActions == 1 ? "1 open action item" : "\(meeting.openActions) open action items")
+        }
+    }
+}
+
+/// A page or panel with nothing to show yet: a symbol, what's missing, and how to get it.
+struct EmptyState: View {
+    let symbol: String
+    let title: String
+    let detail: String
+    var action: (String, () -> Void)? = nil
+    var disabled = false
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Image(systemName: symbol)
+                .font(.system(size: 36, weight: .light))
+                .foregroundColor(.secondary.opacity(0.8))
+                .padding(.bottom, 2)
+            Text(title).font(.title3.weight(.semibold))
+            Text(detail)
+                .foregroundColor(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 400)
+            if let action {
+                Button(action.0, action: action.1)
+                    .buttonStyle(.borderedProminent)
+                    .disabled(disabled)
+                    .padding(.top, 6)
+            }
+        }
+        .padding(32)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
@@ -1255,6 +1431,8 @@ struct MeetingDetailView: View {
     @State private var summary: String?
     @State private var template: String?
     @State private var chapters: [ChapterItem] = []
+    /// Show the summary as cards (two columns on a wide window) or as one document.
+    @AppStorage("summaryCards") private var summaryCards = true
     /// After part of the transcript was removed: offer to rewrite the summary.
     @State private var justCut = false
     @State private var notice: String?
@@ -1270,11 +1448,9 @@ struct MeetingDetailView: View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .top, spacing: 16) {
-                    VStack(alignment: .leading, spacing: 3) {
+                    VStack(alignment: .leading, spacing: 7) {
                         Text(meeting.title).font(.title2.bold()).textSelection(.enabled)
-                        Text([Self.format.string(from: meeting.started), duration, languageNames].compactMap { $0 }
-                                .joined(separator: " · "))
-                            .foregroundColor(.secondary)
+                        chips
                     }
                     Spacer()
                     headerButtons
@@ -1298,6 +1474,8 @@ struct MeetingDetailView: View {
                     .pickerStyle(.segmented)
                     .labelsHidden()
                     .fixedSize()
+                    .help("⌘1 Summary · ⌘2 Transcript · ⌘3 Follow-up Email · ⌘4 Ask · ⌘F find in the transcript · "
+                          + "⌘[ and ⌘] previous and next meeting")
                     Spacer()
                     if let message = model.busyMessage {
                         ProgressView().controlSize(.small)
@@ -1317,7 +1495,8 @@ struct MeetingDetailView: View {
             }
             if let audioURL = MeetingFiles.audio(meeting.folder) {
                 Divider()
-                PlaybackBar(audio: audio, clock: audio.clock, url: audioURL)
+                PlaybackBar(audio: audio, clock: audio.clock, url: audioURL,
+                            segments: speakerSegments, pins: timelinePins)
             }
         }
         .sheet(isPresented: Binding(get: { model.speakersSheet == meeting.id },
@@ -1328,6 +1507,7 @@ struct MeetingDetailView: View {
                          close: { model.speakersSheet = nil })
                 .frame(width: 600, height: 620)
         }
+        .background(shortcutKeys)
         .onAppear(perform: load)
         .onChange(of: meeting.hasSummary) { _, _ in load() }
         .onChange(of: model.revision) { _, _ in load() }
@@ -1336,6 +1516,71 @@ struct MeetingDetailView: View {
             notice = nil
             load()
         }
+    }
+
+    // MARK: Header chips
+
+    private var entry: IndexEntry? { model.entry(meeting.id) }
+
+    /// Date, length, kind, project, people and languages, as small chips under the title.
+    private var chips: some View {
+        FlowLayout(spacing: 6) {
+            chip("calendar", Self.format.string(from: meeting.started))
+            if let length = MeetingRow.length(entry?.duration ?? parseClock(duration)) {
+                chip("clock", length)
+            }
+            chip(meeting.kindSymbol, meeting.kindLabel)
+            if let project = entry?.project, !project.isEmpty {
+                chip("folder", project, tint: .accentColor)
+            }
+            let people = entry?.people.isEmpty == false ? entry!.people : (entry?.attendees ?? [])
+            if !people.isEmpty {
+                let shown = people.prefix(3).joined(separator: ", ")
+                chip("person.2", people.count > 3 ? "\(shown) +\(people.count - 3)" : shown)
+                    .help(people.joined(separator: ", "))
+            }
+            if let languageNames { chip("globe", languageNames) }
+            if meeting.openActions > 0 {
+                chip("checklist", meeting.openActions == 1 ? "1 open item" : "\(meeting.openActions) open items",
+                     tint: .orange)
+            }
+        }
+    }
+
+    private func chip(_ symbol: String, _ text: String, tint: Color = .secondary) -> some View {
+        Label(text, systemImage: symbol)
+            .labelStyle(.titleAndIcon)
+            .font(.caption)
+            .lineLimit(1)
+            .foregroundColor(tint == .secondary ? .secondary : tint)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(Capsule().fill((tint == .secondary ? Color.primary : tint).opacity(0.08)))
+    }
+
+    // MARK: Keyboard
+
+    /// ⌘1–⌘4 for the tabs, ⌘F to find in the transcript, ⌘[ ⌘] for the previous and next meeting.
+    private var shortcutKeys: some View {
+        ZStack {
+            ForEach(Array(LibraryModel.Tab.allCases.enumerated()), id: \.offset) { index, tab in
+                Button("") { model.tab = tab }
+                    .keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: .command)
+            }
+            Button("") {
+                let wasTranscript = model.tab == .transcript
+                model.tab = .transcript
+                DispatchQueue.main.asyncAfter(deadline: .now() + (wasTranscript ? 0 : 0.2)) {
+                    NotificationCenter.default.post(name: .twShowFind, object: nil)
+                }
+            }
+            .keyboardShortcut("f", modifiers: .command)
+            Button("") { model.selectAdjacent(-1) }.keyboardShortcut("[", modifiers: .command)
+            Button("") { model.selectAdjacent(1) }.keyboardShortcut("]", modifiers: .command)
+        }
+        .frame(width: 0, height: 0)
+        .opacity(0)
+        .accessibilityHidden(true)
     }
 
     @ViewBuilder private var headerButtons: some View {
@@ -1405,6 +1650,14 @@ struct MeetingDetailView: View {
             let _ = DocumentBuilder.highlight(text, query)
             VStack(spacing: 0) {
                 HStack {
+                    Picker("", selection: $summaryCards) {
+                        Image(systemName: "square.grid.2x2").help("Cards").tag(true)
+                        Image(systemName: "doc.plaintext").help("One page").tag(false)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
+                    .help("Show the summary as cards or as one page")
                     Spacer()
                     Menu {
                         ForEach(summaryTemplates, id: \.name) { template in
@@ -1428,37 +1681,42 @@ struct MeetingDetailView: View {
                 .padding(.horizontal, 16)
                 .padding(.top, 6)
                 HStack(alignment: .top, spacing: 16) {
-                    DocumentText(text: text, contentKey: "summary|\(meeting.id)|\(summary.count)|\(chapters.count)|\(query)",
-                                 onLink: { url in
-                                     guard url.scheme == "tw-chapter",
-                                           let seconds = Double(url.absoluteString.dropFirst("tw-chapter:".count))
-                                     else { return }
-                                     model.show(meetingID: meeting.id, at: seconds)
-                                 })
+                    if summaryCards {
+                        SummaryCards(markdown: summary, chapters: chapters, query: query,
+                                     hideActionItems: !meetingActions.isEmpty) { seconds in
+                            model.show(meetingID: meeting.id, at: seconds)
+                        }
+                    } else {
+                        DocumentText(text: text, contentKey: "summary|\(meeting.id)|\(summary.count)|\(chapters.count)|\(query)",
+                                     onLink: { url in
+                                         guard url.scheme == "tw-chapter",
+                                               let seconds = Double(url.absoluteString.dropFirst("tw-chapter:".count))
+                                         else { return }
+                                         model.show(meetingID: meeting.id, at: seconds)
+                                     })
+                    }
                     if !meetingActions.isEmpty { actionsColumn }
                 }
             }
+        } else if let transcript = MeetingFiles.transcript(meeting.folder) {
+            EmptyState(symbol: "text.badge.star", title: "No summary yet",
+                       detail: "Write one with the local model: a summary, key points, decisions, action items "
+                           + "and chapters. It takes about a minute per hour of meeting.",
+                       action: ("Create Summary", {
+                           model.run(["summarize", transcript.path], message: "Summarizing…", follow: meeting)
+                       }),
+                       disabled: model.busyMessage != nil)
         } else {
-            VStack(alignment: .leading, spacing: 10) {
-                Text("No summary for this meeting.").font(.headline)
-                Text("Create one now with the local model. It takes about a minute per hour of meeting.")
-                    .foregroundColor(.secondary)
-                if let transcript = MeetingFiles.transcript(meeting.folder) {
-                    Button("Create Summary") {
-                        model.run(["summarize", transcript.path], message: "Summarizing…", follow: meeting)
-                    }
-                    .disabled(model.busyMessage != nil)
-                }
-            }
-            .padding(18)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            EmptyState(symbol: "text.badge.xmark", title: "Nothing to summarize",
+                       detail: "This recording has no transcript, so there's nothing to write a summary from.")
         }
     }
 
     @ViewBuilder private var transcriptView: some View {
         if turns.isEmpty {
-            Text("No transcript.").foregroundColor(.secondary).padding(18)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            EmptyState(symbol: "text.quote", title: "No transcript",
+                       detail: "This recording hasn't been transcribed, or its transcript was removed. "
+                           + "Audio still being transcribed shows up here when it's done.")
         } else {
             let audioURL = MeetingFiles.audio(meeting.folder)
             let query = model.searchText.trimmingCharacters(in: .whitespaces).lowercased()
@@ -1466,6 +1724,7 @@ struct MeetingDetailView: View {
                                                              chapters: chapters)
             VStack(spacing: 0) {
                 timelineBar
+                speakerBar
                 if justCut {
                     banner("Removed. The summary, action items and follow-up email may still mention it.",
                            action: rewriteAction)
@@ -1516,6 +1775,76 @@ struct MeetingDetailView: View {
             .padding(.vertical, 6)
             Divider()
         }
+    }
+
+    // MARK: Speakers
+
+    /// Each stretch of talk: who and from when to when (bookmarks left out).
+    private var speakerSegments: [SpeakerSegment] {
+        let talk = turns.filter { !$0.isBookmark }
+        let colors = DocumentBuilder.speakerColors(turns)
+        let total = totalSeconds
+        return talk.enumerated().map { i, turn in
+            let end = i + 1 < talk.count ? talk[i + 1].start : total
+            let name = turn.speaker ?? "Unknown"
+            return SpeakerSegment(start: turn.start, end: max(turn.start, end), speaker: name,
+                                  color: Color(nsColor: colors[name] ?? .secondaryLabelColor))
+        }
+    }
+
+    /// Who spoke and for how long: "Ana 42% · Them 31%", then a menu to jump to a chapter.
+    @ViewBuilder private var speakerBar: some View {
+        let segments = speakerSegments
+        let speakers = Dictionary(grouping: segments, by: \.speaker)
+            .map { (name: $0.key, seconds: $0.value.reduce(0) { $0 + $1.end - $1.start }, color: $0.value[0].color) }
+            .sorted { $0.seconds > $1.seconds }
+        let total = max(1, speakers.reduce(0) { $0 + $1.seconds })
+        if !speakers.isEmpty {
+            HStack(spacing: 14) {
+                ForEach(speakers.prefix(6), id: \.name) { speaker in
+                    HStack(spacing: 5) {
+                        Circle().fill(speaker.color).frame(width: 8, height: 8)
+                        Text(speaker.name).lineLimit(1)
+                        Text("\(Int((speaker.seconds / total * 100).rounded()))%")
+                            .monospacedDigit()
+                            .foregroundColor(.secondary)
+                    }
+                    .help("\(speaker.name) spoke for about \(MeetingRow.length(speaker.seconds) ?? "under a minute")")
+                }
+                if speakers.count > 6 {
+                    Text("+\(speakers.count - 6) more").foregroundColor(.secondary)
+                }
+                Spacer()
+                if !chapters.isEmpty {
+                    Menu {
+                        ForEach(chapters) { chapter in
+                            Button("\(clockString(chapter.start))  \(chapter.title)") { model.scrollTarget = chapter.start }
+                        }
+                    } label: {
+                        Label("Jump to", systemImage: "list.bullet.indent")
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .help("Go to a chapter of the meeting")
+                }
+            }
+            .font(.caption)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 6)
+            Divider()
+        }
+    }
+
+    /// Bookmarks and action items, as pins on the playback timeline.
+    private var timelinePins: [TimelinePin] {
+        let marks = turns.filter(\.isBookmark).map {
+            TimelinePin(time: $0.start, symbol: "star.fill", color: .orange,
+                        label: $0.note.map { "Bookmark: \($0)" } ?? "Bookmark")
+        }
+        let actions = meetingActions.compactMap { a in
+            a.at.map { TimelinePin(time: $0, symbol: "checkmark.circle.fill", color: .green, label: a.text) }
+        }
+        return marks + actions
     }
 
     private var rewriteAction: (String, () -> Void)? {
@@ -1776,15 +2105,13 @@ struct FollowUpView: View {
                     .font(.caption)
                     .foregroundColor(.secondary)
             } else {
-                Text("No follow-up email yet.").font(.headline)
-                Text(canDraft
-                     ? "Draft one from this meeting's summary and action items with the local model."
-                     : "This meeting has no summary or transcript to write from.")
-                    .foregroundColor(.secondary)
-                if canDraft {
-                    Button("Draft Follow-up Email") { redraft("default") }
-                        .disabled(model.busyMessage != nil)
-                }
+                EmptyState(symbol: "envelope", title: "No follow-up email yet",
+                           detail: canDraft
+                               ? "Draft one from this meeting's summary and action items with the local model. "
+                                   + "You can edit it before it opens in your email app."
+                               : "This meeting has no summary or transcript to write from.",
+                           action: canDraft ? ("Draft Follow-up Email", { redraft("default") }) : nil,
+                           disabled: model.busyMessage != nil)
             }
         }
         .padding(16)
@@ -1837,12 +2164,19 @@ struct FollowUpView: View {
 
 struct ActionItemsView: View {
     @ObservedObject var model: LibraryModel
+    @AppStorage("actionGrouping") private var grouping = "meeting"
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
+            HStack(spacing: 12) {
                 Text("Action Items").font(.title2.bold())
                 Spacer()
+                Picker("Group by", selection: $grouping) {
+                    Text("Meeting").tag("meeting")
+                    Text("Person").tag("person")
+                    Text("Due date").tag("due")
+                }
+                .fixedSize()
                 Picker("", selection: $model.showDoneActions) {
                     Text("Open").tag(false)
                     Text("All").tag(true)
@@ -1853,7 +2187,7 @@ struct ActionItemsView: View {
             }
             .padding(16)
             Divider()
-            ActionList(model: model, entries: model.actions, showMeeting: true)
+            ActionList(model: model, entries: model.actions, showMeeting: true, grouping: grouping)
         }
     }
 }
@@ -1862,6 +2196,10 @@ struct ActionList: View {
     @ObservedObject var model: LibraryModel
     let entries: [ActionEntry]
     let showMeeting: Bool
+    /// "meeting", "person" or "due".
+    var grouping = "meeting"
+    @State private var picking: ActionEntry?
+    @State private var pickedDate = Date()
 
     private static let format: DateFormatter = {
         let f = DateFormatter()
@@ -1875,43 +2213,102 @@ struct ActionList: View {
 
     var body: some View {
         if visible.isEmpty {
-            VStack(alignment: .leading, spacing: 8) {
-                Text(entries.isEmpty ? "No action items." : "Nothing open. Nice.").font(.headline)
-                if entries.isEmpty {
-                    Text("Action items are listed after each call by the local model. For older meetings, run "
-                         + "`ownscribe actions extract --missing` in Terminal.")
-                        .foregroundColor(.secondary)
-                }
+            if entries.isEmpty {
+                EmptyState(symbol: "checklist", title: "No action items yet",
+                           detail: "They're listed after each call by the local model. For older meetings, use "
+                               + "Settings › Notes › Review Older Meetings.")
+            } else {
+                EmptyState(symbol: "checkmark.circle", title: "Nothing open",
+                           detail: "Every action item is done. Choose All to see them again.")
             }
-            .padding(18)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         } else {
             List {
-                ForEach(groups, id: \.0) { meetingID, items in
+                ForEach(groups, id: \.key) { group in
                     Section {
-                        ForEach(items) { entry in row(entry) }
-                    } header: {
-                        if showMeeting, let first = items.first {
-                            Button("\(Self.format.string(from: first.started)) · \(first.meetingTitle)") {
-                                model.selection = meetingID
-                                model.tab = .summary
-                            }
-                            .buttonStyle(.link)
+                        if grouping == "meeting" {
+                            ForEach(group.items) { entry in row(entry) }
+                                .onMove { from, to in
+                                    var items = group.items
+                                    items.move(fromOffsets: from, toOffset: to)
+                                    model.reorderActions(meetingID: group.key, items)
+                                }
+                        } else {
+                            // Item IDs are only unique within a meeting.
+                            ForEach(group.items, id: \.self) { entry in row(entry) }
                         }
+                    } header: {
+                        header(group)
                     }
                 }
+            }
+            .popover(item: $picking) { entry in
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Due date").font(.headline)
+                    DatePicker("", selection: $pickedDate, displayedComponents: .date)
+                        .datePickerStyle(.graphical)
+                        .labelsHidden()
+                    HStack {
+                        Button("Clear") { model.setDue(entry, nil); picking = nil }
+                        Spacer()
+                        Button("Set") { model.setDue(entry, pickedDate); picking = nil }
+                            .keyboardShortcut(.defaultAction)
+                    }
+                }
+                .padding(14)
+                .frame(width: 260)
             }
         }
     }
 
-    private var groups: [(String, [ActionEntry])] {
-        var order: [String] = []
-        var map: [String: [ActionEntry]] = [:]
-        for entry in visible {
-            if map[entry.meetingID] == nil { order.append(entry.meetingID) }
-            map[entry.meetingID, default: []].append(entry)
+    @ViewBuilder private func header(_ group: (key: String, title: String, items: [ActionEntry])) -> some View {
+        if grouping == "meeting", showMeeting, let first = group.items.first {
+            Button("\(Self.format.string(from: first.started)) · \(first.meetingTitle)") {
+                model.selection = group.key
+                model.tab = .summary
+            }
+            .buttonStyle(.link)
+        } else if grouping != "meeting" {
+            HStack {
+                Text(group.title)
+                Spacer()
+                Text("\(group.items.count)").monospacedDigit()
+            }
+            .foregroundColor(group.key == "overdue" ? .red : .secondary)
         }
-        return order.map { ($0, map[$0] ?? []) }
+    }
+
+    private var groups: [(key: String, title: String, items: [ActionEntry])] {
+        switch grouping {
+        case "person":
+            let byOwner = Dictionary(grouping: visible) { ($0.owner ?? "").trimmingCharacters(in: .whitespaces) }
+            return byOwner.sorted { a, b in
+                if a.key.isEmpty != b.key.isEmpty { return !a.key.isEmpty }
+                return a.value.count != b.value.count ? a.value.count > b.value.count : a.key < b.key
+            }
+            .map { ($0.key.isEmpty ? "~nobody" : $0.key, $0.key.isEmpty ? "No one yet" : $0.key, $0.value) }
+        case "due":
+            let today = DigestModel.dayString(Date())
+            let week = DigestModel.dayString(Date().addingTimeInterval(7 * 86400))
+            func bucket(_ e: ActionEntry) -> Int {
+                guard let d = e.dueDate else { return 4 }
+                return d < today ? 0 : d == today ? 1 : d <= week ? 2 : 3
+            }
+            let titles = ["Overdue", "Today", "This week", "Later", "No date"]
+            let keys = ["overdue", "today", "week", "later", "none"]
+            let byBucket = Dictionary(grouping: visible, by: bucket)
+            return (0..<5).compactMap { i in
+                guard let items = byBucket[i] else { return nil }
+                return (keys[i], titles[i], items.sorted { ($0.dueDate ?? "") < ($1.dueDate ?? "") })
+            }
+        default:
+            var order: [String] = []
+            var map: [String: [ActionEntry]] = [:]
+            for entry in visible {
+                if map[entry.meetingID] == nil { order.append(entry.meetingID) }
+                map[entry.meetingID, default: []].append(entry)
+            }
+            return order.map { ($0, $0, map[$0] ?? []) }
+        }
     }
 
     private func row(_ entry: ActionEntry) -> some View {
@@ -1925,12 +2322,22 @@ struct ActionList: View {
                     .foregroundColor(entry.done ? .secondary : .primary)
                     .textSelection(.enabled)
                 HStack(spacing: 8) {
-                    if let owner = entry.owner { Label(owner, systemImage: "person") }
-                    if let due = entry.dueDate ?? entry.due { Label(due, systemImage: "calendar") }
+                    if let owner = entry.owner, !owner.isEmpty { Label(owner, systemImage: "person") }
+                    if let due = entry.dueDate ?? entry.due {
+                        Label(due, systemImage: "calendar")
+                            .foregroundColor(isOverdue(entry) ? .red : .secondary)
+                    }
                     if let at = entry.at {
                         Button("at \(clockString(at))") { model.show(meetingID: entry.meetingID, at: at) }
                             .buttonStyle(.link)
                             .help("Show this moment in the transcript")
+                    }
+                    if showMeeting && grouping != "meeting" {
+                        Button("\(entry.meetingTitle) · \(Self.format.string(from: entry.started))") {
+                            model.selection = entry.meetingID
+                            model.tab = .summary
+                        }
+                        .buttonStyle(.link)
                     }
                 }
                 .font(.caption)
@@ -1938,6 +2345,58 @@ struct ActionList: View {
             }
         }
         .padding(.vertical, 2)
+        .contextMenu { menu(entry) }
+    }
+
+    private func isOverdue(_ entry: ActionEntry) -> Bool {
+        guard !entry.done, let d = entry.dueDate else { return false }
+        return d < DigestModel.dayString(Date())
+    }
+
+    @ViewBuilder private func menu(_ entry: ActionEntry) -> some View {
+        Button(entry.done ? "Mark as Not Done" : "Mark as Done") { model.setDone(entry, !entry.done) }
+        Divider()
+        Menu("Due") {
+            let calendar = Calendar.current
+            let today = calendar.startOfDay(for: Date())
+            Button("Today") { model.setDue(entry, today) }
+            Button("Tomorrow") { model.setDue(entry, calendar.date(byAdding: .day, value: 1, to: today)) }
+            Button("Next Monday") {
+                model.setDue(entry, calendar.nextDate(after: today, matching: DateComponents(weekday: 2),
+                                                      matchingPolicy: .nextTime))
+            }
+            Button("In a Week") { model.setDue(entry, calendar.date(byAdding: .day, value: 7, to: today)) }
+            Button("Choose a Date…") {
+                pickedDate = entry.dueDate.flatMap { DigestModel.parseDay($0) } ?? Date()
+                picking = entry
+            }
+            if entry.dueDate != nil {
+                Divider()
+                Button("No Due Date") { model.setDue(entry, nil) }
+            }
+        }
+        Menu("Owner") {
+            ForEach(model.actionOwners.prefix(12), id: \.self) { name in
+                Button {
+                    model.setOwner(entry, name)
+                } label: {
+                    if name == entry.owner { Label(name, systemImage: "checkmark") } else { Text(name) }
+                }
+            }
+            if entry.owner != nil {
+                Divider()
+                Button("No One") { model.setOwner(entry, nil) }
+            }
+        }
+        Divider()
+        if let at = entry.at {
+            Button("Show in Transcript") { model.show(meetingID: entry.meetingID, at: at) }
+        }
+        Button("Open Meeting") { model.selection = entry.meetingID; model.tab = .summary }
+        Button("Copy") {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(entry.text, forType: .string)
+        }
     }
 }
 
@@ -1986,12 +2445,8 @@ struct ToReviewView: View {
             let unnamed = model.meetings.filter { $0.unnamed > 0 }
             let unsummarized = model.meetings.filter { !$0.hasSummary && MeetingFiles.transcript($0.folder) != nil }
             if unnamed.isEmpty && unsummarized.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Nothing to review.").font(.headline)
-                    Text("Every voice has a name and every meeting has a summary.").foregroundColor(.secondary)
-                }
-                .padding(18)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                EmptyState(symbol: "checkmark.seal", title: "Nothing to review",
+                           detail: "Every voice has a name and every meeting has a summary.")
             } else {
                 List {
                     if !unnamed.isEmpty {
@@ -2045,6 +2500,11 @@ struct ToReviewView: View {
 // SwiftUI Text only selects within one view at a time, so the summary and transcript
 // are rendered into one NSTextView: drag-select across everything, ⌘A, ⌘C, ⌘F.
 
+extension Notification.Name {
+    /// ⌘F in the meetings window: show the find bar in the transcript.
+    static let twShowFind = Notification.Name("TeamsWatcherShowFind")
+}
+
 extension NSAttributedString.Key {
     /// On each transcript line: when it was said (seconds) and who said it.
     static let twStart = NSAttributedString.Key("TWStart")
@@ -2083,6 +2543,27 @@ struct DocumentText: NSViewRepresentable {
     var followPlayhead = false
 
     final class Coordinator: NSObject, NSTextViewDelegate {
+        weak var textView: NSTextView?
+        private var findObserver: NSObjectProtocol?
+
+        override init() {
+            super.init()
+            // ⌘F: the find bar of the document on screen in the front window.
+            findObserver = NotificationCenter.default.addObserver(forName: .twShowFind, object: nil, queue: .main) {
+                [weak self] _ in
+                guard let view = self?.textView, let window = view.window, window.isKeyWindow,
+                      view.visibleRect.height > 0 else { return }
+                window.makeFirstResponder(view)
+                let item = NSMenuItem()
+                item.tag = NSTextFinder.Action.showFindInterface.rawValue
+                view.performTextFinderAction(item)
+            }
+        }
+
+        deinit {
+            if let findObserver { NotificationCenter.default.removeObserver(findObserver) }
+        }
+
         var contentKey = ""
         var scrollID: UUID?
         /// Each transcript line's start and its characters, in order.
@@ -2150,6 +2631,7 @@ struct DocumentText: NSViewRepresentable {
             textView.isIncrementalSearchingEnabled = true
             textView.textContainerInset = NSSize(width: 14, height: 14)
             textView.delegate = context.coordinator
+            context.coordinator.textView = textView
             textView.linkTextAttributes = [
                 .foregroundColor: NSColor.linkColor,
                 .cursor: NSCursor.pointingHand,
@@ -2291,6 +2773,16 @@ enum DocumentBuilder {
     private static let palette: [NSColor] = [.systemBlue, .systemOrange, .systemPurple, .systemGreen,
                                              .systemPink, .systemTeal, .systemBrown, .systemIndigo]
 
+    /// A colour for each speaker in the order they first speak, so the first eight all differ.
+    static func speakerColors(_ turns: [TranscriptTurn]) -> [String: NSColor] {
+        var colors: [String: NSColor] = [:]
+        for turn in turns where !turn.isBookmark {
+            let name = turn.speaker ?? "Unknown"
+            if colors[name] == nil { colors[name] = palette[colors.count % palette.count] }
+        }
+        return colors
+    }
+
     static func speakerColor(_ speaker: String?) -> NSColor {
         guard let speaker else { return .secondaryLabelColor }
         let hash = speaker.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0xFFFF }
@@ -2331,6 +2823,7 @@ enum DocumentBuilder {
         var nextChapter = 0
         let out = NSMutableAttributedString()
         var anchors: [(Double, Int)] = []
+        let colors = speakerColors(turns)
         let body = NSFont.systemFont(ofSize: bodySize)
         let small = NSFont.monospacedDigitSystemFont(ofSize: bodySize - 2, weight: .regular)
         func time(_ seconds: Double) -> NSAttributedString {
@@ -2375,7 +2868,7 @@ enum DocumentBuilder {
             }
             anchors.append((turn.start, start))
             let header = NSMutableAttributedString(string: turn.speaker ?? "Unknown", attributes: [
-                .font: NSFont.systemFont(ofSize: bodySize, weight: .semibold), .foregroundColor: speakerColor(turn.speaker)])
+                .font: NSFont.systemFont(ofSize: bodySize, weight: .semibold), .foregroundColor: colors[turn.speaker ?? "Unknown"] ?? speakerColor(turn.speaker)])
             header.append(NSAttributedString(string: "   ", attributes: [.font: body]))
             header.append(time(turn.start))
             header.append(NSAttributedString(string: "\n"))
