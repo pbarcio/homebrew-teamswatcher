@@ -829,6 +829,30 @@ struct DigestView: View {
 
 // MARK: - Brief: last time in this meeting
 
+/// Your name as transcripts and action items use it (Settings › People & Language), to tell
+/// your own action items from everyone else's.
+enum MyName {
+    static var value = ""
+
+    static func refresh(_ ownscribePath: String, done: (() -> Void)? = nil) {
+        OwnscribeJSON.run(ownscribePath, ["settings", "show"]) { data in
+            guard let data, let values = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+            let me = (values["speakers.me"] as? String ?? "").trimmingCharacters(in: .whitespaces)
+            value = me.isEmpty ? (values["speakers.default_me"] as? String ?? "") : me
+            done?()
+        }
+    }
+
+    /// Whether an action item's owner is you ("Pierce", "Pierce Barcio", "me").
+    static func owns(_ owner: String?) -> Bool {
+        guard let owner = owner?.trimmingCharacters(in: .whitespaces).lowercased(), !owner.isEmpty else { return false }
+        if ["me", "i", "myself"].contains(owner) { return true }
+        let me = value.lowercased()
+        guard !me.isEmpty else { return false }
+        return owner == me || owner.split(separator: " ").first == me.split(separator: " ").first
+    }
+}
+
 struct BriefAction: Codable, Hashable {
     let text: String
     let owner: String?
@@ -857,7 +881,10 @@ struct Brief: Codable {
         if !questions.isEmpty { parts.append("\(questions.count) open question\(questions.count == 1 ? "" : "s")") }
         if !open_actions.isEmpty { parts.append("\(open_actions.count) open item\(open_actions.count == 1 ? "" : "s")") }
         let day = shortDay.string(from: parseIndexDate(last.started))
+        let mine = open_actions.filter { MyName.owns($0.owner) }.count
+        let owe = mine == 0 ? "" : " You still owe \(mine == 1 ? "1 item" : "\(mine) items")."
         return "Last time (\(day)): " + (parts.isEmpty ? "see what was discussed." : parts.joined(separator: ", ") + ".")
+            + owe
     }
 
     static func load(_ ownscribePath: String, title: String, before: Date, done: @escaping (Brief?) -> Void) {
