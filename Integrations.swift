@@ -233,6 +233,7 @@ struct TodayView: View {
                             ForEach(meetings) { meetingRow($0) }
                         }
                     }
+                    promisedSection
                     actionsSection
                     if model.toReview.count > 0 {
                         Button {
@@ -328,14 +329,33 @@ struct TodayView: View {
         }
     }
 
+    /// Your own open action items: what you said you'd do, oldest promise first.
+    @ViewBuilder private var promisedSection: some View {
+        let mine = openActions.filter { MyName.owns($0.owner) }
+            .sorted { ($0.dueDate ?? "9999", $0.started) < ($1.dueDate ?? "9999", $1.started) }
+        if !mine.isEmpty {
+            section("You promised (\(mine.count))", "hand.raised") {
+                group(nil, Array(mine.prefix(12)), color: .secondary)
+                if mine.count > 12 {
+                    Button("All \(mine.count) in Action Items, grouped by person") {
+                        UserDefaults.standard.set("person", forKey: "actionGrouping")
+                        model.selection = LibraryModel.actionsID
+                    }
+                    .buttonStyle(.link)
+                }
+            }
+        }
+    }
+
     @ViewBuilder private var actionsSection: some View {
-        let open = openActions
+        let open = openActions.filter { !MyName.owns($0.owner) }
         let todayString = DigestModel.dayString(Date())
         let overdue = open.filter { ($0.dueDate ?? "9999") < todayString }
         let soonLimit = DigestModel.dayString(Date().addingTimeInterval(7 * 86400))
         let soon = open.filter { d in d.dueDate.map { $0 >= todayString && $0 <= soonLimit } ?? false }
         let rest = open.filter { a in !overdue.contains(a) && !soon.contains(a) }
-        section(open.isEmpty ? "No open action items" : "Open action items (\(open.count))", "checklist") {
+        let label = MyName.value.isEmpty ? "Open action items" : "Everyone else's open items"
+        section(open.isEmpty ? "No other open action items" : "\(label) (\(open.count))", "checklist") {
             if !overdue.isEmpty { group("Overdue", overdue, color: .red) }
             if !soon.isEmpty { group("Due this week", soon, color: .orange) }
             if !rest.isEmpty {

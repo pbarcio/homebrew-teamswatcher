@@ -804,6 +804,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         buildMenu()
         registerHotKey()
         setUpNotifications()
+        MyName.refresh(expand(config.ownscribePath))
         if config.useCalendar { eventKit.requestCalendar() }
         log("TeamsWatcher started. Config: \(configPath)")
         let watched = config.meetingApps.filter { $0.enabled }.map { $0.name }
@@ -2307,6 +2308,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         libraryModel?.calendarEnabled = model.useCalendar
         ProjectsFile.save(model.projects)
         libraryModel?.insights.refresh(expand(config.ownscribePath))
+        MyName.refresh(expand(config.ownscribePath)) { [weak self] in self?.libraryModel?.objectWillChange.send() }
         if #available(macOS 26, *), let controller = liveCaptionsController as? LiveCaptionsController {
             if controller.model.language != model.liveLanguage { controller.model.language = model.liveLanguage }
             if controller.model.translateTo != model.liveTranslateTo { controller.model.translateTo = model.liveTranslateTo }
