@@ -465,6 +465,42 @@ def vocabulary_cmd(ctx: click.Context) -> None:
     click.echo(json.dumps(vocabulary_terms(ctx.obj["config"])))
 
 
+@cli.command("correct")
+@click.argument("wrong")
+@click.argument("right")
+@click.option("--folder", "folders", multiple=True, type=click.Path(exists=True, file_okay=False),
+              help="A recording folder (repeat for more). Without it, every meeting.")
+@click.option("--remember", is_flag=True, help='Also add RIGHT to "Spell these correctly".')
+@click.option("--dry-run", is_flag=True, help="Only count; change nothing.")
+@click.option("--json", "as_json", is_flag=True, help="Print JSON (for apps).")
+@click.pass_context
+def correct_cmd(ctx, wrong: str, right: str, folders: tuple[str, ...], remember: bool, dry_run: bool,
+                as_json: bool) -> None:
+    """Fix a misheard name or term, e.g. ownscribe correct "Will Socks" "Will Sox" --remember."""
+    import json
+    from pathlib import Path
+
+    from ownscribe.config import CONFIG_PATH
+    from ownscribe.correct import correct, meeting_folders
+    from ownscribe.correct import remember as remember_term
+
+    config = ctx.obj["config"]
+    targets = [Path(f) for f in folders] or meeting_folders(config.output.resolved_dir)
+    try:
+        result = correct(targets, wrong, right, dry_run=dry_run)
+        result["remembered"] = remember_term(CONFIG_PATH, right) if remember and not dry_run else False
+    except ValueError as exc:
+        click.echo(f"Error: {exc}", err=True)
+        raise SystemExit(1) from None
+    if as_json:
+        click.echo(json.dumps(result, ensure_ascii=False))
+        return
+    verb = "Would replace" if dry_run else "Replaced"
+    click.echo(f"{verb} {result['replacements']} in {result['meetings']} meeting(s).")
+    if result["remembered"]:
+        click.echo(f'Added "{right}" to Spell these correctly.')
+
+
 def _index(config):
     from ownscribe.meetings_index import build_index
 

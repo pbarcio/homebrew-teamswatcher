@@ -370,6 +370,8 @@ final class LibraryModel: ObservableObject {
     var calendar: CalendarLink? { calendarEnabled ? eventKit : nil }
     /// The meeting whose speakers are being named, shown as a sheet over the window.
     @Published var speakersSheet: String?
+    /// Correct Spelling…: the meeting it was opened on, and the words to replace.
+    @Published var correction: (meetingID: String, wrong: String)?
     /// Questions across every meeting (the sidebar's Ask All Meetings).
     lazy var askAll: AskModel = {
         let model = AskModel()
@@ -1531,6 +1533,10 @@ struct MeetingContextMenu: View {
             Button("Join with Previous Meeting (\(previous.title))…") { model.merge(previous, meeting) }
                 .disabled(model.busyMessage != nil)
         }
+        Button("Correct Spelling…") {
+            model.selection = meeting.id
+            model.correction = (meeting.id, "")
+        }
         Divider()
         Button("Move to Trash…", role: .destructive) { model.moveToTrash(meeting) }
     }
@@ -1660,6 +1666,10 @@ struct MeetingDetailView: View {
                          chooseRecording: {},
                          close: { model.speakersSheet = nil })
                 .frame(width: 600, height: 620)
+        }
+        .sheet(isPresented: Binding(get: { model.correction?.meetingID == meeting.id },
+                                    set: { if !$0 { model.correction = nil } })) {
+            CorrectSpellingSheet(model: model, meeting: meeting, wrong: model.correction?.wrong ?? "")
         }
         .background(shortcutKeys)
         .onAppear(perform: load)
@@ -2105,6 +2115,12 @@ struct MeetingDetailView: View {
         if let audioURL {
             items.append(ClosureMenuItem("Save Audio Clip (\(span))", symbol: "waveform") {
                 saveClip(audioURL, from: picked.start, to: picked.end)
+            })
+        }
+        let words = selection.string.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+        if !words.isEmpty, words.count <= 40, words.split(separator: " ").count <= 4, !words.contains("\n") {
+            items.append(ClosureMenuItem("Correct “\(words)”…", symbol: "character.cursor.ibeam") {
+                model.correction = (meeting.id, words)
             })
         }
         items.append(ClosureMenuItem("Remove from Transcript (\(span))…", symbol: "scissors") {
@@ -3156,3 +3172,115 @@ enum DocumentBuilder {
         }
     }
 }
+
+/// Fix a misheard name or term in this meeting or every meeting, and spell it right from now on.
+struct CorrectSpellingSheet: View {
+    @ObservedObject var model: LibraryModel
+    let meeting: MeetingItem
+    @State var wrong: String
+    @State private var right = ""
+    @State private var everywhere = true
+    @State private var remember = true
+    @State private var count: (replacements: Int, meetings: Int)?
+    @State private var counting = false
+    @State private var error: String?
+
+    init(model: LibraryModel, meeting: MeetingItem, wrong: String) {
+        self.model = model
+        self.meeting = meeting
+        _wrong = State(initialValue: wrong)
+        _right = State(initialValue: wrong)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Correct Spelling").font(.title3.bold())
+            Text("Replaces whole words, any capitalisation, in the transcript, notes, summary, action items, "
+                 + "chapters and follow-up email.")
+                .font(.callout).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
+            Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 10) {
+                GridRow {
+                    Text("Replace").foregroundColor(.secondary)
+                    TextField("Will Socks", text: $wrong).textFieldStyle(.roundedBorder)
+                }
+                GridRow {
+                    Text("With").foregroundColor(.secondary)
+                    TextField("Will Sox", text: $right).textFieldStyle(.roundedBorder)
+                }
+            }
+            Picker("", selection: $everywhere) {
+                Text("In every meeting").tag(true)
+                Text("Only in this meeting").tag(false)
+            }
+            .pickerStyle(.radioGroup)
+            .labelsHidden()
+            Toggle("Add “\(right.isEmpty ? "it" : right)” to Spell These Correctly, so later calls get it right",
+                   isOn: $remember)
+            HStack(spacing: 6) {
+                if counting { ProgressView().controlSize(.small) }
+                if let error {
+                    Text(error).foregroundColor(.red)
+                } else if let count {
+                    Text(count.replacements == 0 ? "Not found."
+                         : "\(count.replacements) to replace in \(count.meetings) meeting\(count.meetings == 1 ? "" : "s").")
+                        .foregroundColor(.secondary)
+                }
+            }
+            .font(.callout)
+            HStack {
+                Spacer()
+                Button("Cancel") { model.correction = nil }.keyboardShortcut(.cancelAction)
+                Button("Replace") { apply() }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!ready || (count?.replacements ?? 1) == 0 || counting)
+            }
+        }
+        .padding(20)
+        .frame(width: 460)
+        .onAppear(perform: recount)
+        .onChange(of: wrong) { recount() }
+        .onChange(of: everywhere) { recount() }
+    }
+
+    private var ready: Bool {
+        let w = wrong.trimmingCharacters(in: .whitespaces), r = right.trimmingCharacters(in: .whitespaces)
+        return !w.isEmpty && !r.isEmpty && w != r
+    }
+
+    private var args: [String] {
+        var a = ["correct", wrong.trimmingCharacters(in: .whitespaces), right.trimmingCharacters(in: .whitespaces)]
+        if !everywhere { a += ["--folder", model.folder(meeting.id).path] }
+        return a
+    }
+
+    private func recount() {
+        guard !wrong.trimmingCharacters(in: .whitespaces).isEmpty else { count = nil; return }
+        counting = true
+        error = nil
+        let query = wrong
+        var a = args
+        if a[2].isEmpty { a[2] = "x" }  // only counting
+        OwnscribeJSON.run(model.ownscribePath, a + ["--dry-run", "--json"]) { data in
+            guard query == wrong else { return }
+            counting = false
+            if let data, let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                count = (object["replacements"] as? Int ?? 0, object["meetings"] as? Int ?? 0)
+            } else {
+                error = "Couldn't count the matches."
+            }
+        }
+    }
+
+    private func apply() {
+        let a = args + (remember ? ["--remember"] : [])
+        model.correction = nil
+        model.run(a, message: "Correcting the spelling…") {
+            if remember { NotificationCenter.default.post(name: .twVocabularyChanged, object: nil) }
+        }
+    }
+}
+
+extension Notification.Name {
+    static let twVocabularyChanged = Notification.Name("twVocabularyChanged")
+}
+

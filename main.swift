@@ -812,6 +812,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         setUpNotifications()
         MyName.refresh(expand(config.ownscribePath))
         if config.useCalendar { eventKit.requestCalendar() }
+        NotificationCenter.default.addObserver(forName: .twVocabularyChanged, object: nil, queue: .main) { [weak self] _ in
+            guard let self else { return }
+            MyName.refresh(expand(self.config.ownscribePath))
+            // An open Settings window shows (and would save) the new list, not the old one.
+            if let model = self.settingsModel { self.loadTranscriptionSettings(into: model) }
+        }
         NotificationCenter.default.addObserver(forName: .twShowWelcome, object: nil, queue: .main) { [weak self] _ in
             self?.welcome.show { self?.openLibrary() }
         }
