@@ -1660,6 +1660,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             if model.meetings.contains(where: { $0.id == id }) { show() } else { model.reload(then: show) }
         }
         search.ask = { [weak self] question in self?.openAsk(question: question) }
+        search.model.projects = { [weak self] in
+            Dictionary((self?.libraryModel?.insights.entries ?? []).map { ($0.folder, $0.project ?? "") },
+                       uniquingKeysWith: { a, _ in a })
+        }
         search.toggle()
     }
 

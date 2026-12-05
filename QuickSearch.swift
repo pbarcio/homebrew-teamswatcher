@@ -33,6 +33,70 @@ struct SearchMeeting {
     let title: String
     let started: Date
     let lowerTitle: String
+    /// Everyone who spoke, lowercased.
+    let speakers: Set<String>
+}
+
+/// What the query narrows to besides its words: `person:ana` (or `@ana`), `project:teva`,
+/// and dates like "today", "yesterday", "last week", "this month".
+struct SearchFilters {
+    var person: String?
+    var project: String?
+    var dates: (String, DateInterval)?
+    var words: [String] = []
+
+    var isEmpty: Bool { person == nil && project == nil && dates == nil }
+
+    /// The chips shown under the search field.
+    var labels: [String] {
+        [person.map { "Person: \($0)" }, project.map { "Project: \($0)" }, dates?.0].compactMap { $0 }
+    }
+
+    static func parse(_ query: String, now: Date = Date()) -> SearchFilters {
+        var f = SearchFilters()
+        var rest = " " + query.lowercased() + " "
+        let cal = Calendar.current
+        let today = cal.startOfDay(for: now)
+        func interval(_ start: Date, _ days: Int) -> DateInterval {
+            DateInterval(start: start, end: cal.date(byAdding: .day, value: days, to: start) ?? start)
+        }
+        let week = cal.dateInterval(of: .weekOfYear, for: now)
+        let month = cal.dateInterval(of: .month, for: now)
+        var phrases: [(String, String, DateInterval?)] = [
+            ("last week", "Last week", week.map { DateInterval(start: cal.date(byAdding: .day, value: -7, to: $0.start)!,
+                                                               end: $0.start) }),
+            ("this week", "This week", week),
+            ("last month", "Last month", month.flatMap { cal.dateInterval(of: .month,
+                                                                         for: cal.date(byAdding: .day, value: -1, to: $0.start)!) }),
+            ("this month", "This month", month),
+            ("yesterday", "Yesterday", interval(cal.date(byAdding: .day, value: -1, to: today)!, 1)),
+            ("today", "Today", interval(today, 1)),
+        ]
+        for (i, name) in cal.weekdaySymbols.enumerated() {
+            // "monday": the most recent one (today counts).
+            let back = (cal.component(.weekday, from: today) - (i + 1) + 7) % 7
+            phrases.append((name.lowercased(), name, interval(cal.date(byAdding: .day, value: -back, to: today)!, 1)))
+        }
+        for (phrase, label, range) in phrases {
+            guard f.dates == nil, let range, let r = rest.range(of: " \(phrase) ") else { continue }
+            f.dates = (label, range)
+            rest.replaceSubrange(r, with: " ")
+        }
+        for token in rest.split(separator: " ").map(String.init) {
+            if token.hasPrefix("person:") || token.hasPrefix("who:") {
+                let v = token.split(separator: ":", maxSplits: 1).last.map(String.init) ?? ""
+                if !v.isEmpty, !token.hasSuffix(":") { f.person = v }
+            } else if token.hasPrefix("@"), token.count > 1 {
+                f.person = String(token.dropFirst())
+            } else if token.hasPrefix("project:") {
+                let v = String(token.dropFirst("project:".count))
+                if !v.isEmpty { f.project = v }
+            } else {
+                f.words.append(token)
+            }
+        }
+        return f
+    }
 }
 
 enum QuickResult: Identifiable {
@@ -57,6 +121,9 @@ final class QuickSearchModel: ObservableObject {
     @Published var selected = 0
     @Published private(set) var indexing = false
     var commands: () -> [QuickCommand] = { [] }
+    /// Each meeting's project, by meeting ID.
+    var projects: () -> [String: String] = { [:] }
+    @Published private(set) var filters = SearchFilters()
 
     private var lines: [SearchLine] = []
     private var meetings: [SearchMeeting] = []
@@ -85,8 +152,7 @@ final class QuickSearchModel: ObservableObject {
         var meetings: [SearchMeeting] = []
         var lines: [SearchLine] = []
         for item in LibraryModel.scan(root) {
-            meetings.append(SearchMeeting(id: item.id, title: item.title, started: item.started,
-                                          lowerTitle: item.title.lowercased()))
+            let first = lines.count
             func add(_ start: Double?, _ speaker: String?, _ text: String) {
                 let t = text.trimmingCharacters(in: .whitespaces)
                 guard t.count > 2 else { return }
@@ -113,6 +179,9 @@ final class QuickSearchModel: ObservableObject {
                     add(nil, nil, plain)
                 }
             }
+            let speakers = Set(lines[first...].compactMap { $0.speaker?.lowercased() }.filter { $0 != "★ note" })
+            meetings.append(SearchMeeting(id: item.id, title: item.title, started: item.started,
+                                          lowerTitle: item.title.lowercased(), speakers: speakers))
         }
         return (meetings, lines)
     }
@@ -121,25 +190,48 @@ final class QuickSearchModel: ObservableObject {
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
         selected = 0
         guard !q.isEmpty else {
+            filters = SearchFilters()
             results = commands().prefix(6).map { .command($0) }
             return
         }
-        let words = q.split(separator: " ").map(String.init)
+        let filters = SearchFilters.parse(q)
+        self.filters = filters
+        let words = filters.words
         var found: [QuickResult] = []
 
-        let commandHits = commands().filter { command in
-            let hay = (command.title + " " + command.keywords).lowercased().split(separator: " ")
-            return words.allSatisfy { w in hay.contains { $0.hasPrefix(w) } }
+        if filters.isEmpty {
+            let commandHits = commands().filter { command in
+                let hay = (command.title + " " + command.keywords).lowercased().split(separator: " ")
+                return words.allSatisfy { w in hay.contains { $0.hasPrefix(w) } }
+            }
+            found += commandHits.prefix(3).map { .command($0) }
         }
-        found += commandHits.prefix(3).map { .command($0) }
 
-        let titleHits = meetings.filter { m in words.allSatisfy { m.lowerTitle.contains($0) } }
+        // Meetings the filters allow (all of them when there are none).
+        let projectOf = filters.project == nil ? [:] : projects()
+        let allowed: Set<String>? = filters.isEmpty ? nil : Set(meetings.filter { m in
+            if let range = filters.dates?.1, !range.contains(m.started) { return false }
+            // Without the meetings window's index, a project is found by name in the title.
+            if let p = filters.project, !(projectOf[m.id] ?? m.lowerTitle).lowercased().contains(p) { return false }
+            if let person = filters.person, !m.speakers.contains(where: { $0.contains(person) }) { return false }
+            return true
+        }.map(\.id))
+        func ok(_ id: String) -> Bool { allowed?.contains(id) ?? true }
+
+        if words.isEmpty {
+            // Only filters: the meetings they match, newest first.
+            let hits = meetings.filter { ok($0.id) }.sorted { $0.started > $1.started }
+            results = hits.prefix(30).map { .meeting($0) }
+            return
+        }
+        let titleHits = meetings.filter { m in ok(m.id) && words.allSatisfy { m.lowerTitle.contains($0) } }
         found += titleHits.prefix(5).map { .meeting($0) }
 
         // Lines with every word; at most 3 per meeting so one long call doesn't fill the list.
         var perMeeting: [String: Int] = [:]
         var lineHits = 0
-        for (i, line) in lines.enumerated() where words.allSatisfy({ line.lower.contains($0) }) {
+        for (i, line) in lines.enumerated() where ok(line.meetingID) && words.allSatisfy({ line.lower.contains($0) })
+            && spokenBy(line, filters.person) {
             let n = perMeeting[line.meetingID, default: 0]
             guard n < 3 else { continue }
             perMeeting[line.meetingID] = n + 1
@@ -149,6 +241,13 @@ final class QuickSearchModel: ObservableObject {
         }
         found.append(.ask(query.trimmingCharacters(in: .whitespaces)))
         results = found
+    }
+
+    /// With a person filter, only what they said (and summary lines) count.
+    private func spokenBy(_ line: SearchLine, _ person: String?) -> Bool {
+        guard let person else { return true }
+        guard let speaker = line.speaker else { return line.start == nil }
+        return speaker.lowercased().contains(person)
     }
 
     func move(_ delta: Int) {
@@ -268,6 +367,20 @@ struct QuickSearchView: View {
             }
             .padding(.horizontal, 18)
             .padding(.vertical, 14)
+            if !model.filters.labels.isEmpty {
+                HStack(spacing: 6) {
+                    ForEach(model.filters.labels, id: \.self) { label in
+                        Text(label)
+                            .font(.caption.weight(.medium))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Capsule().fill(Color.accentColor.opacity(0.15)))
+                    }
+                    Spacer()
+                }
+                .padding(.horizontal, 18)
+                .padding(.bottom, 8)
+            }
             Divider()
             ScrollViewReader { proxy in
                 ScrollView {
