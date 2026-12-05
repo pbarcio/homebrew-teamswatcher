@@ -160,6 +160,13 @@ final class LiveTranscriber: @unchecked Sendable {
         let (stream, continuation) = AsyncStream<AnalyzerInput>.makeStream(bufferingPolicy: .bufferingNewest(200))
         let analyzer = SpeechAnalyzer(modules: [transcriber],
                                       options: .init(priority: .userInitiated, modelRetention: .whileInUse))
+        // Names and terms from "Spell these correctly", so they're heard right.
+        let terms = Vocabulary.terms
+        if !terms.isEmpty {
+            let context = AnalysisContext()
+            context.contextualStrings[.general] = Array(terms.prefix(100))
+            try? await analyzer.setContext(context)
+        }
         resultsTask = Task {
             do {
                 for try await result in transcriber.results {

@@ -839,6 +839,8 @@ enum MyName {
             guard let data, let values = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
             let me = (values["speakers.me"] as? String ?? "").trimmingCharacters(in: .whitespaces)
             value = me.isEmpty ? (values["speakers.default_me"] as? String ?? "") : me
+            Vocabulary.terms = Vocabulary.split((values["transcription.initial_prompt"] as? String ?? "") + ","
+                                                + (values["transcription.hotwords"] as? String ?? ""))
             done?()
         }
     }
@@ -850,6 +852,21 @@ enum MyName {
         let me = value.lowercased()
         guard !me.isEmpty else { return false }
         return owner == me || owner.split(separator: " ").first == me.split(separator: " ").first
+    }
+}
+
+/// The "Spell these correctly" words, shared by transcription, summaries, drafts, dictation
+/// and live captions (loaded with MyName).
+enum Vocabulary {
+    static var terms: [String] = []
+
+    static func split(_ raw: String) -> [String] {
+        var seen = Set<String>()
+        return raw.components(separatedBy: CharacterSet(charactersIn: ",;\n")).compactMap { part in
+            let term = part.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "."))
+            guard !term.isEmpty, term.count <= 60, seen.insert(term.lowercased()).inserted else { return nil }
+            return term
+        }
     }
 }
 
