@@ -726,6 +726,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     var settingsWindow: NSWindow?
     var settingsModel: SettingsModel?
     var checkingForUpdates = false
+    /// Catching up older meetings (Settings › Notes › Review Older Meetings).
+    lazy var backfill: BackfillRunner = {
+        let runner = BackfillRunner()
+        runner.callBusy = { [weak self] in self?.current != nil || !(self?.processing.isEmpty ?? true) }
+        runner.onProgress = { [weak self] in
+            self?.reloadLibraryIfOpen()
+            self?.refreshReviewCounts()
+        }
+        runner.onFinished = { [weak self] done, failed in
+            guard done + failed > 0 else { return }
+            let more = failed > 0 ? " \(failed) couldn't be written; run it again to retry them." : ""
+            self?.notify("Older meetings reviewed", "\(done) summaries, action item lists and chapters written.\(more)",
+                         openToday: false)
+        }
+        return runner
+    }()
     var lastUpdateCheck = UserDefaults.standard.object(forKey: "lastUpdateCheck") as? Date ?? Date()
 
     var current: Session?
@@ -1005,7 +1021,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         } else {
             menuHeader.dot = .green
             menuHeader.title = "Watching \(watchedAppsList())"
-            if let last = lastCall {
+            if backfill.running {
+                menuHeader.detail = "Reviewing older meetings · \(backfill.position) of \(backfill.total)"
+            } else if let last = lastCall {
                 let time = String(format: "%02d.%02d", Calendar.current.component(.hour, from: last.started),
                                   Calendar.current.component(.minute, from: last.started))
                 let day = Calendar.current.isDateInToday(last.started) ? ""
@@ -1249,6 +1267,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         }
 
         current = session
+        backfill.pauseForCall()
         if #available(macOS 26, *) {
             live.recordingStarted(at: session.started)
             if config.liveCaptions { live.show() }
@@ -1329,6 +1348,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         log("ownscribe finished with status \(status); results=\(results); log=\(session.logURL.lastPathComponent)")
         reloadLibraryIfOpen()
         refreshReviewCounts()
+        if current == nil && processing.isEmpty {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in self?.backfill.resumeAfterCall() }
+        }
         if session.discard || results["discarded"] == "1" {
             updateUI()
             return
@@ -2008,7 +2030,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             tidy: { [weak self] in self?.tidyTranscripts() },
             checkForUpdates: { [weak self] in self?.checkForUpdatesNow() },
             openLogs: { [weak self] in self?.openLogs() },
-            logAudioProcesses: { [weak self] in self?.dumpAudioProcesses() }
+            logAudioProcesses: { [weak self] in self?.dumpAudioProcesses() },
+            backfill: configuredBackfill(model)
         )
         let window = NSWindow(contentViewController: NSHostingController(rootView: view))
         window.title = "Settings"
@@ -2018,6 +2041,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         settingsWindow = window
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
+    }
+
+    /// The backfill runner, set to do what Settings has turned on.
+    func configuredBackfill(_ model: SettingsModel) -> BackfillRunner {
+        backfill.ownscribePath = expand(config.ownscribePath)
+        backfill.steps = (model.createSummary, model.actionItems, model.chapters)
+        return backfill
     }
 
     /// Reads the transcription settings with `ownscribe settings show`.

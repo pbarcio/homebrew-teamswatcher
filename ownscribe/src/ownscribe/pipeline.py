@@ -975,12 +975,15 @@ def _load_transcript_text(transcript_path: Path) -> str:
     return result.speaker_text
 
 
-def run_summarize(config: Config, transcript_file: str, keep_title: bool = False) -> None:
+def run_summarize(config: Config, transcript_file: str, keep_title: bool = False, summarizer=None) -> Path:
     """Summarize a transcript file and save the summary alongside the input.
 
     The template is the configured one, else picked from the recording folder's title. With
     *keep_title*, the folder keeps its name (used when re-summarizing with another template).
     The notes file's summary is replaced too, when it holds the previous one.
+
+    Pass a loaded *summarizer* to reuse it (e.g. for many recordings in a row); it's left
+    open. Returns the recording's folder, renamed if it was retitled.
     """
     transcript_path = Path(transcript_file).resolve()
     transcript_text = _load_transcript_text(transcript_path)
@@ -994,6 +997,11 @@ def run_summarize(config: Config, transcript_file: str, keep_title: bool = False
 
     if read_info(transcript_path.parent).get("kind") == "memo":
         template = "memo"
+
+    if summarizer is not None:
+        summary = summarizer.summarize(transcript_text, template=template)
+        title = "" if keep_title else _generate_title(summary, summarizer)
+        return _save_summary(config, transcript_path.parent, summary, template, title, quiet=True)
 
     try:
         summarizer = create_summarizer(config)
@@ -1013,8 +1021,6 @@ def run_summarize(config: Config, transcript_file: str, keep_title: bool = False
                 err=True,
             )
         raise SystemExit(1)
-
-    from ownscribe.output.markdown import format_summary
 
     out_dir = transcript_path.parent
     local_sum = config.summarization.backend == "local"
@@ -1050,7 +1056,15 @@ def run_summarize(config: Config, transcript_file: str, keep_title: bool = False
     finally:
         summarizer.close()
 
+    return _save_summary(config, out_dir, summary, template, title)
+
+
+def _save_summary(config: Config, out_dir: Path, summary: str, template: str, title: str,
+                  quiet: bool = False) -> Path:
+    """Writes Summary.md (and the notes file's summary), records the template, and retitles
+    the folder when *title* is given. Returns the folder."""
     from ownscribe.meeting_info import update_info
+    from ownscribe.output.markdown import format_summary
     from ownscribe.output.naming import summary_name
 
     summary_md = format_summary(summary)
@@ -1074,8 +1088,10 @@ def run_summarize(config: Config, transcript_file: str, keep_title: bool = False
 
     summary_path = out_dir / summary_path.name
 
-    click.echo(f"\n{summary_md}")
-    click.echo(f"Summary saved to {summary_path}")
+    if not quiet:
+        click.echo(f"\n{summary_md}")
+        click.echo(f"Summary saved to {summary_path}")
+    return out_dir
 
 
 def _replace_notes_summary(out_dir: Path, previous_summary_md: str, summary: str) -> None:
