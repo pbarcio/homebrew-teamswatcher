@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Decision log</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+.side{font-size:13px;display:flex;justify-content:space-between;align-items:center;height:28px;padding:0 10px;border-radius:6px}
+.cnt{font-size:12px;color:#5a5a5f}
+.sub{font-size:12px;color:#5a5a5f}
+.flt{font:inherit;font-size:12px;border:1px solid rgba(0,0,0,.14);background:#fff;border-radius:14px;padding:3px 11px}
+.dr{display:grid;grid-template-columns:110px minmax(0,1fr) 220px;gap:16px;padding:12px 0;border-top:1px solid rgba(0,0,0,.07);font-size:14px;line-height:1.45;align-items:start}
+a{color:#0A64D6}a:hover{color:#084ea8}
+</style>
+</helmet>
+<div style="width: 1440px; min-height: 860px; box-sizing: border-box; padding: 48px 80px; background: #ECECEF; font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', Inter, sans-serif; color: #1d1d1f">
+  <div style="width: 1280px; height: 760px; background: #fff; border-radius: 12px; border: 1px solid rgba(0,0,0,.14); box-shadow: 0 22px 60px rgba(0,0,0,.22); overflow: hidden; display: flex">
+    <div style="width: 230px; background: #F1F1F3; border-right: 1px solid rgba(0,0,0,.09); padding: 14px 10px; box-sizing: border-box; display: flex; flex-direction: column; gap: 2px">
+      <div style="display: flex; gap: 8px; padding: 0 4px 14px"><span style="width: 12px; height: 12px; border-radius: 50%; background: #c9c9cd"></span><span style="width: 12px; height: 12px; border-radius: 50%; background: #c9c9cd"></span><span style="width: 12px; height: 12px; border-radius: 50%; background: #c9c9cd"></span></div>
+      <div class="side"><span>Ask All Meetings</span></div>
+      <div class="side"><span>This Week</span></div>
+      <div class="side"><span>Action Items</span><span class="cnt">5</span></div>
+      <div class="side" style="background: #0A64D6; color: #fff"><span>Decisions</span><span class="cnt" style="color: #dce8fb">24</span></div>
+      <div class="side"><span>People</span></div>
+      <div class="side"><span>Topics</span></div>
+    </div>
+    <div style="flex: 1; min-width: 0; padding: 22px 28px; display: flex; flex-direction: column; gap: 14px">
+      <div style="display: flex; justify-content: space-between; align-items: center">
+        <h1 style="margin: 0; font-size: 22px">Decisions</h1>
+        <label for="ds" style="position: absolute; left: -9999px">Search decisions</label>
+        <input id="ds" placeholder="Search decisions" style="font: inherit; font-size: 13px; border: 1px solid rgba(0,0,0,.14); border-radius: 7px; padding: 5px 10px; width: 240px">
+      </div>
+      <div style="display: flex; gap: 8px">
+        <button class="flt" style="background: #1d1d1f; color: #fff; border-color: #1d1d1f">All</button>
+        <button class="flt">Changed later · 2</button>
+        <button class="flt">With Sarah Kim</button>
+        <button class="flt">Topic: cutover</button>
+      </div>
+      <div>
+        <div class="dr" style="border-top: none; padding-top: 4px"><span class="sub">DATE</span><span class="sub">DECISION</span><span class="sub">MEETING</span></div>
+        <div class="dr"><span>Oct 19</span><div>Ship the read-only view first; keep the old export for one release.<div class="sub">Sarah Kim, Dev Patel · <a href="#">at 31:05</a></div></div><span class="sub">Spec handoff</span></div>
+        <div class="dr" style="background: #FFF8EA; margin: 0 -10px; padding-left: 10px; padding-right: 10px; border-radius: 8px">
+          <span>Oct 16</span>
+          <div>Code freeze moves to <b>Wednesday the 21st</b>.<div class="sub" style="color: #8a5a00">Changes Oct 12: “Freeze starts Monday the 19th” · <a href="#">at 4:12</a></div></div>
+          <span class="sub">Weekly cutover sync</span>
+        </div>
+        <div class="dr"><span style="color: #8a8a8e">Oct 12</span><div style="color: #6e6e73"><s>Code freeze starts Monday the 19th.</s><div class="sub">Replaced on Oct 16 · <a href="#">at 12:40</a></div></div><span class="sub">Go-live planning</span></div>
+        <div class="dr"><span>Oct 12</span><div>Dev sends the customer notice a week before go-live.<div class="sub">Dev Patel · <a href="#">at 18:22</a></div></div><span class="sub">Go-live planning</span></div>
+        <div class="dr"><span>Oct 9</span><div>Vendor gets sandbox access next sprint.<div class="sub">Vendor team · <a href="#">at 9:50</a></div></div><span class="sub">Vendor onboarding check-in</span></div>
+      </div>
+      <div class="sub" style="margin-top: auto">Decisions come from each summary. When a later meeting changes one, both are linked, and the old one is struck through.</div>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":860}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

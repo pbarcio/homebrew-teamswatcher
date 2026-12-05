@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Redesign summary and decisions</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+.col{background:#fff;border-radius:12px;padding:28px;display:flex;flex-direction:column;gap:14px;box-sizing:border-box}
+.col h2{margin:0;font-size:20px;font-weight:700}
+.col ul{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:10px;font-size:15px;line-height:1.5;color:#2c2c2e}
+.tag{font-size:12px;font-weight:700;letter-spacing:.08em;color:#0A64D6}
+b{font-weight:600;color:#1d1d1f}
+a{color:#0A64D6}a:hover{color:#084ea8}
+</style>
+</helmet>
+<div style="width: 2400px; min-height: 660px; box-sizing: border-box; padding: 56px 64px; background: #ECECEF; font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', Inter, sans-serif; color: #1d1d1f; display: flex; flex-direction: column; gap: 28px">
+  <div style="display: flex; flex-direction: column; gap: 8px">
+    <h1 style="margin: 0; font-size: 34px; font-weight: 700; letter-spacing: -0.02em">One window for meetings, one panel for calls, a menu that just opens them</h1>
+    <p style="margin: 0; font-size: 16px; color: #3a3a3c">Built on the current branch: Meetings window, Live Captions and call companion, action items. Nothing is removed. This is a design only; none of it is in the app yet.</p>
+  </div>
+  <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 24px">
+    <div class="col">
+      <div class="tag">MENU BAR</div>
+      <h2>19 commands down to 7</h2>
+      <ul>
+        <li><b>Open TeamsWatcher</b> is the main item, with “2 voices to name · 5 action items” under it.</li>
+        <li><b>Call controls</b> (Live Captions, Bookmark, Stop and Transcribe, Discard) appear only during a call, with a timer by the icon.</li>
+        <li><b>Pause Auto-Start ›</b> combines Pause and Skip.</li>
+        <li><b>Ask, Latest Notes, Name Speakers, Folder</b> leave the menu: the window has them all.</li>
+      </ul>
+    </div>
+    <div class="col">
+      <div class="tag">TEAMSWATCHER WINDOW</div>
+      <h2>Five tabs down to three</h2>
+      <ul>
+        <li><b>Sidebar</b> gains Live now (during a call), Ask All Meetings and To Review (voices to name, missing summaries).</li>
+        <li><b>Action items sit beside the summary</b>, with owner, due date and a link to the moment.</li>
+        <li><b>Speakers becomes a banner</b> with Name Speakers…, shown only when voices need names.</li>
+        <li><b>Tabs:</b> Summary, Transcript, Ask.</li>
+      </ul>
+    </div>
+    <div class="col">
+      <div class="tag">LIVE CAPTIONS</div>
+      <h2>One tidy panel</h2>
+      <ul>
+        <li><b>Header:</b> timer, meeting name, Bookmark, and one options button.</li>
+        <li><b>Language, translation and text size</b> move into that options panel.</li>
+        <li><b>One box</b> for notes and questions, switched with Note / Ask, plus What did I miss?</li>
+        <li><b>Speakers in colour</b>, translations in grey under the original.</li>
+      </ul>
+    </div>
+    <div class="col">
+      <div class="tag">SETTINGS</div>
+      <h2>Five tabs down to four</h2>
+      <ul>
+        <li><b>Recording</b> takes in Meeting Apps and Live Captions on start.</li>
+        <li><b>People &amp; Language</b>: voices, languages, English translation, spelling, accuracy.</li>
+        <li><b>Notes</b>: folder, titles, notes file, OneDrive, Tidy. <b>About</b>: updates, logs, files.</li>
+        <li><b>Your call:</b> new shortcuts ⌘O ⌘R ⌥⌘L, renames (Keep Audio, Discard This Call), weekly update check, keep Save/Cancel.</li>
+      </ul>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":2400,"height":660}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>

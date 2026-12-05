@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Live call panel with smooth captions</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+@keyframes wordIn{from{opacity:0;transform:translateY(5px);filter:blur(2px)}to{opacity:1;transform:none;filter:none}}
+@keyframes cardIn{from{opacity:0;transform:translateY(10px) scale(.98)}to{opacity:1;transform:none}}
+@keyframes fadeIn{from{opacity:0}to{opacity:1}}
+@keyframes pulse{0%,100%{opacity:.35}50%{opacity:1}}
+.w{display:inline-block;animation:wordIn .22s ease-out both;margin-right:.28em}
+.vol{color:#a9a9b0}
+.fin{color:#f5f5f7;transition:color .4s ease}
+.tr{font-size:14px;line-height:1.4;color:#b8b8bd;font-style:italic;margin:3px 0 0;animation:fadeIn .5s ease both}
+.card{animation:cardIn .35s cubic-bezier(.2,.8,.2,1) both;border-radius:10px;padding:10px 12px;font-size:13px;line-height:1.45}
+.who{font-size:12px;font-weight:700;margin-bottom:2px;display:flex;align-items:center;gap:6px}
+.talk{width:6px;height:6px;border-radius:50%;animation:pulse 1s ease-in-out infinite}
+.chip{font:inherit;font-size:12px;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.18);color:#f5f5f7;border-radius:12px;padding:4px 10px}
+.ib{font:inherit;background:none;border:none;width:28px;height:28px;display:flex;align-items:center;justify-content:center;color:#e8e8ea;padding:0}
+a{color:#7fb2ff}a:hover{color:#a9cbff}
+</style>
+</helmet>
+<div style="width: 880px; min-height: 940px; box-sizing: border-box; padding: 48px 60px; background: #ECECEF; font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', Inter, sans-serif; color: #1d1d1f; display: flex; flex-direction: column; gap: 18px">
+  <div>
+    <h1 style="margin: 0; font-size: 26px; font-weight: 700">During the call: captions that settle, not jump</h1>
+    <p style="margin: 6px 0 0; font-size: 14px; color: #3a3a3c; line-height: 1.5">Press Play. Words fade up as they’re heard, grey until final. Translations fade in under the line. Things asked of you, and topics from past meetings, slide in as cards.</p>
+  </div>
+  <div style="background: #3a3d44; border-radius: 12px; padding: 32px; display: flex; justify-content: center; min-height: 720px; box-sizing: border-box">
+    <div style="width: 460px; background: rgba(28,28,30,.95); border-radius: 14px; box-shadow: 0 20px 50px rgba(0,0,0,.45); border: 1px solid rgba(255,255,255,.1); display: flex; flex-direction: column; overflow: hidden; height: 650px">
+      <div style="display: flex; align-items: center; gap: 8px; padding: 10px 10px 10px 14px; border-bottom: 1px solid rgba(255,255,255,.08)">
+        <span style="width: 8px; height: 8px; border-radius: 50%; background: #FF5A4E"></span>
+        <span style="font-size: 13px; color: #f5f5f7; font-weight: 600; flex: 1">12:34 · Weekly cutover sync</span>
+        <button class="ib" aria-label="Bookmark this moment"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4z"></path></svg></button>
+        <button class="ib" aria-label="Caption options"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"></path><circle cx="16" cy="7" r="2"></circle><circle cx="10" cy="17" r="2"></circle></svg></button>
+      </div>
+      <div class="card" style="margin: 10px 12px 0; background: rgba(10,100,214,.22); color: #e9f1ff; display: flex; justify-content: space-between; align-items: center; gap: 8px">
+        <span>You joined 8 minutes in.</span><button class="chip">Catch me up</button>
+      </div>
+      <div style="flex: 1; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; padding: 12px 14px; gap: 14px">
+        <sc-for list="{{lines}}" as="l" hint-placeholder-count="3">
+          <div>
+            <div class="who" style="color: {{l.color}}">{{l.who}}<sc-if value="{{l.talking}}" hint-placeholder-val="{{ false }}"><span class="talk" style="background: {{l.color}}"></span></sc-if></div>
+            <div style="font-size: 16px; line-height: 1.45" class="{{l.cls}}"><sc-for list="{{l.words}}" as="w" hint-placeholder-count="6"><span class="w">{{w}}</span></sc-for></div>
+            <sc-if value="{{l.showTr}}" hint-placeholder-val="{{ false }}"><p class="tr">{{l.tr}}</p></sc-if>
+          </div>
+        </sc-for>
+      </div>
+      <div style="padding: 0 12px; display: flex; flex-direction: column; gap: 8px">
+        <sc-if value="{{showAsk}}" hint-placeholder-val="{{ false }}">
+          <div class="card" style="background: #3b2f12; color: #ffe7b8; display: flex; justify-content: space-between; gap: 8px; align-items: center">
+            <span><b>Asked of you:</b> send the rollback plan before Thursday</span><button class="chip">Add to action items</button>
+          </div>
+        </sc-if>
+        <sc-if value="{{showRecall}}" hint-placeholder-val="{{ false }}">
+          <div class="card" style="background: rgba(255,255,255,.08); color: #f0f0f3">
+            <div style="font-size: 11px; font-weight: 700; color: #b8b8bd; letter-spacing: .06em">LAST TIME · OCT 12 · GO-LIVE PLANNING</div>
+            Code freeze starts Monday the 19th. Dev sends the customer notice. <a href="#">Open</a>
+          </div>
+        </sc-if>
+      </div>
+      <div style="border-top: 1px solid rgba(255,255,255,.08); margin-top: 10px; padding: 10px 14px 12px; display: flex; gap: 8px; align-items: center">
+        <button class="chip" onClick="{{toggle}}" style="background: #0A64D6; border-color: #0A64D6">{{playLabel}}</button>
+        <button class="chip">What did I miss?</button>
+        <button class="chip">Suggest a question</button>
+      </div>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":880,"height":940}}'>
+const SCRIPT = [
+  { who: 'You', color: '#7fb2ff', text: 'Can we lock the cutover date today?' },
+  { who: 'Sarah', color: '#FFB86B', text: 'Sí, si el equipo de datos termina la migración el jueves.', tr: 'Yes, if the data team finishes the migration on Thursday.' },
+  { who: 'Speaker 2', color: '#C7A8FF', text: 'Can you send me the rollback plan before then?', ev: 'ask' },
+  { who: 'Sarah', color: '#FFB86B', text: 'And the code freeze still starts Monday, right?', ev: 'recall' }
+];
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { li: 0, wi: 0, playing: false, ask: false, recall: false };
+  }
+  componentWillUnmount() { clearInterval(this.timer); }
+  tick() {
+    const { li, wi } = this.state;
+    if (li >= SCRIPT.length) {
+      this.setState({ li: 0, wi: 0, ask: false, recall: false });
+      return;
+    }
+    const words = SCRIPT[li].text.split(' ');
+    if (wi < words.length) { this.setState({ wi: wi + 1 }); return; }
+    const ev = SCRIPT[li].ev;
+    this.setState({ li: li + 1, wi: 0, ask: this.state.ask || ev === 'ask', recall: this.state.recall || ev === 'recall' });
+  }
+  renderVals() {
+    const { li, wi, playing } = this.state;
+    const shown = playing || li > 0 || wi > 0 ? li : SCRIPT.length;
+    const lines = [];
+    SCRIPT.forEach((s, i) => {
+      if (i < shown) lines.push({ who: s.who, color: s.color, words: s.text.split(' '), cls: 'fin', tr: s.tr || '', showTr: !!s.tr, talking: false });
+      else if (i === shown && wi > 0) lines.push({ who: s.who, color: s.color, words: s.text.split(' ').slice(0, wi), cls: 'vol', tr: '', showTr: false, talking: true });
+    });
+    const idle = !(playing || li > 0 || wi > 0);
+    return {
+      lines,
+      showAsk: idle || this.state.ask,
+      showRecall: idle || this.state.recall,
+      playLabel: playing ? 'Pause demo' : 'Play demo',
+      toggle: () => {
+        if (playing) { clearInterval(this.timer); this.setState({ playing: false }); }
+        else { this.timer = setInterval(() => this.tick(), 200); this.setState({ playing: true, li: 0, wi: 0, ask: false, recall: false }); }
+      }
+    };
+  }
+}
+</script>
+</body>
+</html>
