@@ -305,8 +305,9 @@ def templates_cmd(ctx: click.Context, as_json: bool) -> None:
 
 @cli.command("followup")
 @click.argument("folder", type=click.Path(exists=True, file_okay=False))
-@click.option("--style", type=click.Choice(["default", "shorter", "formal", "friendly"]), default="default",
-              help="How to write it.")
+@click.option("--style", type=click.Choice(["default", "shorter", "formal", "friendly", "detailed"]),
+              default="default", help="How to write it (detailed: every topic, decision and owner, from the "
+                                      "transcript too).")
 @click.option("--json", "as_json", is_flag=True, help="Print JSON (for apps).")
 @click.pass_context
 def followup_cmd(ctx: click.Context, folder: str, style: str, as_json: bool) -> None:
@@ -322,8 +323,16 @@ def followup_cmd(ctx: click.Context, folder: str, style: str, as_json: bool) -> 
     summary_path = find_summary(path, ("md",))
     transcript_path = find_transcript(path, ("md",))
     summary = summary_path.read_text() if summary_path else ""
-    transcript = transcript_path.read_text() if transcript_path and not summary else ""
-    notes = notes_for_followup(summary, read_actions(path), transcript)
+    detailed = style == "detailed"
+    transcript = transcript_path.read_text() if transcript_path and (detailed or not summary) else ""
+    if detailed:
+        from ownscribe.chapters import read_chapters
+        from ownscribe.followup import compact_transcript
+
+        transcript = compact_transcript(transcript)
+        notes = notes_for_followup(summary, read_actions(path), transcript, read_chapters(path), detailed=True)
+    else:
+        notes = notes_for_followup(summary, read_actions(path), transcript)
     if not notes:
         raise click.ClickException("This recording has no summary or transcript to write from.")
     if config.summarization.backend == "local" and not model_is_cached(config.summarization.model):

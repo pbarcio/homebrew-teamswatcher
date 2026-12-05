@@ -1464,6 +1464,7 @@ struct EmptyState: View {
     let title: String
     let detail: String
     var action: (String, () -> Void)? = nil
+    var secondary: (String, () -> Void)? = nil
     var disabled = false
 
     var body: some View {
@@ -1478,10 +1479,15 @@ struct EmptyState: View {
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 400)
             if let action {
-                Button(action.0, action: action.1)
-                    .buttonStyle(.borderedProminent)
-                    .disabled(disabled)
-                    .padding(.top, 6)
+                HStack(spacing: 10) {
+                    Button(action.0, action: action.1)
+                        .buttonStyle(.borderedProminent)
+                    if let secondary {
+                        Button(secondary.0, action: secondary.1)
+                    }
+                }
+                .disabled(disabled)
+                .padding(.top, 6)
             }
         }
         .padding(32)
@@ -2298,6 +2304,9 @@ struct FollowUpView: View {
                     .background(RoundedRectangle(cornerRadius: 8).stroke(Color.secondary.opacity(0.3)))
                     .onChange(of: emailBody) { _, _ in copied = false }
                 HStack(spacing: 8) {
+                    Button("More Detailed") { redraft("detailed") }
+                        .help("Every topic, decision, owner and open question, with the specifics from the "
+                              + "transcript. Takes a little longer.")
                     Button("Shorter") { redraft("shorter") }
                     Button("More Formal") { redraft("formal") }
                     Button("Friendlier") { redraft("friendly") }
@@ -2321,6 +2330,7 @@ struct FollowUpView: View {
                                    + "You can edit it before it opens in your email app."
                                : "This meeting has no summary or transcript to write from.",
                            action: canDraft ? ("Draft Follow-up Email", { redraft("default") }) : nil,
+                           secondary: canDraft ? ("Draft Detailed Email", { redraft("detailed") }) : nil,
                            disabled: model.busyMessage != nil)
             }
         }
@@ -2351,7 +2361,9 @@ struct FollowUpView: View {
 
     private func redraft(_ style: String) {
         save()
-        model.run(["followup", meeting.folder.path, "--style", style], message: "Drafting the follow-up email…")
+        model.run(["followup", meeting.folder.path, "--style", style],
+                  message: style == "detailed" ? "Writing a detailed follow-up email (up to a minute or two)…"
+                                               : "Drafting the follow-up email…")
     }
 
     private func copy() {

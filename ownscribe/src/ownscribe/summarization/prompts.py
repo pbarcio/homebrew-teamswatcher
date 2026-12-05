@@ -372,8 +372,47 @@ by when, if known), and **Still open** (only if anything is). Leave out a label 
 Meeting notes:
 {notes}"""
 
+FOLLOWUP_DETAILED_SYSTEM = (
+    "You write thorough, well-organised follow-up emails after work meetings, in the voice of {me}, "
+    "for people who need the full picture, including anyone who missed the meeting. "
+    "You write in the first person as {me} (\"I\", \"my\"), never naming {me} in the third person. "
+    "You only state what the notes and transcript say. You never invent dates, owners, numbers or promises. "
+    "The email will be forwarded, so it covers only the work of this meeting: no small talk, games, hobbies, "
+    "jokes, personal remarks about anyone (age, retirement, personality), and no stories about other clients."
+)
+
+FOLLOWUP_DETAILED_PROMPT = """Write a detailed follow-up email {me} sends to the other people after this meeting.
+
+Meeting: {title}
+People: {people}
+
+Rules:
+- First line: "Subject: " and a specific subject that names the main topics.
+- Then a blank line and the email. Start with a greeting by first name if known, thanks, and two or three \
+sentences on what the meeting covered and why.
+- Then these sections, each under a bold label, leaving out any with nothing for it:
+  **Discussion**: one short paragraph or a few bullets per topic discussed, in the order they came up. \
+Include the specifics: systems, names, numbers, dates, options considered, concerns raised and who raised them.
+  **Decisions**: each decision, with the reason behind it when it was given.
+  **Action items**: each one as "- Name: task, by when" ("- Owner TBD: …" when no one took it). Your own \
+items say "Me:".
+  **Open questions and risks**: what's unresolved, who is looking into it, and what it blocks.
+  **Next steps**: the next meeting or checkpoint, if one was mentioned.
+- Leave out small talk, jokes, personal remarks about anyone, other clients' business and anything that \
+would embarrass someone if the email were forwarded. Only work that concerns the people on this meeting.
+- Close with a line inviting corrections or additions, then "Thanks," on its own line. No signature name.
+- Plain text with **bold** labels and "- " bullets only. No other markdown, no tables.
+- Aim for 350 to 700 words; longer meetings can go longer. Don't pad: every line should carry information.
+{style}
+Meeting notes and transcript:
+{notes}
+
+Now write the email. Remember: first person as {me}; only this project's work; leave out small talk, games, \
+personal remarks and other clients' stories even though they're in the notes."""
+
 FOLLOWUP_STYLES = {
     "": "- Keep it under 150 words.",
+    "detailed": "",
     "shorter": "- Make it as short as possible: under 70 words, one line per item.",
     "formal": "- Use a formal, polished tone suitable for a client or senior leader. Under 180 words.",
     "friendly": "- Use a warm, friendly tone. Under 150 words.",
