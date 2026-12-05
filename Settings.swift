@@ -1000,8 +1000,9 @@ final class BackfillRunner: ObservableObject {
                 current = "\(Self.stepLabel(event["step"] as? String)) · \(event["title"] as? String ?? "")"
             case "done":
                 done += 1
-                // Reload the window now and then, so new summaries show up as they're written.
-                if Date().timeIntervalSince(lastReload) > 20 {
+                // Reload the window now and then, so new summaries show up as they're written; at once
+                // after a rename, so the window never holds a folder that's gone.
+                if event["step"] as? String == "topic" || Date().timeIntervalSince(lastReload) > 20 {
                     lastReload = Date()
                     onProgress?()
                 }

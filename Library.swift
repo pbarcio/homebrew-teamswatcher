@@ -350,6 +350,8 @@ final class LibraryModel: ObservableObject {
     /// Where the transcript should scroll to (seconds), set by clicking an action item's time.
     @Published var scrollTarget: Double?
     @Published var busyMessage: String?
+    /// What went wrong with the last background command, shown until dismissed.
+    @Published var lastError: String?
     /// Goes up each time an ownscribe run finishes, so open views reload their files.
     @Published var revision = 0
     /// A call is being recorded: the sidebar shows "Live now".
@@ -703,8 +705,25 @@ final class LibraryModel: ObservableObject {
         importFiles(panel.urls, memo: memo)
     }
 
+    /// The meeting's folder, or where it went if it was renamed since the list was read (Review
+    /// Older Meetings adds topics to titles): same date and time, a longer title. Reloads then.
+    func folder(_ meetingID: String) -> URL {
+        let url = URL(fileURLWithPath: meetingID)
+        if FileManager.default.fileExists(atPath: url.path) { return url }
+        let name = url.lastPathComponent
+        let parent = url.deletingLastPathComponent()
+        let siblings = (try? FileManager.default.contentsOfDirectory(atPath: parent.path)) ?? []
+        // "2026-11-20 Fri 09.30 – Teams NRC" → "… – Teams NRC · Routing fix", or a new title at the same time.
+        let stamp = name.components(separatedBy: " – ").first.map { $0 + " – " } ?? name
+        let sameTime = siblings.filter { $0.hasPrefix(stamp) }
+        guard let moved = siblings.first(where: { $0.hasPrefix(name + " · ") }) ?? (sameTime.count == 1 ? sameTime[0] : nil)
+        else { return url }
+        DispatchQueue.main.async { [weak self] in self?.reload() }
+        return parent.appendingPathComponent(moved)
+    }
+
     func setDone(_ entry: ActionEntry, _ done: Bool) {
-        guard ActionsFile.setDone(URL(fileURLWithPath: entry.meetingID), id: entry.id, done: done) else { return }
+        guard ActionsFile.setDone(folder(entry.meetingID), id: entry.id, done: done) else { return }
         if let i = actions.firstIndex(where: { $0.id == entry.id && $0.meetingID == entry.meetingID }) {
             actions[i].done = done
         }
@@ -716,7 +735,7 @@ final class LibraryModel: ObservableObject {
     /// Gives an action item a due date (nil clears it).
     func setDue(_ entry: ActionEntry, _ date: Date?) {
         let value = date.map { DigestModel.dayString($0) }
-        guard ActionsFile.setField(URL(fileURLWithPath: entry.meetingID), id: entry.id, "due_date", value) else { return }
+        guard ActionsFile.setField(folder(entry.meetingID), id: entry.id, "due_date", value) else { return }
         if let i = actions.firstIndex(where: { $0.id == entry.id && $0.meetingID == entry.meetingID }) {
             actions[i].dueDate = value
         }
@@ -724,7 +743,7 @@ final class LibraryModel: ObservableObject {
 
     /// Gives an action item to someone (nil: nobody).
     func setOwner(_ entry: ActionEntry, _ owner: String?) {
-        guard ActionsFile.setField(URL(fileURLWithPath: entry.meetingID), id: entry.id, "owner", owner) else { return }
+        guard ActionsFile.setField(folder(entry.meetingID), id: entry.id, "owner", owner) else { return }
         if let i = actions.firstIndex(where: { $0.id == entry.id && $0.meetingID == entry.meetingID }) {
             actions[i].owner = owner
         }
@@ -739,7 +758,7 @@ final class LibraryModel: ObservableObject {
 
     /// Drag to reorder one meeting's action items: *visible* in their new order.
     func reorderActions(meetingID: String, _ visible: [ActionEntry]) {
-        guard ActionsFile.reorder(URL(fileURLWithPath: meetingID), ids: visible.map(\.id)) else { return }
+        guard ActionsFile.reorder(folder(meetingID), ids: visible.map(\.id)) else { return }
         let positions = actions.indices.filter { i in visible.contains { $0.id == actions[i].id && $0.meetingID == meetingID } }
         for (slot, entry) in zip(positions, visible) { actions[slot] = entry }
     }
@@ -786,10 +805,23 @@ final class LibraryModel: ObservableObject {
     /// Runs ownscribe in the background, then reloads. With *follow*, stays on that meeting
     /// even if ownscribe renamed its folder (Create Summary retitles it).
     func run(_ args: [String], message: String, follow: MeetingItem? = nil, then done: (() -> Void)? = nil) {
-        guard busyMessage == nil, FileManager.default.isExecutableFile(atPath: ownscribePath) else { return }
+        guard busyMessage == nil else {
+            lastError = "Wait for “\(busyMessage ?? "")” to finish, then try again."
+            return
+        }
+        guard FileManager.default.isExecutableFile(atPath: ownscribePath) else {
+            lastError = "ownscribe wasn't found at \(ownscribePath)."
+            return
+        }
         busyMessage = message
+        lastError = nil
         let before = Set(meetings.map(\.id))
         let path = ownscribePath
+        // A meeting renamed since the list was read (Review Older Meetings adds topics): use its new folder.
+        let root = rootPath
+        let args = args.map { arg in
+            arg.hasPrefix(root) && !FileManager.default.fileExists(atPath: arg) ? folder(arg).path : arg
+        }
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let process = Process()
             process.executableURL = URL(fileURLWithPath: path)
@@ -797,14 +829,33 @@ final class LibraryModel: ObservableObject {
             var env = ProcessInfo.processInfo.environment
             env["PATH"] = shellPath
             process.environment = env
+            let errors = Pipe()
             process.standardOutput = FileHandle.nullDevice
-            process.standardError = FileHandle.nullDevice
+            process.standardError = errors
             process.standardInput = FileHandle.nullDevice
-            try? process.run()
-            process.waitUntilExit()
+            var detail = ""
+            var failed = false
+            do {
+                try process.run()
+                let data = errors.fileHandleForReading.readDataToEndOfFile()
+                process.waitUntilExit()
+                detail = String(decoding: data, as: UTF8.self)
+                failed = process.terminationStatus != 0
+            } catch {
+                detail = error.localizedDescription
+                failed = true
+            }
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.busyMessage = nil
+                if failed {
+                    let lines = detail.split(separator: "\n").map(String.init)
+                        .filter { !$0.hasPrefix("  ") && !$0.hasPrefix("Traceback") }
+                    let tail = lines.suffix(2).joined(separator: " ").replacingOccurrences(of: "Error: ", with: "")
+                    self.lastError = "\(message.replacingOccurrences(of: "…", with: "")) didn't work"
+                        + (tail.isEmpty ? "." : ": \(tail)")
+                    log("Command failed: ownscribe \(args.joined(separator: " ")): \(detail.suffix(800))")
+                }
                 self.revision += 1
                 self.reload { [weak self] in
                     done?()
@@ -1271,6 +1322,7 @@ struct LibraryView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 4)
+        .background(.bar)  // rows scroll under it, not through it
     }
 
     /// Sidebar sections the user collapsed, one name per line.
@@ -1576,6 +1628,12 @@ struct MeetingDetailView: View {
                     if let message = model.busyMessage {
                         ProgressView().controlSize(.small)
                         Text(message).font(.caption).foregroundColor(.secondary)
+                    } else if let error = model.lastError {
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundColor(.orange)
+                        Text(error).font(.caption).foregroundColor(.secondary).lineLimit(2).textSelection(.enabled)
+                        Button { model.lastError = nil } label: { Image(systemName: "xmark") }
+                            .buttonStyle(.borderless)
+                            .help("Dismiss")
                     }
                 }
             }
