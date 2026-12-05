@@ -545,6 +545,16 @@ final class LiveCaptionsController: NSObject, NSWindowDelegate {
 
     private var panel: NSPanel?
     private let lock = NSLock()
+    /// Keep the panel dark whatever the app's appearance (Settings › About).
+    var keepDark = true { didSet { applyPanelAppearance() } }
+
+    private func applyPanelAppearance() {
+        guard let panel else { return }
+        panel.appearance = keepDark ? NSAppearance(named: .darkAqua) : nil
+        panel.backgroundColor = keepDark
+            ? NSColor(calibratedRed: 0.11, green: 0.11, blue: 0.12, alpha: 0.96)
+            : NSColor.windowBackgroundColor.withAlphaComponent(0.97)
+    }
     private var transcribers: [UInt8: LiveTranscriber] = [:]
 
     init(language: String, translateTo: String) {
@@ -582,8 +592,6 @@ final class LiveCaptionsController: NSObject, NSWindowDelegate {
             panel.titleVisibility = .hidden
             panel.titlebarAppearsTransparent = true
             panel.isMovableByWindowBackground = true
-            panel.appearance = NSAppearance(named: .darkAqua)
-            panel.backgroundColor = NSColor(calibratedRed: 0.11, green: 0.11, blue: 0.12, alpha: 0.96)
             panel.isFloatingPanel = true
             panel.level = .floating
             panel.hidesOnDeactivate = false
@@ -604,6 +612,7 @@ final class LiveCaptionsController: NSObject, NSWindowDelegate {
                 panel.setFrameOrigin(NSPoint(x: area.maxX - 440 - 40, y: area.maxY - 600 - 40))
             }
             self.panel = panel
+            applyPanelAppearance()
         }
         panel?.orderFrontRegardless()
         startIfNeeded()
@@ -1485,9 +1494,17 @@ struct LivePanelView: View {
     @State private var showOptions = false
     @State private var asking = false
     @FocusState private var boxFocused: Bool
+    @Environment(\.colorScheme) private var scheme
 
-    private static let meColor = Color(red: 0.5, green: 0.7, blue: 1)
-    private static let themColor = Color(red: 1, green: 0.72, blue: 0.42)
+    private var dark: Bool { scheme == .dark }
+    private var meColor: Color { dark ? Color(red: 0.5, green: 0.7, blue: 1) : Color(red: 0.04, green: 0.39, blue: 0.84) }
+    private var themColor: Color { dark ? Color(red: 1, green: 0.72, blue: 0.42) : Color(red: 0.71, green: 0.31, blue: 0.04) }
+    /// The panel's text: final lines, lines still being heard, translations, small print.
+    private var textColor: Color { dark ? Color(white: 0.96) : Color(white: 0.11) }
+    private var liveColor: Color { dark ? Color(white: 0.78) : Color(white: 0.4) }
+    private var subtleColor: Color { dark ? Color(white: 0.72) : Color(white: 0.36) }
+    /// A light wash over the panel: white on dark, black on light.
+    private func wash(_ amount: Double) -> Color { (dark ? Color.white : Color.black).opacity(amount * (dark ? 1 : 0.6)) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -1500,7 +1517,7 @@ struct LivePanelView: View {
             box
             LiveStatusBar(model: model)
         }
-        .foregroundColor(Color(white: 0.96))
+        .foregroundColor(textColor)
         .frame(minWidth: 360, minHeight: 360)
         .translationTask(model.downloadConfig) { session in
             do {
@@ -1598,12 +1615,12 @@ struct LivePanelView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
-        .background(Color.white.opacity(0.05))
+        .background(wash(0.05))
     }
 
     private func option(_ label: String, @ViewBuilder content: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(label).font(.caption).foregroundColor(Color(white: 0.85))
+            Text(label).font(.caption).foregroundColor(subtleColor)
             content().labelsHidden().pickerStyle(.menu).fixedSize()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1637,9 +1654,9 @@ struct LivePanelView: View {
             HStack(spacing: 5) {
                 Text(row.isMe ? model.meLabel : model.themLabel)
                     .font(.system(size: 12, weight: .bold))
-                    .foregroundColor(row.isMe ? Self.meColor : Self.themColor)
+                    .foregroundColor(row.isMe ? meColor : themColor)
                 if row.asked {
-                    Image(systemName: "person.wave.2.fill").font(.system(size: 10)).foregroundColor(Self.themColor)
+                    Image(systemName: "person.wave.2.fill").font(.system(size: 10)).foregroundColor(themColor)
                         .help("Asked of you")
                 }
             }
@@ -1648,13 +1665,13 @@ struct LivePanelView: View {
             Text(first)
                 .font(.system(size: textSize))
                 .lineSpacing(2)
-                .foregroundColor(row.live ? Color(white: 0.78) : Color(white: 0.96))
+                .foregroundColor(row.live ? liveColor : textColor)
                 .textSelection(.enabled)
             if let second {
                 Text(second)
                     .font(.system(size: textSize * 0.875))
                     .italic()
-                    .foregroundColor(Color(white: 0.72))
+                    .foregroundColor(subtleColor)
                     .textSelection(.enabled)
             }
         }
@@ -1687,7 +1704,7 @@ struct LivePanelView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
-        .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.07)))
+        .background(RoundedRectangle(cornerRadius: 10).fill(wash(0.07)))
         .padding(.horizontal, 14)
         .padding(.bottom, 10)
     }
@@ -1740,10 +1757,10 @@ struct LivePanelView: View {
             .font(.system(size: 13))
             .padding(.horizontal, 10)
             .padding(.vertical, 7)
-            .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.08)))
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.16)))
+            .background(RoundedRectangle(cornerRadius: 8).fill(wash(0.08)))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(wash(0.16)))
             .focused($boxFocused)
-            Text(footnote).font(.system(size: 11)).foregroundColor(Color(white: 0.66))
+            Text(footnote).font(.system(size: 11)).foregroundColor(subtleColor)
         }
         .padding(.horizontal, 14)
         .padding(.top, 10)
