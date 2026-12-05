@@ -48,10 +48,17 @@ final class SettingsModel: ObservableObject {
     @Published var liveListenAllCall = true
     @Published var liveRecall = true
     @Published var quickAskShortcut = true
+    @Published var quickSearchShortcut = true
+    @Published var draftShortcut = true
+    @Published var dictationShortcut = true
     @Published var briefAtCallStart = true
     @Published var weeklyDigest = true
-    @Published var useCalendar = true
+    @Published var useCalendar = false
     @Published var meetingReminders = true
+    @Published var appearance = "system"
+    @Published var menuBarTimer = false
+    @Published var quietMenuIcon = false
+    @Published var liveCaptionsDark = true
     @Published var projects: [ProjectRule] = []
     @Published var startDebounceSeconds = 10.0
     @Published var stopGraceSeconds = 30.0
@@ -67,6 +74,7 @@ final class SettingsModel: ObservableObject {
     @Published var theirLabel = "Them"
     @Published var splitThem = true
     @Published var rememberVoices = false
+    @Published var autoName = true
     /// Set by the app: confirms, then forgets every remembered voice.
     var forgetAllVoices: (() -> Void)?
     @Published var english = true
@@ -80,6 +88,7 @@ final class SettingsModel: ObservableObject {
     @Published var writeNotes = true
     @Published var includeTranscript = true
     @Published var titlesFromTranscript = true
+    @Published var skipShortCalls = true
     @Published var actionItems = true
     @Published var chapters = true
     @Published var followupEmail = true
@@ -108,10 +117,17 @@ final class SettingsModel: ObservableObject {
         liveListenAllCall = config.liveListenAllCall
         liveRecall = config.liveRecall
         quickAskShortcut = config.quickAskShortcut
+        quickSearchShortcut = config.quickSearchShortcut
+        draftShortcut = config.draftShortcut
+        dictationShortcut = config.dictationShortcut
         briefAtCallStart = config.briefAtCallStart
         weeklyDigest = config.weeklyDigest
         useCalendar = config.useCalendar
         meetingReminders = config.meetingReminders
+        appearance = config.appearance
+        menuBarTimer = config.menuBarTimer
+        quietMenuIcon = config.quietMenuIcon
+        liveCaptionsDark = config.liveCaptionsDark
         projects = ProjectsFile.load()
         startDebounceSeconds = config.startDebounceSeconds
         stopGraceSeconds = config.stopGraceSeconds
@@ -129,6 +145,7 @@ final class SettingsModel: ObservableObject {
         theirLabel = values["speakers.them"] as? String ?? "Them"
         splitThem = values["speakers.split_them"] as? Bool ?? true
         rememberVoices = values["speakers.remember_voices"] as? Bool ?? false
+        autoName = values["speakers.auto_name"] as? Bool ?? true
 
         var languages = values["transcription.languages"] as? [String] ?? []
         if languages.isEmpty, let single = values["transcription.language"] as? String, !single.isEmpty {
@@ -146,6 +163,7 @@ final class SettingsModel: ObservableObject {
         writeNotes = values["export.notes"] as? Bool ?? true
         includeTranscript = values["export.include_transcript"] as? Bool ?? true
         titlesFromTranscript = values["export.titles_from_transcript"] as? Bool ?? true
+        skipShortCalls = values["output.skip_short_calls"] as? Bool ?? true
         actionItems = values["export.action_items"] as? Bool ?? true
         chapters = values["export.chapters"] as? Bool ?? true
         followupEmail = values["export.followup_email"] as? Bool ?? true
@@ -227,6 +245,7 @@ final class SettingsModel: ObservableObject {
             "speakers.them": theirLabel.trimmingCharacters(in: .whitespaces).isEmpty ? "Them" : theirLabel,
             "speakers.split_them": splitThem,
             "speakers.remember_voices": rememberVoices,
+            "speakers.auto_name": autoName,
             "transcription.languages": codes,
             "transcription.translate_to": translateToEnglish ? "en" : "",
             // One language: fix it, so Whisper never guesses wrong. Several: detect per stretch.
@@ -239,6 +258,7 @@ final class SettingsModel: ObservableObject {
             "export.include_transcript": includeTranscript,
             "export.copy_to": copyTo,
             "export.titles_from_transcript": titlesFromTranscript,
+            "output.skip_short_calls": skipShortCalls,
             "export.action_items": actionItems,
             "export.chapters": chapters,
             "export.followup_email": followupEmail,
@@ -296,134 +316,60 @@ struct FolderRow: View {
 }
 
 // MARK: - Tabs
+//
+// Four tabs, as in the redesign: Recording, People & Language, Notes, About.
 
-struct GeneralTab: View {
-    @ObservedObject var model: SettingsModel
-
-    var body: some View {
-        Form {
-            Section {
-                Toggle("Write a summary", isOn: $model.createSummary)
-                Picker("Summary style", selection: $model.summaryTemplate) {
-                    Text("Automatic, from the meeting's name").tag("")
-                    Divider()
-                    ForEach(summaryTemplates, id: \.name) { Text($0.label).tag($0.name) }
-                    if !model.summaryTemplate.isEmpty,
-                       !summaryTemplates.contains(where: { $0.name == model.summaryTemplate }) {
-                        Text(model.summaryTemplate).tag(model.summaryTemplate)
-                    }
-                }
-                .disabled(!model.createSummary || !model.transcriptionLoaded)
-                Toggle("List action items (who, what, by when)", isOn: $model.actionItems)
-                    .disabled(!model.transcriptionLoaded)
-                Toggle("Split the meeting into chapters", isOn: $model.chapters)
-                    .disabled(!model.transcriptionLoaded)
-                Toggle("Draft a follow-up email", isOn: $model.followupEmail)
-                    .disabled(!model.createSummary || !model.transcriptionLoaded)
-            } header: {
-                Text("After each call")
-            } footer: {
-                Text("Written on this Mac by a local AI model (Qwen 3.6). The first call downloads it, about 21 GB; "
-                     + "nothing leaves the Mac. Automatic style uses one-on-one, stand-up, client or project "
-                     + "summaries when the meeting's name says so. The follow-up email is drafted from the summary, "
-                     + "and never sent by itself.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Section {
-                Toggle("Save the recording (keep the audio)", isOn: $model.saveRecording)
-            } footer: {
-                Text("Needed to play back from the transcript and to save audio clips. "
-                     + "When it's off, the audio is deleted once it's transcribed.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Section("Recording") {
-                Toggle("Record only the meeting app's audio, plus your mic", isOn: $model.captureAppAudioOnly)
-                Stepper(value: $model.startDebounceSeconds, in: 3...60, step: 1) {
-                    LabeledContent("Start once the app has used the mic for",
-                                   value: "\(Int(model.startDebounceSeconds)) seconds")
-                }
-                Stepper(value: $model.stopGraceSeconds, in: 10...300, step: 5) {
-                    LabeledContent("Stop once the mic has been released for",
-                                   value: "\(Int(model.stopGraceSeconds)) seconds")
-                }
-            }
-            Section {
-                Toggle("Name recordings after the meeting's window title", isOn: $model.useWindowTitles)
-                Toggle("Bookmark shortcut: \(bookmarkShortcutLabel)", isOn: $model.bookmarkShortcut)
-                Toggle("Show what happened last time in a meeting with the same name", isOn: $model.briefAtCallStart)
-                if #available(macOS 26, *) {
-                    Toggle("Show the caption strip when a recording starts", isOn: $model.liveCaptions)
-                    Picker("Live captions language", selection: $model.liveLanguage) {
-                        ForEach(liveLanguages, id: \.id) { Text($0.name).tag($0.id) }
-                    }
-                    Picker("Translate live captions to", selection: $model.liveTranslateTo) {
-                        Text("Don't translate").tag("")
-                        ForEach(liveLanguages, id: \.id) { Text($0.name).tag(liveLanguageCode($0.id)) }
-                    }
-                    Toggle("Listen for questions for you all through the call", isOn: $model.liveListenAllCall)
-                    Toggle("Show earlier meetings about what's being discussed", isOn: $model.liveRecall)
-                }
-            } header: {
-                Text("During a call")
-            } footer: {
-                Text("Teams names its meeting window after the meeting, so notes get the real meeting name. "
-                     + "The shortcut marks the moment as important; it works in any app while a call is recorded. "
-                     + "Listening all through the call captions it on this Mac even when the live page is closed, "
-                     + "so questions for you are pinned (with a notification) and you can catch up on time away. "
-                     + "Last time's decisions, open questions and to-dos come from the previous meeting of that name.")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-            }
-            Section {
-                Toggle("Use my calendar", isOn: $model.useCalendar)
-                Toggle("Before a meeting I've had before, show what happened last time", isOn: $model.meetingReminders)
-                    .disabled(!model.useCalendar)
-            } header: {
-                Text("Calendar")
-            } footer: {
-                Text("Reads the Calendar app on this Mac (add your work account in System Settings → Internet "
-                     + "Accounts to include Outlook and Teams meetings). Recordings get the meeting's name when the "
-                     + "window doesn't show it, the people invited are offered when you name voices, and the Today "
-                     + "page lists today's meetings. Nothing leaves your Mac.")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-            }
-            Section {
-                Toggle("Ask My Meetings shortcut: \(quickAskShortcutLabel)", isOn: $model.quickAskShortcut)
-                Toggle("Weekly digest on Friday afternoon", isOn: $model.weeklyDigest)
-            } header: {
-                Text("Across meetings")
-            } footer: {
-                Text("The shortcut opens Ask My Meetings from any app. The digest sums up the week: meetings, "
-                     + "decisions, open questions and action items. It's saved in the Digests folder next to your "
-                     + "meetings, with highlights from the local model when summaries are on.")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-            }
-            Section("Notifications") {
-                Toggle("Show notifications", isOn: $model.notifications)
-            }
-        }
-        .formStyle(.grouped)
-    }
+private func footnote(_ text: String) -> some View {
+    Text(text).font(.caption).foregroundStyle(.secondary)
 }
 
-struct AppsTab: View {
+struct RecordingTab: View {
     @ObservedObject var model: SettingsModel
+    @State private var showMore = false
 
     var body: some View {
         Form {
+            Section {
+                Toggle(isOn: $model.createSummary) {
+                    Text("Create summary")
+                    Text("Key points, decisions and action items, written on this Mac.")
+                }
+                if model.createSummary {
+                    Picker("Summary style", selection: $model.summaryTemplate) {
+                        Text("Automatic, from the meeting's name").tag("")
+                        Divider()
+                        ForEach(summaryTemplates, id: \.name) { Text($0.label).tag($0.name) }
+                        if !model.summaryTemplate.isEmpty,
+                           !summaryTemplates.contains(where: { $0.name == model.summaryTemplate }) {
+                            Text(model.summaryTemplate).tag(model.summaryTemplate)
+                        }
+                    }
+                    .disabled(!model.transcriptionLoaded)
+                    Toggle("List action items (who, what, by when)", isOn: $model.actionItems)
+                        .disabled(!model.transcriptionLoaded)
+                    Toggle("Split the meeting into chapters", isOn: $model.chapters)
+                        .disabled(!model.transcriptionLoaded)
+                    Toggle("Draft a follow-up email", isOn: $model.followupEmail)
+                        .disabled(!model.transcriptionLoaded)
+                }
+                Toggle(isOn: $model.saveRecording) {
+                    Text("Keep audio")
+                    Text("Otherwise audio is deleted once it's transcribed.")
+                }
+            } header: {
+                Text("For each call")
+            } footer: {
+                footnote("Written by a local AI model (Qwen 3.6); the first call downloads it, about 21 GB. "
+                         + "Nothing leaves the Mac. The follow-up email is a draft and is never sent by itself.")
+            }
+
             Section {
                 ForEach($model.meetingApps) { $entry in
                     HStack {
                         Toggle(isOn: $entry.app.enabled) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(entry.app.name)
-                                Text(entry.app.bundlePrefixes.joined(separator: ", "))
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
+                            Text(entry.app.name)
+                            if entry.app.name == "Browsers" {
+                                Text("Any website that uses the mic, such as Google Meet.")
                             }
                         }
                         if !entry.isBuiltIn {
@@ -438,35 +384,130 @@ struct AppsTab: View {
                         }
                     }
                 }
+                AddAppRow(model: model)
             } header: {
-                Text("Start recording when one of these apps uses the microphone")
-            } footer: {
-                Text("Browsers start a recording for any website that uses the mic, such as Google Meet.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                Text("Record when these apps use the microphone")
             }
+
             Section {
-                TextField("Name", text: $model.newAppName, prompt: Text("e.g. GoTo Meeting"))
-                TextField("Bundle ID", text: $model.newAppBundleID, prompt: Text("e.g. com.logmein.GoToMeeting"))
-                Button("Add App") {
-                    model.addNewApp()
+                if #available(macOS 26, *) {
+                    Toggle(isOn: $model.liveCaptions) {
+                        Text("Show Live Captions when a recording starts")
+                        Text("Captions, notes and questions about the call, on this Mac.")
+                    }
                 }
-                .disabled(!model.canAddNewApp)
+                Toggle(isOn: $model.bookmarkShortcut) {
+                    LabeledContent("Bookmark shortcut", value: bookmarkShortcutLabel)
+                }
+                Toggle(isOn: $model.menuBarTimer) {
+                    Text("Show the call's time in the menu bar")
+                    Text("Off, the menu bar shows only the red microphone. The menu bar appears when you share your whole screen.")
+                }
+                Toggle(isOn: $model.quietMenuIcon) {
+                    Text("Keep the menu bar icon plain while recording")
+                    Text("A quieter menu bar: the usual microphone instead of the red one. macOS still shows "
+                         + "its own microphone indicator while the mic is in use.")
+                }
+                Toggle("Show a notification when a call is done", isOn: $model.notifications)
+                DisclosureGroup("More: record only the app's audio, start and stop delays", isExpanded: $showMore) {
+                    Toggle("Record only the meeting app's audio, plus your mic", isOn: $model.captureAppAudioOnly)
+                    Stepper(value: $model.startDebounceSeconds, in: 3...60, step: 1) {
+                        LabeledContent("Start once the app has used the mic for",
+                                       value: "\(Int(model.startDebounceSeconds)) s")
+                    }
+                    Stepper(value: $model.stopGraceSeconds, in: 10...300, step: 5) {
+                        LabeledContent("Stop once the mic has been released for",
+                                       value: "\(Int(model.stopGraceSeconds)) s")
+                    }
+                    if #available(macOS 26, *) {
+                        Toggle("Listen for questions for you all through the call", isOn: $model.liveListenAllCall)
+                        Toggle("Show earlier meetings about what's being discussed", isOn: $model.liveRecall)
+                    }
+                }
             } header: {
-                Text("Add another app")
+                Text("During a call")
             } footer: {
-                Text("Find an app's bundle ID in Terminal: osascript -e 'id of app \"AppName\"'")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .textSelection(.enabled)
+                footnote("The caption language and translation are chosen in the Live Captions panel's options.")
+            }
+
+            Section {
+                Toggle("Use my calendar", isOn: $model.useCalendar)
+                Toggle("Before a meeting I've had before, show a brief", isOn: $model.meetingReminders)
+                    .disabled(!model.useCalendar)
+                Toggle("Show what happened last time when a call starts", isOn: $model.briefAtCallStart)
+                Toggle("Weekly digest on Friday afternoon", isOn: $model.weeklyDigest)
+            } header: {
+                Text("Before and after calls")
+            } footer: {
+                footnote("Off by default. Reads Apple's Calendar app on this Mac (it asks for full calendar access) "
+                         + "for meeting names, who was invited and the Today page. Outlook meetings only show there if "
+                         + "your work account is added in System Settings › Internet Accounts. Nothing leaves your Mac.")
+            }
+
+            Section {
+                Toggle(isOn: $model.quickSearchShortcut) {
+                    LabeledContent("Search my meetings", value: quickSearchShortcutLabel)
+                    Text("Find where something was said, or type a command like “record”.")
+                }
+                Toggle(isOn: $model.quickAskShortcut) {
+                    LabeledContent("Ask my meetings", value: quickAskShortcutLabel)
+                }
+                Toggle(isOn: $model.draftShortcut) {
+                    LabeledContent("Draft a reply", value: draftShortcutLabel)
+                    Text("Select a message in Outlook or Teams first. Also rewrites, shortens or fixes your own text.")
+                }
+                if #available(macOS 26, *) {
+                    Toggle(isOn: $model.dictationShortcut) {
+                        LabeledContent("Dictation", value: "hold " + dictationShortcutLabel)
+                        Text("Hold, speak, let go: the words are typed where your cursor is. Tap once to keep listening. "
+                             + "Hold \(polishShortcutLabel) instead to have it tidied up first (filler words, "
+                             + "punctuation, paragraphs). Say “new line”, “new paragraph”, “comma” or “period” as you go.")
+                    }
+                }
+                PastePermissionRow()
+            } header: {
+                Text("Shortcuts in any app")
+            } footer: {
+                footnote("Everything runs on this Mac: dictation uses macOS's on-device speech model, drafts use the "
+                         + "local model. Nothing is sent anywhere.")
             }
         }
         .formStyle(.grouped)
     }
 }
 
-struct TranscriptionTab: View {
+/// "Add App…" opens two fields: the app's name and its bundle ID.
+struct AddAppRow: View {
     @ObservedObject var model: SettingsModel
+    @State private var adding = false
+
+    var body: some View {
+        if adding {
+            TextField("Name", text: $model.newAppName, prompt: Text("e.g. GoTo Meeting"))
+            TextField("Bundle ID", text: $model.newAppBundleID, prompt: Text("e.g. com.logmein.GoToMeeting"))
+            HStack {
+                footnote("Find it in Terminal: osascript -e 'id of app \"AppName\"'").textSelection(.enabled)
+                Spacer()
+                Button("Cancel") { adding = false }
+                Button("Add") {
+                    model.addNewApp()
+                    adding = false
+                }
+                .disabled(!model.canAddNewApp)
+            }
+        } else {
+            HStack {
+                Spacer()
+                Button("Add App…") { adding = true }
+            }
+        }
+    }
+}
+
+/// Shown while ownscribe's settings are read, or if they couldn't be.
+struct TranscriptionGate<Content: View>: View {
+    @ObservedObject var model: SettingsModel
+    @ViewBuilder var content: () -> Content
 
     var body: some View {
         if let error = model.transcriptionError {
@@ -480,40 +521,65 @@ struct TranscriptionTab: View {
         } else if !model.transcriptionLoaded {
             ProgressView("Loading…").frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
+            content()
+        }
+    }
+}
+
+struct PeopleLanguageTab: View {
+    @ObservedObject var model: SettingsModel
+
+    var body: some View {
+        TranscriptionGate(model: model) {
             Form {
-                Section("Speaker labels") {
+                Section("You") {
                     TextField("Your name", text: $model.myName, prompt: Text(model.myNamePlaceholder))
-                    TextField("Everyone else", text: $model.theirLabel, prompt: Text("Them"))
                 }
                 Section {
-                    Toggle("Tell the other people apart by voice", isOn: $model.splitThem)
-                    Toggle("Remember voices I name", isOn: $model.rememberVoices)
-                        .disabled(!model.splitThem)
-                    Button("Forget All Remembered Voices…") { model.forgetAllVoices?() }
+                    Toggle(isOn: $model.splitThem) {
+                        Text("Tell voices apart")
+                        Text("Labels them Speaker 1, Speaker 2… to name after the call.")
+                    }
+                    Toggle(isOn: $model.rememberVoices) {
+                        Text("Remember voices I name")
+                        Text("Keeps a voiceprint on this Mac and labels them next time.")
+                    }
+                    .disabled(!model.splitThem)
+                    Toggle(isOn: $model.autoName) {
+                        Text("Name voices from the conversation")
+                        Text("When someone is called by name and answers, more than once (“hey Mike…”). "
+                             + "Once only, it's a suggestion. You can undo it in Name Speakers.")
+                    }
+                    .disabled(!model.splitThem)
+                    TextField("Label for everyone else", text: $model.theirLabel, prompt: Text("Them"))
+                        .disabled(model.splitThem)
+                    HStack {
+                        Text("Remembered voices")
+                        Spacer()
+                        Button("Forget All…") { model.forgetAllVoices?() }
+                    }
                 } header: {
                     Text("Other people on the call")
                 } footer: {
-                    Text("Voices are labeled Speaker 1, Speaker 2… and you can name them after the call "
-                         + "(Name Speakers… in the menu). With Remember voices on, TeamsWatcher keeps a "
-                         + "voiceprint of each person you name, only on this Mac, and labels them in later "
-                         + "calls. Voiceprints are biometric data: tell people, and follow your company's rules.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    footnote("Voiceprints are biometric data and stay on this Mac. Tell people, and follow your "
+                             + "company's rules.")
                 }
                 Section {
                     Toggle("English", isOn: $model.english)
                     Toggle("Spanish", isOn: $model.spanish)
-                    TextField("Other languages", text: $model.otherLanguages, prompt: Text("codes, e.g. pt, fr"))
-                    Toggle("Add an English translation under lines in other languages", isOn: $model.translateToEnglish)
+                    TextField("Others", text: $model.otherLanguages, prompt: Text("codes, e.g. pt, fr"))
+                    Toggle("Add an English translation under other languages", isOn: $model.translateToEnglish)
                 } header: {
-                    Text("Languages spoken in your calls")
+                    Text("Languages spoken")
                 } footer: {
-                    Text(model.languagesFooter)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    footnote(model.languagesFooter)
                 }
-                Section("Accuracy") {
-                    Picker("Whisper model", selection: $model.model) {
+                Section("Spell these correctly") {
+                    TextField("Names and terms", text: $model.vocabulary,
+                              prompt: Text("Product, system and client names"), axis: .vertical)
+                        .lineLimit(3...6)
+                    TextField("Key terms", text: $model.hotwords, prompt: Text("comma-separated"))
+                    Picker("Accuracy", selection: $model.model) {
                         ForEach(knownWhisperModels) { option in
                             Text(option.label).tag(option.tag)
                         }
@@ -521,17 +587,6 @@ struct TranscriptionTab: View {
                             Text(model.model).tag(model.model)
                         }
                     }
-                }
-                Section {
-                    TextField("Vocabulary", text: $model.vocabulary, axis: .vertical)
-                        .lineLimit(3...6)
-                    TextField("Key terms", text: $model.hotwords, prompt: Text("comma-separated"))
-                } header: {
-                    Text("Vocabulary hints")
-                } footer: {
-                    Text("Names and terms to spell correctly, such as product, system and client names.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
                 }
             }
             .formStyle(.grouped)
@@ -541,28 +596,28 @@ struct TranscriptionTab: View {
 
 struct NotesTab: View {
     @ObservedObject var model: SettingsModel
+    var tidy: () -> Void
+    var backfill: BackfillRunner?
 
     var body: some View {
-        if !model.transcriptionLoaded {
-            ProgressView("Loading…").frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else {
+        TranscriptionGate(model: model) {
             Form {
                 Section {
-                    FolderRow(title: "Recordings folder", path: $model.outputDir)
-                    Toggle("Title recordings from what was said", isOn: $model.titlesFromTranscript)
+                    FolderRow(title: "Folder", path: $model.outputDir)
+                    Toggle("Name recordings after the meeting's window title", isOn: $model.useWindowTitles)
+                    Toggle("Otherwise title them from what was said", isOn: $model.titlesFromTranscript)
+                    Toggle(isOn: $model.skipShortCalls) {
+                        Text("Skip calls under 2 minutes with almost nothing said")
+                        Text("A Teams join that never became a call goes to the Trash instead of your list.")
+                    }
                 } header: {
-                    Text("Where recordings are saved")
+                    Text("Recordings")
                 } footer: {
-                    Text("Recordings are grouped by year and month, one folder each, like "
-                         + "2026 › 2026-10 October › 2026-10-19 Mon 14.05 – Spec handoff, with Notes.md, "
-                         + "Transcript.md and Summary.md inside. The title is the meeting's name from Teams; "
-                         + "without one, the local model writes a title from what was said (once it's downloaded).")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    footnote("2026 › 2026-10 October › 2026-10-19 Mon 14.05 – Spec handoff")
                 }
                 Section("Notes file") {
                     Toggle("Write a notes file in each recording's folder", isOn: $model.writeNotes)
-                    Toggle("Include the transcript in the notes file", isOn: $model.includeTranscript)
+                    Toggle("Include the transcript", isOn: $model.includeTranscript)
                         .disabled(!model.writeNotes)
                     Picker("Also copy notes to", selection: $model.copyMode) {
                         Text("Nowhere").tag(CopyMode.none)
@@ -573,10 +628,17 @@ struct NotesTab: View {
                     if model.copyMode == .folder {
                         FolderRow(title: "Copy to", path: $model.copyFolder)
                     }
-                    if model.copyMode == .oneDrive {
-                        Text("OneDrive syncs these notes to your company's cloud storage.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                }
+                ProjectsSection(model: model)
+                if let backfill { BackfillSection(runner: backfill) }
+                Section("Older recordings") {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Tidy the recordings folder")
+                            footnote("Moves older recordings into year and month folders. You see every change first.")
+                        }
+                        Spacer()
+                        Button("Tidy…", action: tidy)
                     }
                 }
             }
@@ -585,34 +647,80 @@ struct NotesTab: View {
     }
 }
 
-struct AdvancedTab: View {
+struct AboutTab: View {
+    @ObservedObject var model: SettingsModel
+    var checkForUpdates: () -> Void
+    var openLogs: () -> Void
+    var logAudioProcesses: () -> Void
     var openTeamsWatcherFile: () -> Void
     var openTranscriptionFile: () -> Void
     var reload: () -> Void
-    @State private var showFiles = false
+
+    private var version: String {
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
+    }
+
+    private var lastChecked: String {
+        guard let date = UserDefaults.standard.object(forKey: "lastUpdateCheck") as? Date else { return "Not checked yet." }
+        let when = Calendar.current.isDateInToday(date) ? "today"
+            : DateFormatter.localizedString(from: date, dateStyle: .medium, timeStyle: .none)
+        return "Checked \(when). Checks weekly on its own."
+    }
 
     var body: some View {
         Form {
             Section {
-                Button("Open Logs") {
-                    NSWorkspace.shared.open(URL(fileURLWithPath: logDirectory, isDirectory: true))
+                Picker("Appearance", selection: $model.appearance) {
+                    Text("System").tag("system")
+                    Text("Light").tag("light")
+                    Text("Dark").tag("dark")
+                }
+                .pickerStyle(.segmented)
+                if #available(macOS 26, *) {
+                    Toggle(isOn: $model.liveCaptionsDark) {
+                        Text("Keep Live Captions dark")
+                        Text("Easier to read over a meeting. Off, the panel follows the appearance above.")
+                    }
                 }
             } header: {
-                Text("Troubleshooting")
+                Text("Appearance")
             } footer: {
-                Text("Every setting is in this window; you don't need to edit any files. "
-                     + "If something goes wrong, the logs show what happened.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                footnote("System follows your Mac's Light or Dark Mode.")
             }
-            Section {
-                DisclosureGroup("Settings files", isExpanded: $showFiles) {
-                    Button("Open TeamsWatcher settings file", action: openTeamsWatcherFile)
-                    Button("Open transcription settings file", action: openTranscriptionFile)
-                    Button("Reload settings files", action: reload)
-                    Text("Only for support. After editing a file by hand, choose Reload.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+            Section("TeamsWatcher \(version)") {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Updates")
+                        footnote(lastChecked)
+                    }
+                    Spacer()
+                    Button("Check Now", action: checkForUpdates)
+                }
+                HStack {
+                    Text("Welcome tour")
+                    Spacer()
+                    Button("Show Again") { NotificationCenter.default.post(name: .twShowWelcome, object: nil) }
+                }
+            }
+            Section("Troubleshooting") {
+                HStack {
+                    Text("Logs")
+                    Spacer()
+                    Button("Open Logs", action: openLogs)
+                    Button("Log Audio Processes", action: logAudioProcesses)
+                }
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Settings files")
+                        footnote("For settings not shown here. Reload after editing by hand.")
+                    }
+                    Spacer()
+                    Menu("Open…") {
+                        Button("TeamsWatcher Settings File", action: openTeamsWatcherFile)
+                        Button("Transcription Settings File", action: openTranscriptionFile)
+                    }
+                    .fixedSize()
+                    Button("Reload", action: reload)
                 }
             }
         }
@@ -622,6 +730,19 @@ struct AdvancedTab: View {
 
 // MARK: - Window content
 
+enum SettingsPage: String, CaseIterable, Identifiable {
+    case recording = "Recording", people = "People & Language", notes = "Notes", about = "About"
+    var id: String { rawValue }
+    var symbol: String {
+        switch self {
+        case .recording: return "record.circle"
+        case .people: return "person.wave.2"
+        case .notes: return "doc.text"
+        case .about: return "info.circle"
+        }
+    }
+}
+
 struct SettingsView: View {
     @ObservedObject var model: SettingsModel
     var onSave: () -> Void
@@ -629,22 +750,56 @@ struct SettingsView: View {
     var openTeamsWatcherFile: () -> Void
     var openTranscriptionFile: () -> Void
     var reload: () -> Void
+    var tidy: () -> Void = {}
+    var checkForUpdates: () -> Void = {}
+    var openLogs: () -> Void = {}
+    var logAudioProcesses: () -> Void = {}
+    var backfill: BackfillRunner? = nil
+    @AppStorage("settingsPage") private var page: SettingsPage = .recording
 
     var body: some View {
         VStack(spacing: 0) {
-            TabView {
-                GeneralTab(model: model).tabItem { Text("General") }
-                AppsTab(model: model).tabItem { Text("Meeting Apps") }
-                ProjectsTab(model: model).tabItem { Text("Projects") }
-                TranscriptionTab(model: model).tabItem { Text("Transcription") }
-                NotesTab(model: model).tabItem { Text("Notes") }
-                AdvancedTab(openTeamsWatcherFile: openTeamsWatcherFile,
-                            openTranscriptionFile: openTranscriptionFile,
-                            reload: reload)
-                    .tabItem { Text("Troubleshooting") }
+            HStack(spacing: 4) {
+                ForEach(SettingsPage.allCases) { item in
+                    Button {
+                        page = item
+                    } label: {
+                        VStack(spacing: 3) {
+                            Image(systemName: item.symbol).font(.system(size: 18)).frame(height: 20)
+                            Text(item.rawValue).font(.system(size: 11))
+                        }
+                        .frame(minWidth: 76)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .foregroundColor(page == item ? .accentColor : .secondary)
+                        .background(RoundedRectangle(cornerRadius: 7)
+                            .fill(page == item ? Color.accentColor.opacity(0.12) : Color.clear))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(page == item ? [.isSelected] : [])
+                }
             }
-            .padding([.top, .horizontal])
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity)
+            .background(.bar)
+            Divider()
 
+            Group {
+                switch page {
+                case .recording: RecordingTab(model: model)
+                case .people: PeopleLanguageTab(model: model)
+                case .notes: NotesTab(model: model, tidy: tidy, backfill: backfill)
+                case .about:
+                    AboutTab(model: model, checkForUpdates: checkForUpdates, openLogs: openLogs,
+                             logAudioProcesses: logAudioProcesses,
+                             openTeamsWatcherFile: openTeamsWatcherFile,
+                             openTranscriptionFile: openTranscriptionFile, reload: reload)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            Divider()
             HStack {
                 if let error = model.saveError {
                     Label(error, systemImage: "exclamationmark.triangle.fill")
@@ -660,17 +815,17 @@ struct SettingsView: View {
                     .keyboardShortcut(.defaultAction)
                     .disabled(model.saving)
             }
-            .padding()
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
         }
-        .frame(width: 640, height: 640)
+        .frame(width: 680, height: 700)
     }
 }
 
-struct ProjectsTab: View {
+struct ProjectsSection: View {
     @ObservedObject var model: SettingsModel
 
     var body: some View {
-        Form {
             Section {
                 if model.projects.isEmpty {
                     Text("No projects yet.").foregroundColor(.secondary)
@@ -701,7 +856,303 @@ struct ProjectsTab: View {
                     .font(.caption)
                     .foregroundColor(.secondary)
             }
+    }
+}
+
+// MARK: - Catching up older meetings
+
+/// Runs `ownscribe backfill` in the background: writes the summaries, action items and
+/// chapters older meetings don't have yet, newest first. Pauses while a call is recorded
+/// or processed (both need the summary model), then carries on.
+final class BackfillRunner: ObservableObject {
+    struct Plan: Equatable {
+        var meetings = 0, summaries = 0, actions = 0, chapters = 0, topics = 0, steps = 0
+    }
+
+    @Published var plan: Plan?
+    @Published var running = false
+    /// Waiting for a call to finish before carrying on.
+    @Published var waitingForCall = false
+    @Published var position = 0
+    @Published var total = 0
+    @Published var current = ""
+    @Published var done = 0
+    @Published var failed = 0
+    @Published var message: String?
+
+    var ownscribePath = ""
+    /// Which steps to do (from Settings: summary, action items, chapters).
+    var steps: (summaries: Bool, actions: Bool, chapters: Bool) = (true, true, true)
+    /// Whether a call is being recorded or processed right now.
+    var callBusy: () -> Bool = { false }
+    /// Something was written: the window and menu should reload.
+    var onProgress: (() -> Void)?
+    var onFinished: ((_ done: Int, _ failed: Int) -> Void)?
+
+    private var process: Process?
+    private var buffer = Data()
+    private var stoppedByUser = false
+    private var lastReload = Date.distantPast
+
+    private var flags: [String] {
+        [steps.summaries ? "--summaries" : "--no-summaries",
+         steps.actions ? "--actions" : "--no-actions",
+         steps.chapters ? "--chapters" : "--no-chapters"]
+    }
+
+    /// Counts what's missing (quick; no model).
+    func refreshPlan() {
+        guard !running else { return }
+        let path = ownscribePath, args = ["backfill", "--plan", "--json"] + flags
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let output = Self.runQuietly(path, args)
+            let event = output.split(separator: "\n").lazy
+                .compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
+                .first { $0["event"] as? String == "plan" }
+            DispatchQueue.main.async {
+                guard let self, let event else { return }
+                self.plan = Self.plan(from: event)
+            }
         }
-        .formStyle(.grouped)
+    }
+
+    func start() {
+        guard !running, FileManager.default.isExecutableFile(atPath: ownscribePath) else { return }
+        message = nil
+        if callBusy() {
+            waitingForCall = true
+            message = "Starts once the current call is processed."
+            return
+        }
+        waitingForCall = false
+        stoppedByUser = false
+        done = 0
+        failed = 0
+        position = 0
+        current = "Loading the summary model…"
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: ownscribePath)
+        process.arguments = ["backfill", "--json"] + flags
+        var env = ProcessInfo.processInfo.environment
+        env["PATH"] = shellPath
+        process.environment = env
+        let out = Pipe()
+        process.standardOutput = out
+        let err = Pipe()
+        process.standardError = err
+        process.standardInput = FileHandle.nullDevice
+        buffer = Data()
+        out.fileHandleForReading.readabilityHandler = { [weak self] handle in
+            let data = handle.availableData
+            guard !data.isEmpty else { return }
+            DispatchQueue.main.async { self?.consume(data) }
+        }
+        process.terminationHandler = { [weak self] proc in
+            let errorText = String(data: err.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+            DispatchQueue.main.async { self?.ended(status: proc.terminationStatus, errorText: errorText) }
+        }
+        do {
+            try process.run()
+        } catch {
+            message = "Couldn't start ownscribe: \(error.localizedDescription)"
+            return
+        }
+        self.process = process
+        running = true
+        log("Catching up older meetings")
+    }
+
+    /// Stops after asking ownscribe to; what's finished so far is kept.
+    func stop() {
+        stoppedByUser = true
+        waitingForCall = false
+        process?.interrupt()
+    }
+
+    /// A call started: stop for now and carry on once it's processed.
+    func pauseForCall() {
+        guard running else { return }
+        waitingForCall = true
+        process?.interrupt()
+        log("Catching up paused for a call")
+    }
+
+    /// The call is processed: carry on where it left off.
+    func resumeAfterCall() {
+        guard waitingForCall, !running, !callBusy() else { return }
+        start()
+    }
+
+    private func consume(_ data: Data) {
+        buffer.append(data)
+        while let newline = buffer.firstIndex(of: 0x0A) {
+            let line = buffer[buffer.startIndex..<newline]
+            buffer.removeSubrange(buffer.startIndex...newline)
+            guard let event = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any],
+                  let kind = event["event"] as? String else { continue }
+            switch kind {
+            case "plan":
+                plan = Self.plan(from: event)
+                total = plan?.steps ?? 0
+            case "step":
+                position = event["position"] as? Int ?? position
+                total = event["total"] as? Int ?? total
+                current = "\(Self.stepLabel(event["step"] as? String)) · \(event["title"] as? String ?? "")"
+            case "done":
+                done += 1
+                // Reload the window now and then, so new summaries show up as they're written; at once
+                // after a rename, so the window never holds a folder that's gone.
+                if event["step"] as? String == "topic" || Date().timeIntervalSince(lastReload) > 20 {
+                    lastReload = Date()
+                    onProgress?()
+                }
+            case "failed":
+                failed += 1
+                log("Catching up: \(event["step"] as? String ?? "") failed for \(event["title"] as? String ?? ""): "
+                    + "\(event["error"] as? String ?? "")")
+            default:
+                break
+            }
+        }
+    }
+
+    private func ended(status: Int32, errorText: String) {
+        process?.standardOutput.flatMap { $0 as? Pipe }?.fileHandleForReading.readabilityHandler = nil
+        process = nil
+        running = false
+        current = ""
+        onProgress?()
+        if waitingForCall {
+            message = "Paused for your call. It carries on once the call is processed."
+        } else if stoppedByUser {
+            message = "Stopped. \(done) done; Review Older Meetings carries on from here."
+        } else if status == 0 || failed > 0 {
+            message = failed > 0 ? "Done, but \(failed) couldn't be written. Run it again to retry them."
+                                 : "All caught up."
+            onFinished?(done, failed)
+        } else {
+            let detail = errorText.trimmingCharacters(in: .whitespacesAndNewlines)
+            message = detail.isEmpty ? "ownscribe stopped (status \(status))." : detail.replacingOccurrences(of: "Error: ", with: "")
+            log("Catching up stopped: \(detail)")
+        }
+        refreshPlan()
+    }
+
+    private static func plan(from event: [String: Any]) -> Plan {
+        Plan(meetings: event["meetings"] as? Int ?? 0, summaries: event["summary"] as? Int ?? 0,
+             actions: event["actions"] as? Int ?? 0, chapters: event["chapters"] as? Int ?? 0,
+             topics: event["topic"] as? Int ?? 0, steps: event["steps"] as? Int ?? 0)
+    }
+
+    static func stepLabel(_ step: String?) -> String {
+        switch step {
+        case "summary": return "Summary"
+        case "actions": return "Action items"
+        case "topic": return "Title"
+        default: return "Chapters"
+        }
+    }
+
+    private static func runQuietly(_ path: String, _ args: [String]) -> String {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: path)
+        process.arguments = args
+        var env = ProcessInfo.processInfo.environment
+        env["PATH"] = shellPath
+        process.environment = env
+        let out = Pipe()
+        process.standardOutput = out
+        process.standardError = FileHandle.nullDevice
+        guard (try? process.run()) != nil else { return "" }
+        let data = out.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        return String(data: data, encoding: .utf8) ?? ""
+    }
+}
+
+/// Settings › Notes: what older meetings are missing, and the button that fills it in.
+struct BackfillSection: View {
+    @ObservedObject var runner: BackfillRunner
+
+    var body: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Review older meetings")
+                        footnote(summaryLine)
+                    }
+                    Spacer()
+                    if runner.running {
+                        Button("Stop") { runner.stop() }
+                    } else if runner.waitingForCall {
+                        Button("Cancel") { runner.stop(); runner.waitingForCall = false; runner.message = nil }
+                    } else {
+                        Button("Review Older Meetings") { runner.start() }
+                            .disabled((runner.plan?.steps ?? 1) == 0)
+                    }
+                }
+                if runner.running {
+                    ProgressView(value: Double(runner.position), total: Double(max(runner.total, 1)))
+                    HStack {
+                        Text(runner.current).lineLimit(1).truncationMode(.middle)
+                        Spacer()
+                        if runner.total > 0 { Text("\(runner.position) of \(runner.total)").monospacedDigit() }
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                }
+                if let message = runner.message {
+                    footnote(message)
+                }
+            }
+        } header: {
+            Text("Older meetings")
+        } footer: {
+            footnote("Writes what's missing with the local model, newest meetings first, so Decisions, People, "
+                     + "Topics, briefs and Ask can use them. It runs in the background (about a minute per meeting) "
+                     + "and pauses during calls. Stop any time; it carries on from there next time. Meetings that "
+                     + "only have a generic name, like \"Microsoft Teams call\", get a title from their summary, and a "
+                     + "name many meetings share gets the topic added: \"Teams NRC · Label printing fix\".")
+        }
+        .onAppear { runner.refreshPlan() }
+    }
+
+    private var summaryLine: String {
+        guard let plan = runner.plan else { return "Checking your meetings…" }
+        guard plan.steps > 0 else { return "Every meeting has its summary, action items and chapters." }
+        var parts: [String] = []
+        if plan.summaries > 0 { parts.append("\(plan.summaries) without a summary") }
+        if plan.actions > 0 { parts.append("\(plan.actions) without action items") }
+        if plan.chapters > 0 { parts.append("\(plan.chapters) without chapters") }
+        if plan.topics > 0 { parts.append("\(plan.topics) titles to make specific") }
+        return "\(plan.meetings) meetings to review: " + parts.joined(separator: ", ") + "."
+    }
+}
+
+
+/// Whether TeamsWatcher may read the selected text and paste for you (Accessibility).
+/// Without it, ⌃⇧W uses what you copied and dictation leaves the words on the clipboard.
+struct PastePermissionRow: View {
+    @State private var trusted = AXIsProcessTrusted()
+    private let timer = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
+
+    var body: some View {
+        LabeledContent {
+            if trusted {
+                Label("Allowed", systemImage: "checkmark.circle.fill").foregroundColor(.green)
+            } else {
+                Button("Allow…") {
+                    let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+                    _ = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
+                }
+            }
+        } label: {
+            Text("Read the selection and paste for you")
+            Text(trusted ? "⌃⇧W picks up the selected text and dictation types into the app you're in."
+                 : "Optional. Without it, copy the message (⌘C) before ⌃⇧W, and dictated words are left on the "
+                 + "clipboard for ⌘V. Asks for Accessibility in System Settings › Privacy & Security.")
+        }
+        .onReceive(timer) { _ in trusted = AXIsProcessTrusted() }
     }
 }

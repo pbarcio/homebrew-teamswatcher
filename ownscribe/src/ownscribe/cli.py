@@ -305,8 +305,9 @@ def templates_cmd(ctx: click.Context, as_json: bool) -> None:
 
 @cli.command("followup")
 @click.argument("folder", type=click.Path(exists=True, file_okay=False))
-@click.option("--style", type=click.Choice(["default", "shorter", "formal", "friendly"]), default="default",
-              help="How to write it.")
+@click.option("--style", type=click.Choice(["default", "shorter", "formal", "friendly", "detailed"]),
+              default="default", help="How to write it (detailed: every topic, decision and owner, from the "
+                                      "transcript too).")
 @click.option("--json", "as_json", is_flag=True, help="Print JSON (for apps).")
 @click.pass_context
 def followup_cmd(ctx: click.Context, folder: str, style: str, as_json: bool) -> None:
@@ -322,8 +323,16 @@ def followup_cmd(ctx: click.Context, folder: str, style: str, as_json: bool) -> 
     summary_path = find_summary(path, ("md",))
     transcript_path = find_transcript(path, ("md",))
     summary = summary_path.read_text() if summary_path else ""
-    transcript = transcript_path.read_text() if transcript_path and not summary else ""
-    notes = notes_for_followup(summary, read_actions(path), transcript)
+    detailed = style == "detailed"
+    transcript = transcript_path.read_text() if transcript_path and (detailed or not summary) else ""
+    if detailed:
+        from ownscribe.chapters import read_chapters
+        from ownscribe.followup import compact_transcript
+
+        transcript = compact_transcript(transcript)
+        notes = notes_for_followup(summary, read_actions(path), transcript, read_chapters(path), detailed=True)
+    else:
+        notes = notes_for_followup(summary, read_actions(path), transcript)
     if not notes:
         raise click.ClickException("This recording has no summary or transcript to write from.")
     if config.summarization.backend == "local" and not model_is_cached(config.summarization.model):
@@ -424,6 +433,81 @@ def recall_cmd(ctx: click.Context, text_file: str, exclude: str | None, limit: i
         click.echo("Nothing in earlier meetings matches yet.")
     for item in found:
         click.echo(f"{item['started'][:10]} · {item['title']}\n  {item['text']}\n")
+
+
+@cli.command("draft")
+@click.option("--text-file", required=True, type=click.Path(exists=True, dir_okay=False),
+              help="The message to reply to, or the text to rewrite.")
+@click.option("--mode", type=click.Choice(["reply", "rewrite", "shorten", "fix", "polish"]), default="reply",
+              show_default=True, help="Reply from your meetings, or rewrite, shorten or fix the text.")
+@click.option("--note", default="", help="What you want to say (\"yes, but next week\").")
+@click.option("--json", "as_json", is_flag=True, help="Print JSON lines (status, token, answer, sources) for apps.")
+@click.pass_context
+def draft_cmd(ctx: click.Context, text_file: str, mode: str, note: str, as_json: bool) -> None:
+    """Draft a reply to a message from what was said in your meetings, or rewrite your own text."""
+    from ownscribe.draft import draft
+
+    text = Path(text_file).read_text(errors="replace")
+    ctx.exit(draft(ctx.obj["config"], text, mode=mode, note=note, as_json=as_json))
+
+
+@cli.command("update")
+@click.option("--project", required=True, help="The project to write about.")
+@click.option("--days", default=7, show_default=True, help="Meetings from the last this many days.")
+@click.option("--json", "as_json", is_flag=True, help="Print JSON lines (status, token, answer, sources) for apps.")
+@click.pass_context
+def update_cmd(ctx: click.Context, project: str, days: int, as_json: bool) -> None:
+    """Draft a weekly status email for a project from its recent meetings."""
+    from ownscribe.project_update import draft_update
+
+    ctx.exit(draft_update(ctx.obj["config"], project, days=days, as_json=as_json))
+
+
+@cli.command("vocabulary")
+@click.pass_context
+def vocabulary_cmd(ctx: click.Context) -> None:
+    """Print the "Spell these correctly" words as a JSON list (for dictation and captions)."""
+    import json
+
+    from ownscribe.summarization import vocabulary_terms
+
+    click.echo(json.dumps(vocabulary_terms(ctx.obj["config"])))
+
+
+@cli.command("correct")
+@click.argument("wrong")
+@click.argument("right")
+@click.option("--folder", "folders", multiple=True, type=click.Path(exists=True, file_okay=False),
+              help="A recording folder (repeat for more). Without it, every meeting.")
+@click.option("--remember", is_flag=True, help='Also add RIGHT to "Spell these correctly".')
+@click.option("--dry-run", is_flag=True, help="Only count; change nothing.")
+@click.option("--json", "as_json", is_flag=True, help="Print JSON (for apps).")
+@click.pass_context
+def correct_cmd(ctx, wrong: str, right: str, folders: tuple[str, ...], remember: bool, dry_run: bool,
+                as_json: bool) -> None:
+    """Fix a misheard name or term, e.g. ownscribe correct "Will Socks" "Will Sox" --remember."""
+    import json
+    from pathlib import Path
+
+    from ownscribe.config import CONFIG_PATH
+    from ownscribe.correct import correct, meeting_folders
+    from ownscribe.correct import remember as remember_term
+
+    config = ctx.obj["config"]
+    targets = [Path(f) for f in folders] or meeting_folders(config.output.resolved_dir)
+    try:
+        result = correct(targets, wrong, right, dry_run=dry_run)
+        result["remembered"] = remember_term(CONFIG_PATH, right) if remember and not dry_run else False
+    except ValueError as exc:
+        click.echo(f"Error: {exc}", err=True)
+        raise SystemExit(1) from None
+    if as_json:
+        click.echo(json.dumps(result, ensure_ascii=False))
+        return
+    verb = "Would replace" if dry_run else "Replaced"
+    click.echo(f"{verb} {result['replacements']} in {result['meetings']} meeting(s).")
+    if result["remembered"]:
+        click.echo(f'Added "{right}" to Spell these correctly.')
 
 
 def _index(config):
@@ -549,6 +633,90 @@ def project_cmd(folder: str, name: str | None, no_project: bool, auto: bool) -> 
         set_project(Path(folder), "" if no_project else name)
     else:
         raise click.UsageError("Give a project name, --none or --auto.")
+
+
+@cli.command("backfill")
+@click.option("--summaries/--no-summaries", default=True, help="Write missing summaries.")
+@click.option("--actions/--no-actions", "with_actions", default=True, help="List missing action items.")
+@click.option("--chapters/--no-chapters", default=True, help="Find missing chapters.")
+@click.option("--topics/--no-topics", default=True,
+              help='Add the topic to titles many meetings share ("Teams NRC · Label printing fix").')
+@click.option("--plan", "plan_only", is_flag=True, help="Only say what's missing; change nothing.")
+@click.option("--json", "as_json", is_flag=True, help="Print one JSON object per line (for apps).")
+@click.pass_context
+def backfill_cmd(ctx: click.Context, summaries: bool, with_actions: bool, chapters: bool, topics: bool,
+                 plan_only: bool, as_json: bool) -> None:
+    """Catch older recordings up: missing summaries, action items and chapters (newest first,
+    with the local summary model). Stop any time; running it again carries on."""
+    import sys
+
+    from ownscribe.backfill import plan, run
+    from ownscribe.summarization import model_is_cached
+
+    config = ctx.obj["config"]
+    steps = tuple(s for s, on in (("summary", summaries), ("actions", with_actions), ("chapters", chapters),
+                                  ("topic", topics)) if on)
+    jobs = plan(config, steps)
+    counts = {step: sum(step in j.steps for j in jobs) for step in ("summary", "actions", "chapters", "topic")}
+
+    def emit(event: dict) -> None:
+        if as_json:
+            click.echo(json.dumps(event), nl=True)
+            sys.stdout.flush()
+        elif event["event"] == "step":
+            click.echo(f"[{event['position']}/{event['total']}] {event['step']}: {event['title']}")
+        elif event["event"] == "failed":
+            click.echo(f"  failed: {event['error']}", err=True)
+
+    emit({"event": "plan", "meetings": len(jobs), "steps": sum(len(j.steps) for j in jobs), **counts})
+    if not as_json:
+        click.echo(f"{len(jobs)} meeting(s): {counts['summary']} summaries, {counts['actions']} action item "
+                   f"lists, {counts['chapters']} chapter lists, {counts['topic']} titles to write.")
+    if plan_only or not jobs:
+        return
+    if config.summarization.backend == "local" and not model_is_cached(config.summarization.model):
+        raise click.ClickException("The summary model isn't downloaded yet. Run: ownscribe warmup --summary-model")
+    done, failed = run(config, jobs, emit)
+    emit({"event": "finished", "done": done, "failed": failed})
+    if failed:
+        raise SystemExit(1)
+
+
+@cli.command("rename")
+@click.argument("folder", type=click.Path(exists=True, file_okay=False))
+@click.argument("title")
+@click.pass_context
+def rename_cmd(ctx: click.Context, folder: str, title: str) -> None:
+    """Give a recording a new title; prints its folder's new path."""
+    from ownscribe.rename import rename_recording
+
+    try:
+        click.echo(rename_recording(Path(folder), title, ctx.obj["config"]))
+    except (ValueError, OSError) as exc:
+        raise click.ClickException(str(exc)) from exc
+
+
+@cli.command("merge")
+@click.argument("first", type=click.Path(exists=True, file_okay=False))
+@click.argument("second", type=click.Path(exists=True, file_okay=False))
+@click.option("--summarize", "then_summarize", is_flag=True, help="Write the summary again for the whole call.")
+@click.pass_context
+def merge_cmd(ctx: click.Context, first: str, second: str, then_summarize: bool) -> None:
+    """Join a call recorded in two pieces into one recording (the second goes to the Trash)."""
+    from ownscribe.merge import merge_recordings
+
+    try:
+        folder = merge_recordings(Path(first), Path(second))
+    except ValueError as exc:
+        raise click.ClickException(str(exc)) from None
+    click.echo(f"Merged into {folder}")
+    if then_summarize:
+        from ownscribe.output.naming import find_transcript
+        from ownscribe.pipeline import run_summarize
+
+        transcript = find_transcript(folder, ("md",))
+        if transcript is not None:
+            run_summarize(ctx.obj["config"], str(transcript), keep_title=True)
 
 
 @cli.command("cut")
@@ -708,6 +876,48 @@ def speakers_name(
             click.echo(f"Warning: {problem}", err=True)
     if result.problems:
         raise SystemExit(1)
+
+
+@speakers.command("clues")
+@click.argument("folder", type=click.Path(exists=True, file_okay=False))
+@click.option("--apply", "apply_names", is_flag=True,
+              help="Also name the speakers the conversation shows more than once.")
+@click.option("--undo", "undo_name", default=None, help="Put back a speaker named automatically (give the name).")
+@click.option("--json", "as_json", is_flag=True, help="Print JSON (for apps).")
+@click.pass_context
+def speakers_clues(ctx: click.Context, folder: str, apply_names: bool, undo_name: str | None, as_json: bool) -> None:
+    """Find names the conversation gives away ("hey Mike…" and Mike answers), with the lines that show it.
+
+    Saves them as suggestions in speakers.json. No model needed.
+    """
+    import json
+    from pathlib import Path
+
+    from ownscribe.output.export import resolve_export_dir
+    from ownscribe.speakers.clues import apply_clues, undo_auto
+    from ownscribe.speakers.rename import notes_copy_path
+
+    config = ctx.obj["config"]
+    folder_path = Path(folder).resolve()
+    copy = notes_copy_path(resolve_export_dir(config.export.copy_target), folder_path)
+    extra = [copy] if copy else None
+    if undo_name:
+        ok = undo_auto(folder_path, undo_name, extra_notes=extra)
+        click.echo(json.dumps({"undone": ok}) if as_json else ("Put back." if ok else "Nothing to undo."))
+        if not ok:
+            raise SystemExit(1)
+        return
+    done = apply_clues(folder_path, auto=apply_names, extra_notes=extra)
+    if as_json:
+        click.echo(json.dumps(done, ensure_ascii=False))
+        return
+    for verdict in done.get("verdicts", []):
+        how = "named" if verdict["speaker"] in done["named"] else "suggested"
+        click.echo(f"{verdict['speaker']} → {verdict['name']} ({how}, {verdict['count']} clue(s))")
+        for clue in verdict["clues"]:
+            click.echo(f"    [{int(clue['at']) // 60}:{int(clue['at']) % 60:02d}] {clue['said_by']}: {clue['text']}")
+    if not done.get("verdicts"):
+        click.echo("No names found in the conversation.")
 
 
 @cli.group()

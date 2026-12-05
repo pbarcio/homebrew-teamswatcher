@@ -53,7 +53,7 @@ private let isoMinutes: DateFormatter = {
     return f
 }()
 
-private let shortDay: DateFormatter = {
+let shortDay: DateFormatter = {
     let f = DateFormatter()
     f.dateFormat = "EEE d MMM"
     return f
@@ -111,7 +111,9 @@ struct IndexEntry: Codable, Identifiable {
 }
 
 final class InsightsModel: ObservableObject {
-    @Published var entries: [IndexEntry] = []
+    @Published var entries: [IndexEntry] = [] { didSet { generation += 1 } }
+    /// Goes up each time the entries change (for caches built from them).
+    private(set) var generation = 0
     @Published var loading = false
     @Published var loaded = false
     @Published var failed = false
@@ -192,7 +194,7 @@ struct MeetingLink: View {
     }
 }
 
-private struct PageHeader<Trailing: View>: View {
+struct PageHeader<Trailing: View>: View {
     let title: String
     let subtitle: String
     @ViewBuilder var trailing: Trailing
@@ -210,7 +212,7 @@ private struct PageHeader<Trailing: View>: View {
     }
 }
 
-private struct EmptyNote: View {
+struct EmptyNote: View {
     let title: String
     let detail: String
 
@@ -581,6 +583,14 @@ final class DigestModel: ObservableObject {
         return calendar.date(from: parts) ?? date
     }
 
+    /// The date of a "2026-12-04" string.
+    static func parseDay(_ value: String) -> Date? {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd"
+        return f.date(from: String(value.prefix(10)))
+    }
+
     static func dayString(_ date: Date) -> String {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
@@ -819,6 +829,47 @@ struct DigestView: View {
 
 // MARK: - Brief: last time in this meeting
 
+/// Your name as transcripts and action items use it (Settings › People & Language), to tell
+/// your own action items from everyone else's.
+enum MyName {
+    static var value = ""
+
+    static func refresh(_ ownscribePath: String, done: (() -> Void)? = nil) {
+        OwnscribeJSON.run(ownscribePath, ["settings", "show"]) { data in
+            guard let data, let values = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+            let me = (values["speakers.me"] as? String ?? "").trimmingCharacters(in: .whitespaces)
+            value = me.isEmpty ? (values["speakers.default_me"] as? String ?? "") : me
+            Vocabulary.terms = Vocabulary.split((values["transcription.initial_prompt"] as? String ?? "") + ","
+                                                + (values["transcription.hotwords"] as? String ?? ""))
+            done?()
+        }
+    }
+
+    /// Whether an action item's owner is you ("Pierce", "Pierce Barcio", "me").
+    static func owns(_ owner: String?) -> Bool {
+        guard let owner = owner?.trimmingCharacters(in: .whitespaces).lowercased(), !owner.isEmpty else { return false }
+        if ["me", "i", "myself"].contains(owner) { return true }
+        let me = value.lowercased()
+        guard !me.isEmpty else { return false }
+        return owner == me || owner.split(separator: " ").first == me.split(separator: " ").first
+    }
+}
+
+/// The "Spell these correctly" words, shared by transcription, summaries, drafts, dictation
+/// and live captions (loaded with MyName).
+enum Vocabulary {
+    static var terms: [String] = []
+
+    static func split(_ raw: String) -> [String] {
+        var seen = Set<String>()
+        return raw.components(separatedBy: CharacterSet(charactersIn: ",;\n")).compactMap { part in
+            let term = part.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "."))
+            guard !term.isEmpty, term.count <= 60, seen.insert(term.lowercased()).inserted else { return nil }
+            return term
+        }
+    }
+}
+
 struct BriefAction: Codable, Hashable {
     let text: String
     let owner: String?
@@ -847,7 +898,10 @@ struct Brief: Codable {
         if !questions.isEmpty { parts.append("\(questions.count) open question\(questions.count == 1 ? "" : "s")") }
         if !open_actions.isEmpty { parts.append("\(open_actions.count) open item\(open_actions.count == 1 ? "" : "s")") }
         let day = shortDay.string(from: parseIndexDate(last.started))
+        let mine = open_actions.filter { MyName.owns($0.owner) }.count
+        let owe = mine == 0 ? "" : " You still owe \(mine == 1 ? "1 item" : "\(mine) items")."
         return "Last time (\(day)): " + (parts.isEmpty ? "see what was discussed." : parts.joined(separator: ", ") + ".")
+            + owe
     }
 
     static func load(_ ownscribePath: String, title: String, before: Date, done: @escaping (Brief?) -> Void) {

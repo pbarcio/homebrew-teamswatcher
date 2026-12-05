@@ -3,7 +3,7 @@
 #
 #   teamswatcher-setup            install or repair everything
 #   teamswatcher-setup --upgrade  also reinstall ownscribe with the newest dependency versions
-#   teamswatcher-setup --rebuild  reinstall the app even if unchanged (you'll re-grant permissions)
+#   teamswatcher-setup --rebuild  reinstall the app even if unchanged
 #
 # Works from a Homebrew install (brew install teamswatcher) or a git checkout (./install.sh).
 # Safe to re-run: it backs up your ownscribe config before replacing it, and only replaces
@@ -94,7 +94,9 @@ if (( major < 14 )) || { (( major == 14 )) && (( minor < 2 )); }; then
   die "macOS 14.2 or later is required (found $os_ver)."
 fi
 xcode-select -p >/dev/null 2>&1 || die "Xcode Command Line Tools are missing. Run: xcode-select --install"
-if pgrep -f "$HOME/.local/bin/ownscribe" >/dev/null 2>&1; then
+# A recording or transcription in progress. "ownscribe mcp" (the read-only server Claude
+# Code keeps running) doesn't count: it's safe to update under it.
+if pgrep -lf "$HOME/.local/bin/ownscribe" 2>/dev/null | grep -vqE "/ownscribe mcp( |$)"; then
   die "ownscribe is recording or processing right now. Re-run when it has finished."
 fi
 echo "macOS $os_ver on Apple Silicon: OK"
@@ -208,7 +210,7 @@ ownscribe warmup --summary-model \
 # ---------------------------------------------------------------------------
 step "Installing $APP_NAME"
 if [[ "$MODE" == "source" ]]; then
-  src_hash="$(cat "$SRC_DIR/main.swift" "$SRC_DIR/Settings.swift" "$SRC_DIR/Ask.swift" "$SRC_DIR/Speakers.swift" "$SRC_DIR/LiveCaptions.swift" "$SRC_DIR/Library.swift" "$SRC_DIR/Insights.swift" "$SRC_DIR/Integrations.swift" "$SRC_DIR/Info.plist" "$SRC_DIR/AppIcon.png" | shasum -a 256 | cut -c1-16)"
+  src_hash="$(cat "$SRC_DIR/main.swift" "$SRC_DIR/Settings.swift" "$SRC_DIR/Ask.swift" "$SRC_DIR/Speakers.swift" "$SRC_DIR/LiveCaptions.swift" "$SRC_DIR/Library.swift" "$SRC_DIR/Insights.swift" "$SRC_DIR/Integrations.swift" "$SRC_DIR/QuickSearch.swift" "$SRC_DIR/Draft.swift" "$SRC_DIR/Dictation.swift" "$SRC_DIR/MeetingViews.swift" "$SRC_DIR/Projects.swift" "$SRC_DIR/Welcome.swift" "$SRC_DIR/Info.plist" "$SRC_DIR/AppIcon.png" | shasum -a 256 | cut -c1-16)"
 else
   src_hash="$(cat "$SRC_APP/Contents/Resources/source-hash" 2>/dev/null || echo unknown)"
 fi
@@ -222,6 +224,14 @@ else
   mkdir -p "$APP_DIR"
   rm -rf "$APP_DEST"
   cp -R "$SRC_APP" "$APP_DEST"
+  # The same certificate for every build keeps macOS permissions across updates
+  # (tools/make-signing-cert.sh makes it). Signed here too, for builds made in Homebrew's sandbox.
+  if security find-identity -p codesigning 2>/dev/null | grep -q '"TeamsWatcher Local Signing"'; then
+    codesign --force --sign "TeamsWatcher Local Signing" "$APP_DEST" \
+      || warn "Couldn't sign $APP_NAME with the TeamsWatcher Local Signing certificate; macOS may ask for permissions again."
+  else
+    warn "macOS will ask for TeamsWatcher's permissions again after each update. To stop that, run once: ${SRC_DIR:-~/src/homebrew-teamswatcher}/tools/make-signing-cert.sh"
+  fi
   echo "Installed to $APP_DEST"
   replaced=1
 fi

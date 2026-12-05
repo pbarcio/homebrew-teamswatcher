@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Brief before a meeting</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+.sec{display:flex;flex-direction:column;gap:6px}
+.lab{font-size:11px;font-weight:700;letter-spacing:.06em;color:#5a5a5f}
+.li{font-size:14px;line-height:1.5;color:#2c2c2e;display:flex;gap:8px}
+.sub{font-size:12px;color:#5a5a5f}
+.pill{font-size:11px;font-weight:600;border-radius:9px;padding:1px 8px}
+.btn{font:inherit;font-size:13px;background:#fff;border:1px solid rgba(0,0,0,.18);border-radius:6px;padding:4px 12px}
+a{color:#0A64D6}a:hover{color:#084ea8}
+</style>
+</helmet>
+<div style="width: 880px; min-height: 940px; box-sizing: border-box; padding: 48px 60px; background: #ECECEF; font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', Inter, sans-serif; color: #1d1d1f; display: flex; flex-direction: column; gap: 20px">
+  <div>
+    <h1 style="margin: 0; font-size: 26px; font-weight: 700">Before the call: a brief, five minutes ahead</h1>
+    <p style="margin: 6px 0 0; font-size: 14px; color: #3a3a3c; line-height: 1.5">Built from your past meetings with the same people or title. With calendar access it comes on time; without it, open it from the menu when a call starts.</p>
+  </div>
+
+  <div style="align-self: flex-end; width: 360px; background: rgba(250,250,252,.96); border: 1px solid rgba(0,0,0,.1); border-radius: 14px; box-shadow: 0 10px 30px rgba(0,0,0,.15); padding: 12px 14px; display: flex; gap: 10px">
+    <div style="width: 34px; height: 34px; border-radius: 8px; background: #1d1d1f; display: flex; align-items: center; justify-content: center; flex: none">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"></rect><path d="M5 11a7 7 0 0 0 14 0M12 18v3"></path></svg>
+    </div>
+    <div style="font-size: 13px; line-height: 1.4"><b>Go-live check-in in 5 min</b><br>2 things you owe Sarah. Last time: freeze starts Monday. Click for the brief.</div>
+  </div>
+
+  <div style="background: #fff; border-radius: 14px; border: 1px solid rgba(0,0,0,.1); box-shadow: 0 16px 44px rgba(0,0,0,.14); padding: 26px 28px; display: flex; flex-direction: column; gap: 20px">
+    <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 16px">
+      <div>
+        <div class="lab" style="color: #0A64D6">BRIEF · TODAY 3:00 PM</div>
+        <h2 style="margin: 4px 0 2px; font-size: 22px">Go-live check-in</h2>
+        <div class="sub">With Sarah Kim and Dev Patel · 4th meeting on this · last on Oct 12</div>
+      </div>
+      <span class="pill" style="background: #EDEDF0; color: #3a3a3c">Template: Project check-in</span>
+    </div>
+
+    <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px">
+      <div class="sec">
+        <div class="lab">DECIDED LAST TIME</div>
+        <div class="li"><span>•</span><span>Code freeze starts Monday the 19th. <a href="#">12:40</a></span></div>
+        <div class="li"><span>•</span><span>Ship the read-only view first. <a href="#">31:05</a></span></div>
+      </div>
+      <div class="sec">
+        <div class="lab">STILL OPEN</div>
+        <div class="li"><span>?</span><span>CSV or JSON for the import?</span></div>
+        <div class="li"><span>?</span><span>Who owns the migration scripts?</span></div>
+      </div>
+      <div class="sec">
+        <div class="lab">YOU OWE</div>
+        <div class="li"><span>☐</span><span>Rollback plan to Sarah <span class="pill" style="background: #FDE4E1; color: #A1251B">due today</span></span></div>
+        <div class="li"><span>☐</span><span>Draft migration scripts</span></div>
+      </div>
+      <div class="sec">
+        <div class="lab">THEY OWE YOU</div>
+        <div class="li"><span>☐</span><span>Sarah: final import format, by Friday</span></div>
+        <div class="li"><span>☑</span><span style="color: #5a5a5f">Dev: design file, shared Oct 13</span></div>
+      </div>
+    </div>
+
+    <div class="sec" style="background: #F5F7FB; border-radius: 10px; padding: 14px 16px">
+      <div class="lab">SUGGESTED AGENDA</div>
+      <div class="li"><span>1.</span><span>Settle the import format, the one thing blocking the migration.</span></div>
+      <div class="li"><span>2.</span><span>Confirm the freeze still holds for Monday.</span></div>
+      <div class="li"><span>3.</span><span>Agree an owner for the migration scripts.</span></div>
+    </div>
+
+    <div style="display: flex; justify-content: flex-end; gap: 8px">
+      <button class="btn">Copy Brief</button>
+      <button class="btn">Open Last Meeting</button>
+      <button class="btn" style="background: #0A64D6; color: #fff; border-color: #0A64D6">Start Recording</button>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":880,"height":940}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

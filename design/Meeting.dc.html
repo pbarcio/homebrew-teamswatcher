@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Meeting page with chapters and follow-up</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+.side{font-size:13px;display:flex;justify-content:space-between;align-items:center;height:28px;padding:0 10px;border-radius:6px}
+.cnt{font-size:12px;color:#5a5a5f}
+.seg{font:inherit;font-size:12px;border:none;background:none;padding:4px 14px;border-radius:5px;color:#1d1d1f;cursor:pointer}
+.btn{font:inherit;font-size:13px;background:#fff;border:1px solid rgba(0,0,0,.18);border-radius:6px;padding:3px 10px}
+h3{margin:0 0 6px;font-size:14px}
+.p{font-size:14px;line-height:1.55;color:#2c2c2e;margin:0}
+.sub{font-size:12px;color:#5a5a5f}
+.ch{position:absolute;top:0;height:100%;border-right:2px solid #fff;box-sizing:border-box;font-size:11px;color:#1d1d1f;padding:4px 6px;overflow:hidden;white-space:nowrap}
+.mk{position:absolute;top:-7px;font-size:12px;transform:translateX(-50%)}
+a{color:#0A64D6}a:hover{color:#084ea8}
+</style>
+</helmet>
+<div style="width: 1440px; min-height: 900px; box-sizing: border-box; padding: 48px 80px; background: #ECECEF; font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', Inter, sans-serif; color: #1d1d1f">
+  <div style="width: 1280px; height: 800px; background: #fff; border-radius: 12px; border: 1px solid rgba(0,0,0,.14); box-shadow: 0 22px 60px rgba(0,0,0,.22); overflow: hidden; display: flex">
+    <div style="width: 230px; background: #F1F1F3; border-right: 1px solid rgba(0,0,0,.09); padding: 14px 10px; box-sizing: border-box; display: flex; flex-direction: column; gap: 2px">
+      <div style="display: flex; gap: 8px; padding: 0 4px 14px"><span style="width: 12px; height: 12px; border-radius: 50%; background: #c9c9cd"></span><span style="width: 12px; height: 12px; border-radius: 50%; background: #c9c9cd"></span><span style="width: 12px; height: 12px; border-radius: 50%; background: #c9c9cd"></span></div>
+      <div class="side"><span>Next: Go-live check-in</span><span class="cnt">3:00</span></div>
+      <div class="side"><span>Ask All Meetings</span></div>
+      <div class="side"><span>This Week</span></div>
+      <div class="side"><span>Action Items</span><span class="cnt">5</span></div>
+      <div class="side"><span>Decisions</span><span class="cnt">24</span></div>
+      <div class="side"><span>People</span></div>
+      <div class="side"><span>Topics</span></div>
+      <div style="font-size: 11px; font-weight: 700; color: #5a5a5f; padding: 14px 10px 4px">OCTOBER 2026</div>
+      <div class="side" style="background: #0A64D6; color: #fff"><span>Spec handoff</span></div>
+      <div class="side"><span>Go-live date and cutover…</span></div>
+      <div class="side"><span>Weekly cutover sync</span></div>
+      <div class="side"><span>In person: whiteboard review</span></div>
+    </div>
+
+    <div style="flex: 1; min-width: 0; display: flex; flex-direction: column">
+      <div style="padding: 20px 28px 16px; display: flex; flex-direction: column; gap: 14px; border-bottom: 1px solid rgba(0,0,0,.08)">
+        <div style="display: flex; justify-content: space-between; align-items: flex-start">
+          <div>
+            <h1 style="margin: 0; font-size: 22px">Spec handoff</h1>
+            <div class="sub" style="margin-top: 3px; font-size: 13px">Monday, October 19 · 2:05 PM · 48 min · Teams · Sarah Kim, Dev Patel, you</div>
+          </div>
+          <span style="font-size: 11px; font-weight: 600; background: #EDEDF0; border-radius: 9px; padding: 2px 9px">Template: Project check-in ⌄</span>
+        </div>
+        <div>
+          <div style="position: relative; height: 30px; background: #F1F1F3; border-radius: 6px; overflow: visible; display: flex">
+            <div style="flex: 18; background: #DDE9FB; font-size: 11px; padding: 7px 8px; border-radius: 6px 0 0 6px; white-space: nowrap; overflow: hidden; border-right: 2px solid #fff">Status round</div>
+            <div style="flex: 30; background: #CFE0FA; font-size: 11px; padding: 7px 8px; white-space: nowrap; overflow: hidden; border-right: 2px solid #fff">Import format debate</div>
+            <div style="flex: 22; background: #DDE9FB; font-size: 11px; padding: 7px 8px; white-space: nowrap; overflow: hidden; border-right: 2px solid #fff">Read-only view first</div>
+            <div style="flex: 30; background: #CFE0FA; font-size: 11px; padding: 7px 8px; white-space: nowrap; overflow: hidden; border-radius: 0 6px 6px 0">Migration owners and next steps</div>
+            <span class="mk" style="left: 26%" aria-label="Bookmark">★</span>
+            <span class="mk" style="left: 58%; color: #1F8A4C" aria-label="Decision">◆</span>
+            <span class="mk" style="left: 76%; color: #0A64D6" aria-label="Action item">■</span>
+            <div style="position: absolute; left: 41%; top: -4px; bottom: -4px; width: 2px; background: #1d1d1f; border-radius: 1px"></div>
+          </div>
+          <div class="sub" style="display: flex; gap: 14px; margin-top: 6px"><span>★ bookmark</span><span style="color: #1F8A4C">◆ decision</span><span style="color: #0A64D6">■ action item</span><span style="margin-left: auto">Click a chapter to jump the transcript and audio</span></div>
+        </div>
+        <div style="display: inline-flex; align-self: flex-start; background: #EDEDF0; border-radius: 7px; padding: 2px">
+          <sc-for list="{{tabs}}" as="t" hint-placeholder-count="4"><button class="seg" style="{{t.style}}" onClick="{{t.pick}}">{{t.label}}</button></sc-for>
+        </div>
+      </div>
+
+      <div style="flex: 1; overflow: hidden; padding: 22px 28px">
+        <sc-if value="{{isSummary}}" hint-placeholder-val="{{ true }}">
+          <div style="display: flex; gap: 32px">
+            <div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 18px">
+              <div><h3>Key points</h3><p class="p">The spec moves to engineering this week. The read-only view ships first.</p></div>
+              <div><h3>Decisions</h3><p class="p">◆ Ship the read-only view first. ◆ Keep the old export for one release.</p></div>
+              <div style="background: #F5F7FB; border-radius: 10px; padding: 12px 14px"><h3>Open questions</h3><p class="p">? CSV or JSON for the import (raised 3 times, see Topics)<br>? Who owns the migration scripts</p><div class="sub" style="margin-top: 6px">These carry into the next brief with the same people.</div></div>
+            </div>
+            <div style="width: 300px"><h3>Action items</h3>
+              <div class="p" style="border-top: 1px solid rgba(0,0,0,.07); padding: 9px 0; font-size: 13px">☐ Send the import format <div class="sub">Sarah · Friday</div></div>
+              <div class="p" style="border-top: 1px solid rgba(0,0,0,.07); padding: 9px 0; font-size: 13px">☐ Draft migration scripts <div class="sub">You · next week</div></div>
+            </div>
+          </div>
+        </sc-if>
+        <sc-if value="{{isTranscript}}" hint-placeholder-val="{{ false }}">
+          <div style="display: flex; flex-direction: column; gap: 14px; max-width: 760px; position: relative">
+            <div class="sub" style="font-weight: 700; letter-spacing: .06em">IMPORT FORMAT DEBATE · 8:40</div>
+            <div><div style="font-size: 13px; font-weight: 600; color: #B4500B">Sarah Kim <span class="sub">12:40</span></div><p class="p"><span style="background: #CFE0FA">CSV is simpler for the vendor, but JSON keeps the nested fields.</span> I’ll decide by Friday.</p></div>
+            <div style="position: absolute; left: 180px; top: 28px; background: #1d1d1f; color: #fff; border-radius: 8px; padding: 4px; display: flex; gap: 2px; font-size: 12px; box-shadow: 0 6px 18px rgba(0,0,0,.25)">
+              <button class="seg" style="color: #fff">Copy Quote</button><button class="seg" style="color: #fff">Save Audio Clip</button><button class="seg" style="color: #ffb3ad">Delete from Transcript</button>
+            </div>
+            <div style="margin-top: 22px"><div style="font-size: 13px; font-weight: 600; color: #0A64D6">You <span class="sub">13:02</span></div><p class="p">Friday works. Let’s keep the old export meanwhile.</p></div>
+          </div>
+        </sc-if>
+        <sc-if value="{{isFollow}}" hint-placeholder-val="{{ false }}">
+          <div style="max-width: 720px; display: flex; flex-direction: column; gap: 12px">
+            <div class="sub">To: Sarah Kim, Dev Patel · Subject: Spec handoff: decisions and next steps</div>
+            <div style="border: 1px solid rgba(0,0,0,.12); border-radius: 10px; padding: 16px 18px; font-size: 14px; line-height: 1.6; color: #2c2c2e">
+              Hi both, thanks for today. A quick recap:<br><br>
+              <b>Decided:</b> we ship the read-only view first and keep the old export for one release.<br>
+              <b>Next steps:</b> Sarah sends the import format by Friday; I’ll draft the migration scripts next week.<br>
+              <b>Still open:</b> who owns the migration scripts. Can we settle it Thursday?<br><br>
+              Thanks,
+            </div>
+            <div style="display: flex; gap: 8px"><button class="btn">Shorter</button><button class="btn">More formal</button><span style="flex: 1"></span><button class="btn">Copy</button><button class="btn" style="background: #0A64D6; color: #fff; border-color: #0A64D6">Open in Outlook</button></div>
+          </div>
+        </sc-if>
+        <sc-if value="{{isAsk}}" hint-placeholder-val="{{ false }}">
+          <div style="max-width: 720px; display: flex; flex-direction: column; gap: 12px">
+            <label for="ask" class="sub">Ask about this meeting</label>
+            <input id="ask" value="What did Sarah need from me?" style="font: inherit; font-size: 14px; border: 1px solid rgba(0,0,0,.18); border-radius: 8px; padding: 8px 12px">
+            <p class="p">The migration scripts by next week [1], and nothing else outstanding [2].</p>
+          </div>
+        </sc-if>
+      </div>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  constructor(props) { super(props); this.state = { tab: 'summary' }; }
+  renderVals() {
+    const defs = [{ id: 'summary', label: 'Summary' }, { id: 'transcript', label: 'Transcript' }, { id: 'follow', label: 'Follow-up Email' }, { id: 'ask', label: 'Ask' }];
+    const tab = this.state.tab;
+    return {
+      tabs: defs.map((d) => ({ ...d, style: d.id === tab ? 'background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.15); font-weight: 600' : '', pick: () => this.setState({ tab: d.id }) })),
+      isSummary: tab === 'summary', isTranscript: tab === 'transcript', isFollow: tab === 'follow', isAsk: tab === 'ask'
+    };
+  }
+}
+</script>
+</body>
+</html>

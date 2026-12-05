@@ -336,7 +336,11 @@ def _suggest_names(summarizer, result, speakers: list) -> None:
     if not unnamed:
         return
     try:
-        guesses = summarizer.suggest_speaker_names(result.speaker_text, [s.label for s in unnamed])
+        from ownscribe.speakers.clues import condensed_for_names
+
+        # Long calls: only the stretches where names are said, so a clue late in the call isn't cut off.
+        text = condensed_for_names(result.speaker_text, 24000)
+        guesses = summarizer.suggest_speaker_names(text, [s.label for s in unnamed])
     except Exception:
         logging.getLogger(__name__).warning("Could not suggest speaker names", exc_info=True)
         return
@@ -599,14 +603,16 @@ class RuntimeExtras:
     bookmarks: list[float] = field(default_factory=list)  # Unix times the user marked
     notes: list[tuple[float, str]] = field(default_factory=list)  # (Unix time, text) typed during the call
     attendees: list[str] = field(default_factory=list)  # invited, from the calendar event
+    discard: bool = False  # the user threw the call away: delete it, transcribe nothing
 
 
 def _apply_runtime_options(config: Config) -> RuntimeExtras:
     """Apply choices a launcher may change while recording (OWNSCRIBE_OPTIONS_FILE).
 
     The file is JSON with optional booleans "summarize" and "keep_recording", plus an
-    optional "title" (string), "bookmarks" (Unix timestamps) and "notes" (a list of
-    {"at": Unix timestamp, "text": "..."} typed during the call). It is read once
+    optional "title" (string), "bookmarks" (Unix timestamps), "notes" (a list of
+    {"at": Unix timestamp, "text": "..."} typed during the call) and "discard" (true
+    deletes the recording instead of transcribing it). It is read once
     recording stops, so e.g. TeamsWatcher's menu toggles count for the call in progress.
     """
     extras = RuntimeExtras()
@@ -623,6 +629,8 @@ def _apply_runtime_options(config: Config) -> RuntimeExtras:
         config.summarization.enabled = data["summarize"]
     if isinstance(data.get("keep_recording"), bool):
         config.output.keep_recording = data["keep_recording"]
+    if data.get("discard") is True:
+        extras.discard = True
     if isinstance(data.get("title"), str):
         extras.title = data["title"].strip()
     if isinstance(data.get("bookmarks"), list):
@@ -639,6 +647,48 @@ def _apply_runtime_options(config: Config) -> RuntimeExtras:
             if isinstance(at, int | float) and not isinstance(at, bool) and isinstance(text, str) and text.strip():
                 extras.notes.append((float(at), text.strip()))
     return extras
+
+
+def _discard_recording(out_dir: Path, audio_dir: Path) -> None:
+    """Delete a recording the user threw away (Discard This Call), audio included."""
+    import shutil
+
+    for directory in {out_dir, audio_dir}:
+        shutil.rmtree(directory, ignore_errors=True)
+    click.echo("\n\nRecording discarded; nothing was saved.")
+    _write_result_file(discarded="1")
+
+
+SHORT_CALL_SECONDS = 120
+SHORT_CALL_WORDS = 30
+
+
+def is_too_short(result) -> bool:
+    """A call that never really happened: under 2 minutes with almost nothing said."""
+    duration = result.duration or max((seg.end for seg in result.segments), default=0.0)
+    words = sum(len(seg.text.split()) for seg in result.segments)
+    return duration < SHORT_CALL_SECONDS and words < SHORT_CALL_WORDS
+
+
+def _trash_recording(out_dir: Path, audio_dir: Path) -> None:
+    """Moves a too-short call to the Trash (it can be put back from there)."""
+    import shutil
+
+    from ownscribe.output.naming import unique_path
+
+    trash = Path.home() / ".Trash"
+    for directory in {out_dir, audio_dir}:
+        if not directory.exists():
+            continue
+        target = unique_path(trash / directory.name) if trash.is_dir() else None
+        try:
+            if target is None:
+                raise OSError("no Trash")
+            shutil.move(str(directory), str(target))
+        except OSError:
+            shutil.rmtree(directory, ignore_errors=True)
+    click.echo("\n\nUnder 2 minutes with almost nothing said: moved to the Trash.")
+    _write_result_file(discarded="short")
 
 
 def _system_audio_was_silent(audio_path: Path) -> bool:
@@ -761,6 +811,9 @@ def run_pipeline(config: Config) -> None:
 
     recorder.stop()
     extras = _apply_runtime_options(config)
+    if extras.discard:
+        _discard_recording(out_dir, audio_dir)
+        return
     from ownscribe.output.bookmarks import Mark
 
     bookmarks = [stamp - start_time for stamp in extras.bookmarks]
@@ -795,7 +848,8 @@ def run_pipeline(config: Config) -> None:
 
         with contextlib.suppress(OSError):
             update_info(out_dir, attendees=extras.attendees)
-    _do_transcribe_and_summarize(config, audio_path, out_dir, meeting_title=extras.title, bookmarks=bookmarks)
+    _do_transcribe_and_summarize(config, audio_path, out_dir, meeting_title=extras.title, bookmarks=bookmarks,
+                                 skip_short=config.kind == "call" and config.output.skip_short_calls)
 
 
 def run_import(config: Config, media: str, title: str = "", started: datetime | None = None) -> Path:
@@ -958,12 +1012,15 @@ def _load_transcript_text(transcript_path: Path) -> str:
     return result.speaker_text
 
 
-def run_summarize(config: Config, transcript_file: str, keep_title: bool = False) -> None:
+def run_summarize(config: Config, transcript_file: str, keep_title: bool = False, summarizer=None) -> Path:
     """Summarize a transcript file and save the summary alongside the input.
 
     The template is the configured one, else picked from the recording folder's title. With
     *keep_title*, the folder keeps its name (used when re-summarizing with another template).
     The notes file's summary is replaced too, when it holds the previous one.
+
+    Pass a loaded *summarizer* to reuse it (e.g. for many recordings in a row); it's left
+    open. Returns the recording's folder, renamed if it was retitled.
     """
     transcript_path = Path(transcript_file).resolve()
     transcript_text = _load_transcript_text(transcript_path)
@@ -977,6 +1034,11 @@ def run_summarize(config: Config, transcript_file: str, keep_title: bool = False
 
     if read_info(transcript_path.parent).get("kind") == "memo":
         template = "memo"
+
+    if summarizer is not None:
+        summary = summarizer.summarize(transcript_text, template=template)
+        title = "" if keep_title else _generate_title(summary, summarizer)
+        return _save_summary(config, transcript_path.parent, summary, template, title, quiet=True)
 
     try:
         summarizer = create_summarizer(config)
@@ -996,8 +1058,6 @@ def run_summarize(config: Config, transcript_file: str, keep_title: bool = False
                 err=True,
             )
         raise SystemExit(1)
-
-    from ownscribe.output.markdown import format_summary
 
     out_dir = transcript_path.parent
     local_sum = config.summarization.backend == "local"
@@ -1033,7 +1093,15 @@ def run_summarize(config: Config, transcript_file: str, keep_title: bool = False
     finally:
         summarizer.close()
 
+    return _save_summary(config, out_dir, summary, template, title)
+
+
+def _save_summary(config: Config, out_dir: Path, summary: str, template: str, title: str,
+                  quiet: bool = False) -> Path:
+    """Writes Summary.md (and the notes file's summary), records the template, and retitles
+    the folder when *title* is given. Returns the folder."""
     from ownscribe.meeting_info import update_info
+    from ownscribe.output.markdown import format_summary
     from ownscribe.output.naming import summary_name
 
     summary_md = format_summary(summary)
@@ -1057,8 +1125,10 @@ def run_summarize(config: Config, transcript_file: str, keep_title: bool = False
 
     summary_path = out_dir / summary_path.name
 
-    click.echo(f"\n{summary_md}")
-    click.echo(f"Summary saved to {summary_path}")
+    if not quiet:
+        click.echo(f"\n{summary_md}")
+        click.echo(f"Summary saved to {summary_path}")
+    return out_dir
 
 
 def _replace_notes_summary(out_dir: Path, previous_summary_md: str, summary: str) -> None:
@@ -1085,6 +1155,7 @@ def _do_transcribe_and_summarize(
     summarize: bool = True,
     meeting_title: str = "",
     bookmarks: list[float] | None = None,
+    skip_short: bool = False,
 ) -> None:
     """Shared logic for transcribe + optional summarize.
 
@@ -1121,6 +1192,9 @@ def _do_transcribe_and_summarize(
             raise SystemExit(1) from None
 
         result = _transcribe(config, transcriber, audio_path)
+        if skip_short and not bookmarks and is_too_short(result):
+            _trash_recording(out_dir, audio_path.parent)
+            return
         no_speech = not any(seg.text.strip() for seg in result.segments)
         speakers = [] if no_speech else _split_voices(config, result, audio_path)
         if not no_speech:
@@ -1261,17 +1335,36 @@ def _do_transcribe_and_summarize(
     transcript_path = out_dir / transcript_path.name
     summary_path = out_dir / summary_name(ext) if summary is not None else None
 
+    unnamed_left = None
     if speakers_path is not None:
-        from ownscribe.speakers.assign import unnamed_count
+        from ownscribe.speakers.assign import read_record
 
         speakers_path = out_dir / speakers_path.name
+        # Names the conversation gives away ("hey Mike…" and Mike answers): saved as suggestions
+        # with the lines that show it, and applied when the same clue comes up more than once.
+        if not no_speech:
+            try:
+                from ownscribe.output.export import resolve_export_dir
+                from ownscribe.speakers.clues import apply_clues
+                from ownscribe.speakers.rename import notes_copy_path
+
+                copy = notes_copy_path(resolve_export_dir(config.export.copy_target), out_dir)
+                done = apply_clues(out_dir, auto=config.speakers.auto_name,
+                                   extra_notes=[copy] if copy else None)
+                if done["named"]:
+                    click.echo("Named from the conversation: " + ", ".join(done["named"].values()))
+            except Exception:
+                logging.getLogger(__name__).warning("Could not look for names in the conversation", exc_info=True)
+        record = read_record(out_dir) or {}
+        unnamed_left = sum(1 for s in record.get("speakers", [])
+                           if not s.get("named") and s.get("label") != record.get("them"))
     _write_result_file(
         output_dir=out_dir,
         transcript=transcript_path,
         summary=summary_path,
         notes=notes_path,
         speakers=speakers_path,
-        unnamed_speakers=str(unnamed_count(speakers)) if speakers else None,
+        unnamed_speakers=str(unnamed_left) if unnamed_left is not None else None,
         speech="none" if no_speech else None,
         system_audio="silent" if system_silent else None,
     )

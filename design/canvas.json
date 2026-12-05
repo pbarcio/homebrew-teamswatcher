@@ -1,0 +1,152 @@
+{
+  "v": 3,
+  "attachments": {},
+  "boards": {
+    "Brief.dc.html": {
+      "h": 940,
+      "page": "features",
+      "title": "Brief before a meeting",
+      "w": 880,
+      "x": 960,
+      "y": 0
+    },
+    "Decisions.dc.html": {
+      "h": 860,
+      "page": "features",
+      "title": "Decision log",
+      "w": 1440,
+      "x": 0,
+      "y": 2080
+    },
+    "Digest.dc.html": {
+      "h": 940,
+      "page": "features",
+      "title": "Weekly digest",
+      "w": 819,
+      "x": 1981,
+      "y": 0
+    },
+    "Live.dc.html": {
+      "h": 940,
+      "is_interactive": true,
+      "page": "features",
+      "title": "Live call: smooth captions, recall, asks",
+      "w": 880,
+      "x": 0,
+      "y": 0
+    },
+    "LiveCaptions.dc.html": {
+      "h": 900,
+      "is_interactive": true,
+      "page": "redesign",
+      "title": "Live Captions panel",
+      "w": 880,
+      "x": 1520,
+      "y": 1180
+    },
+    "Main.dc.html": {
+      "h": 1060,
+      "page": "redesign",
+      "title": "Menu bar: 19 commands to 7",
+      "w": 1440,
+      "x": 0,
+      "y": 0
+    },
+    "Meeting.dc.html": {
+      "h": 900,
+      "is_interactive": true,
+      "page": "features",
+      "title": "Meeting page: chapters, follow-up, open questions",
+      "w": 1440,
+      "x": 0,
+      "y": 1060
+    },
+    "Meetings.dc.html": {
+      "h": 900,
+      "is_interactive": true,
+      "page": "redesign",
+      "title": "TeamsWatcher window",
+      "w": 1440,
+      "x": 0,
+      "y": 1180
+    },
+    "Overview.dc.html": {
+      "h": 660,
+      "page": "redesign",
+      "title": "Summary and decisions",
+      "w": 2400,
+      "x": 0,
+      "y": 2200
+    },
+    "People.dc.html": {
+      "h": 860,
+      "page": "features",
+      "title": "People and topics",
+      "w": 1440,
+      "x": 1520,
+      "y": 2080
+    },
+    "QuickAsk.dc.html": {
+      "h": 900,
+      "page": "features",
+      "title": "Quick Ask and in-person recording",
+      "w": 1440,
+      "x": 1520,
+      "y": 1060
+    },
+    "Settings.dc.html": {
+      "h": 960,
+      "is_interactive": true,
+      "page": "redesign",
+      "title": "Settings: five tabs to four",
+      "w": 880,
+      "x": 1520,
+      "y": 0
+    }
+  },
+  "createdOnFiles": {
+    "at": "2026-12-04T12:00:00Z",
+    "v": 1
+  },
+  "designSystems": [],
+  "launch": {
+    "page": "features",
+    "view": "canvas"
+  },
+  "notes": {
+    "featuresTitle": {
+      "kind": "title1",
+      "maxW": 2800,
+      "page": "features",
+      "text": "New features: before, during and after each call",
+      "w": 240,
+      "x": 0,
+      "y": -300
+    }
+  },
+  "order": [
+    "Main.dc.html",
+    "Settings.dc.html",
+    "Meetings.dc.html",
+    "LiveCaptions.dc.html",
+    "Overview.dc.html",
+    "Live.dc.html",
+    "Brief.dc.html",
+    "Digest.dc.html",
+    "Meeting.dc.html",
+    "QuickAsk.dc.html",
+    "Decisions.dc.html",
+    "People.dc.html"
+  ],
+  "pages": [
+    {
+      "id": "redesign",
+      "name": "Menu and window redesign"
+    },
+    {
+      "id": "features",
+      "name": "New features"
+    }
+  ],
+  "title": "TeamsWatcher menu bar and UI redesign"
+}

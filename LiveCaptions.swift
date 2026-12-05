@@ -160,6 +160,13 @@ final class LiveTranscriber: @unchecked Sendable {
         let (stream, continuation) = AsyncStream<AnalyzerInput>.makeStream(bufferingPolicy: .bufferingNewest(200))
         let analyzer = SpeechAnalyzer(modules: [transcriber],
                                       options: .init(priority: .userInitiated, modelRetention: .whileInUse))
+        // Names and terms from "Spell these correctly", so they're heard right.
+        let terms = Vocabulary.terms
+        if !terms.isEmpty {
+            let context = AnalysisContext()
+            context.contextualStrings[.general] = Array(terms.prefix(100))
+            try? await analyzer.setContext(context)
+        }
         resultsTask = Task {
             do {
                 for try await result in transcriber.results {
@@ -210,6 +217,29 @@ final class LiveTranscriber: @unchecked Sendable {
         if error == nil, out.frameLength > 0 {
             continuation.yield(AnalyzerInput(buffer: out))
         }
+    }
+
+    /// Stops listening and waits (up to *timeout*) for the last words to come back as results.
+    func finish(timeout: Double = 2.5) async {
+        let (continuation, analyzer) = lock.withLock {
+            defer {
+                self.continuation = nil
+                self.analyzer = nil
+            }
+            return (self.continuation, self.analyzer)
+        }
+        continuation?.finish()
+        let resultsTask = self.resultsTask
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask {
+                try? await analyzer?.finalizeAndFinishThroughEndOfInput()
+                await resultsTask?.value
+            }
+            group.addTask { try? await Task.sleep(for: .seconds(timeout)) }
+            await group.next()
+            group.cancelAll()
+        }
+        resultsTask?.cancel()
     }
 
     func stop() {
@@ -545,6 +575,16 @@ final class LiveCaptionsController: NSObject, NSWindowDelegate {
 
     private var panel: NSPanel?
     private let lock = NSLock()
+    /// Keep the panel dark whatever the app's appearance (Settings › About).
+    var keepDark = true { didSet { applyPanelAppearance() } }
+
+    private func applyPanelAppearance() {
+        guard let panel else { return }
+        panel.appearance = keepDark ? NSAppearance(named: .darkAqua) : nil
+        panel.backgroundColor = keepDark
+            ? NSColor(calibratedRed: 0.11, green: 0.11, blue: 0.12, alpha: 0.96)
+            : NSColor.windowBackgroundColor.withAlphaComponent(0.97)
+    }
     private var transcribers: [UInt8: LiveTranscriber] = [:]
 
     init(language: String, translateTo: String) {
@@ -570,30 +610,39 @@ final class LiveCaptionsController: NSObject, NSWindowDelegate {
         if isOpen { panel?.close() } else { show() }
     }
 
-    /// Shows the pop-out caption strip: a few lines that float over the meeting app.
+    /// Shows the Live Captions panel: captions, notes and questions for the whole call,
+    /// floating over the meeting app.
     func show() {
         if panel == nil {
-            let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 520, height: 170),
-                                styleMask: [.titled, .closable, .resizable, .utilityWindow, .nonactivatingPanel],
+            let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 440, height: 600),
+                                styleMask: [.titled, .closable, .resizable, .fullSizeContentView,
+                                            .utilityWindow, .nonactivatingPanel],
                                 backing: .buffered, defer: false)
             panel.title = "Live Captions"
+            panel.titleVisibility = .hidden
+            panel.titlebarAppearsTransparent = true
+            panel.isMovableByWindowBackground = true
             panel.isFloatingPanel = true
             panel.level = .floating
             panel.hidesOnDeactivate = false
             panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
             panel.isReleasedWhenClosed = false
+            panel.minSize = NSSize(width: 360, height: 360)
             // Captions and notes are private: keep them out of screen sharing and recordings.
             panel.sharingType = .none
-            panel.contentView = NSHostingView(rootView: LiveStripView(
+            panel.contentView = NSHostingView(rootView: LivePanelView(
                 model: model,
+                companion: companion,
+                bookmark: { [weak self] in self?.onBookmark?() },
                 openFull: { [weak self] in self?.onOpenFull?() }))
             panel.delegate = self
-            panel.setFrameAutosaveName("LiveCaptionsStrip")
-            if !panel.setFrameUsingName("LiveCaptionsStrip"), let screen = NSScreen.main {
+            panel.setFrameAutosaveName("LiveCaptionsPanel")
+            if !panel.setFrameUsingName("LiveCaptionsPanel"), let screen = NSScreen.main {
                 let area = screen.visibleFrame
-                panel.setFrameOrigin(NSPoint(x: area.midX - 260, y: area.minY + 40))
+                panel.setFrameOrigin(NSPoint(x: area.maxX - 440 - 40, y: area.maxY - 600 - 40))
             }
             self.panel = panel
+            applyPanelAppearance()
         }
         panel?.orderFrontRegardless()
         startIfNeeded()
@@ -1462,34 +1511,296 @@ struct LiveCallPage: View {
     }
 }
 
-/// The pop-out: the last few caption lines, floating over the meeting app.
+/// The Live Captions panel, as in the redesign: a header with the timer, meeting name,
+/// Bookmark and one options button; the captions; then one box for notes and questions.
 @available(macOS 26.0, *)
-struct LiveStripView: View {
+struct LivePanelView: View {
     @ObservedObject var model: LiveCaptionsModel
+    @ObservedObject var companion: CallCompanion
+    var bookmark: () -> Void
     var openFull: () -> Void
+    @AppStorage("liveCaptionsTextSize") private var textSize = 16.0
+    @AppStorage("liveCaptionsTranslationFirst") private var translationFirst = false
+    @State private var showOptions = false
+    @State private var asking = false
+    @FocusState private var boxFocused: Bool
+    @Environment(\.colorScheme) private var scheme
+
+    private var dark: Bool { scheme == .dark }
+    private var meColor: Color { dark ? Color(red: 0.5, green: 0.7, blue: 1) : Color(red: 0.04, green: 0.39, blue: 0.84) }
+    private var themColor: Color { dark ? Color(red: 1, green: 0.72, blue: 0.42) : Color(red: 0.71, green: 0.31, blue: 0.04) }
+    /// The panel's text: final lines, lines still being heard, translations, small print.
+    private var textColor: Color { dark ? Color(white: 0.96) : Color(white: 0.11) }
+    private var liveColor: Color { dark ? Color(white: 0.78) : Color(white: 0.4) }
+    private var subtleColor: Color { dark ? Color(white: 0.72) : Color(white: 0.36) }
+    /// A light wash over the panel: white on dark, black on light.
+    private func wash(_ amount: Double) -> Color { (dark ? Color.white : Color.black).opacity(amount * (dark ? 1 : 0.6)) }
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 6) {
-                Circle().fill(model.recording ? Color.red : Color.secondary).frame(width: 7, height: 7)
-                Text(model.meetingTitle ?? (model.recording ? "Live captions" : "Not recording"))
-                    .font(.caption.bold())
-                    .lineLimit(1)
-                Spacer()
-                if model.needsDownload || !model.status.isEmpty {
-                    Text(model.needsDownload ? "Translation needs a download" : model.status)
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                        .lineLimit(1)
-                }
-                Button(action: openFull) { Image(systemName: "arrow.up.left.and.arrow.down.right") }
-                    .buttonStyle(.borderless)
-                    .help("Open the whole call in TeamsWatcher: notes, questions, options")
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            CaptionStream(model: model, compact: true)
+            header
+            if showOptions { options }
+            CallHelpBar(model: model, companion: companion)
+            captions
+            if !companion.question.isEmpty { answerCard }
+            Divider().opacity(0.5)
+            box
+            LiveStatusBar(model: model)
         }
-        .frame(minWidth: 320, minHeight: 110)
+        .foregroundColor(textColor)
+        .frame(minWidth: 360, minHeight: 360)
+        .translationTask(model.downloadConfig) { session in
+            do {
+                try await session.prepareTranslation()
+                await MainActor.run { model.downloadFinished() }
+            } catch {
+                await MainActor.run {
+                    model.downloadConfig = nil
+                    model.status = "The translation languages weren't downloaded."
+                }
+            }
+        }
+    }
+
+    private var header: some View {
+        HStack(spacing: 8) {
+            Circle().fill(model.recording ? Color(red: 1, green: 0.35, blue: 0.31) : Color.secondary)
+                .frame(width: 8, height: 8)
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                Text(headerTitle(at: context.date))
+                    .font(.system(size: 13, weight: .semibold))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            Spacer(minLength: 4)
+            Button(action: bookmark) { Image(systemName: "bookmark") }
+                .help("Bookmark this moment (\(bookmarkShortcutLabel))")
+                .disabled(!model.recording)
+                .accessibilityLabel("Bookmark this moment")
+            Button { withAnimation(.easeOut(duration: 0.15)) { showOptions.toggle() } } label: {
+                Image(systemName: "slider.horizontal.3")
+            }
+            .help("Caption options: language, translation, text size")
+            .accessibilityLabel("Caption options")
+        }
+        .buttonStyle(.borderless)
+        .font(.system(size: 15))
+        .padding(.leading, 76)  // clear of the window buttons
+        .padding(.trailing, 10)
+        .frame(height: 40)
+        .overlay(alignment: .bottom) { Divider().opacity(0.5) }
+    }
+
+    private func headerTitle(at now: Date) -> String {
+        let name = model.meetingTitle ?? (model.recording ? "Live call" : "Not recording")
+        guard model.recording else { return name }
+        let total = Int(max(0, now.timeIntervalSince(model.recordingStart)))
+        let (h, m, sec) = (total / 3600, (total % 3600) / 60, total % 60)
+        let time = h > 0 ? String(format: "%d:%02d:%02d", h, m, sec) : String(format: "%02d:%02d", m, sec)
+        return "\(time) · \(name)"
+    }
+
+    private var options: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 10) {
+                GridRow {
+                    option("Spoken") {
+                        Picker("Spoken", selection: $model.language) {
+                            ForEach(liveLanguages, id: \.id) { Text($0.name).tag($0.id) }
+                        }
+                    }
+                    option("Translate to") {
+                        Picker("Translate to", selection: $model.translateTo) {
+                            Text("Off").tag("")
+                            ForEach(liveLanguages, id: \.id) { Text($0.name).tag(liveLanguageCode($0.id)) }
+                        }
+                    }
+                }
+                GridRow {
+                    option("Text size") {
+                        HStack(spacing: 10) {
+                            Button("A−") { textSize = max(11, textSize - 2) }.accessibilityLabel("Smaller text")
+                            Text("·").foregroundColor(.secondary)
+                            Button("A+") { textSize = min(32, textSize + 2) }.accessibilityLabel("Larger text")
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                    option("Show first") {
+                        Picker("Show first", selection: $translationFirst) {
+                            Text("Original").tag(false)
+                            Text("Translation").tag(true)
+                        }
+                        .disabled(!model.translating)
+                    }
+                }
+            }
+            HStack {
+                Button("Clear Captions", action: model.clear)
+                Spacer()
+                Button("Open in TeamsWatcher Window", action: openFull)
+            }
+            .buttonStyle(.link)
+            .font(.caption)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .background(wash(0.05))
+    }
+
+    private func option(_ label: String, @ViewBuilder content: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label).font(.caption).foregroundColor(subtleColor)
+            content().labelsHidden().pickerStyle(.menu).fixedSize()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var captions: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 14) {
+                    if model.rows.isEmpty {
+                        Text(model.recording ? "Listening…" : "Captions appear here while a call is being recorded.")
+                            .font(.system(size: textSize))
+                            .foregroundColor(.secondary)
+                    }
+                    ForEach(model.rows) { row in
+                        captionRow(row).id(row.id)
+                    }
+                    Color.clear.frame(height: 1).id("bottom")
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .onChange(of: model.revision) { _, _ in
+                withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("bottom", anchor: .bottom) }
+            }
+        }
+    }
+
+    private func captionRow(_ row: LiveCaptionsModel.Row) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 5) {
+                Text(row.isMe ? model.meLabel : model.themLabel)
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundColor(row.isMe ? meColor : themColor)
+                if row.asked {
+                    Image(systemName: "person.wave.2.fill").font(.system(size: 10)).foregroundColor(themColor)
+                        .help("Asked of you")
+                }
+            }
+            let first = translationFirst ? (row.translation ?? row.text) : row.text
+            let second = translationFirst ? (row.translation == nil ? nil : row.text) : row.translation
+            Text(first)
+                .font(.system(size: textSize))
+                .lineSpacing(2)
+                .foregroundColor(row.live ? liveColor : textColor)
+                .textSelection(.enabled)
+            if let second {
+                Text(second)
+                    .font(.system(size: textSize * 0.875))
+                    .italic()
+                    .foregroundColor(subtleColor)
+                    .textSelection(.enabled)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var answerCard: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(companion.question).font(.system(size: 13, weight: .semibold))
+                Spacer()
+                if companion.busy { ProgressView().controlSize(.small) }
+                Button { companion.dismissAnswer() } label: { Image(systemName: "xmark.circle.fill") }
+                    .buttonStyle(.borderless)
+                    .foregroundColor(.secondary)
+                    .help(companion.busy ? "Stop" : "Close")
+            }
+            if companion.answer.isEmpty {
+                Text(companion.askStatus).font(.system(size: 13)).foregroundColor(.secondary)
+            } else {
+                ScrollView {
+                    Text(answerText)
+                        .font(.system(size: 13))
+                        .lineSpacing(2)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxHeight: 140)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(RoundedRectangle(cornerRadius: 10).fill(wash(0.07)))
+        .padding(.horizontal, 14)
+        .padding(.bottom, 10)
+    }
+
+    private var answerText: AttributedString {
+        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        return (try? AttributedString(markdown: companion.answer, options: options)) ?? AttributedString(companion.answer)
+    }
+
+    private var box: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Picker("", selection: $asking) {
+                    Text("Note").tag(false)
+                    Text("Ask").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+                Spacer()
+                Menu {
+                    Button("The Last Few Minutes") { companion.catchMeUp("catchup") }
+                    Button("The Whole Call So Far") { companion.catchMeUp("whole") }
+                    Divider()
+                    Button("Suggest Questions I Could Ask") { companion.suggestQuestions() }
+                } label: {
+                    Text("What did I miss?")
+                } primaryAction: {
+                    companion.catchMeUp("catchup")
+                }
+                .menuStyle(.button)
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
+                .controlSize(.small)
+                .fixedSize()
+                .disabled(companion.busy)
+            }
+            Group {
+                if asking {
+                    TextField("Ask about this call, e.g. what did they just ask me?", text: $companion.askText)
+                        .onSubmit { companion.ask(nil) }
+                        .disabled(companion.busy)
+                } else {
+                    TextField("A note for this moment", text: $companion.noteText)
+                        .onSubmit { companion.saveNote() }
+                        .disabled(!model.recording)
+                }
+            }
+            .textFieldStyle(.plain)
+            .font(.system(size: 13))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(RoundedRectangle(cornerRadius: 8).fill(wash(0.08)))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(wash(0.16)))
+            .focused($boxFocused)
+            Text(footnote).font(.system(size: 11)).foregroundColor(subtleColor)
+        }
+        .padding(.horizontal, 14)
+        .padding(.top, 10)
+        .padding(.bottom, 12)
+    }
+
+    private var footnote: String {
+        if asking { return "Answered by the local model from the call so far." }
+        let count = companion.notesSaved.count
+        let sofar = count == 0 ? "" : count == 1 ? " 1 note so far." : " \(count) notes so far."
+        return "Return saves it to the transcript at this time.\(sofar)"
     }
 }

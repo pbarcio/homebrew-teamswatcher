@@ -329,3 +329,31 @@ def test_no_followup_without_summary_or_when_off(tmp_path, monkeypatch):
     config.export.followup_email = False
     assert pipeline._extract_actions(config, TranscriptResult(segments=[]), tmp_path, summary="x") == 0
     assert called == []
+
+
+def test_detailed_followup_uses_transcript_and_chapters():
+    from ownscribe.chapters import Chapter
+    from ownscribe.followup import compact_transcript, draft_followup, notes_for_followup
+
+    transcript = "# Transcript\n\n**Duration:** 5:00\n\n**Ana** [00:05]\nThe cutover moves.\n[00:09] To the 9th.\n"
+    compact = compact_transcript(transcript)
+    assert compact == "Ana: The cutover moves. To the 9th."
+    notes = notes_for_followup("# Meeting Summary\n\n- Cutover moved.", None, compact,
+                               [Chapter(0, "Cutover date", "Moved to the 9th")], detailed=True)
+    assert "Topics, in order:\n- Cutover date: Moved to the 9th" in notes and "Ana: The cutover" in notes
+
+    class Model:
+        def _input_budget(self, system, template):
+            return 10000
+
+        def count_tokens(self, text):
+            return len(text) // 4
+
+        def chat(self, system, prompt):
+            self.seen = (system, prompt)
+            return "Subject: Cutover\n\nHi Ana,\n\nDetails.\n\nThanks,"
+
+    model = Model()
+    email = draft_followup(model, notes=notes, title="Sync", me="Pierce", people=["Ana"], style="detailed")
+    assert email.subject == "Cutover"
+    assert "thorough" in model.seen[0] and "**Discussion**" in model.seen[1]

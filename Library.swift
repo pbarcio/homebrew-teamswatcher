@@ -21,6 +21,13 @@ struct MeetingItem: Identifiable, Hashable {
     var hasSpeakers: Bool
     var openActions: Int
     var unnamed: Int
+    /// "call", "room" (in person) or "memo", from meeting.json.
+    var kind = "call"
+    /// Taken off To Review by hand (meeting.json "review_dismissed").
+    var dismissed = false
+
+    var kindLabel: String { kind == "room" ? "In person" : kind == "memo" ? "Memo" : "Call" }
+    var kindSymbol: String { kind == "room" ? "person.2" : kind == "memo" ? "waveform" : "video" }
 }
 
 struct TranscriptLine: Identifiable {
@@ -43,9 +50,9 @@ struct TranscriptTurn: Identifiable {
 struct ActionEntry: Identifiable, Hashable {
     let id: String
     let text: String
-    let owner: String?
+    var owner: String?
     let due: String?
-    let dueDate: String?
+    var dueDate: String?
     let at: Double?
     var done: Bool
     let meetingID: String
@@ -268,6 +275,38 @@ enum ActionsFile {
         return object["items"] as? [[String: Any]] ?? []
     }
 
+    /// Sets (or, with nil, removes) one field of one item, keeping everything else in the file.
+    static func setField(_ folder: URL, id: String, _ key: String, _ value: Any?) -> Bool {
+        guard let data = try? Data(contentsOf: url(folder)),
+              var object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              var items = object["items"] as? [[String: Any]],
+              let index = items.firstIndex(where: { $0["id"] as? String == id }) else { return false }
+        if let value { items[index][key] = value } else { items[index].removeValue(forKey: key) }
+        object["items"] = items
+        guard let out = try? JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys])
+        else { return false }
+        return (try? out.write(to: url(folder))) != nil
+    }
+
+    /// Puts the items in the order of *ids*; items not named keep their places.
+    static func reorder(_ folder: URL, ids: [String]) -> Bool {
+        guard let data = try? Data(contentsOf: url(folder)),
+              var object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let items = object["items"] as? [[String: Any]] else { return false }
+        let named = Set(ids)
+        let byID = Dictionary(items.compactMap { item in (item["id"] as? String).map { ($0, item) } },
+                              uniquingKeysWith: { a, _ in a })
+        var queue = ids.compactMap { byID[$0] }[...]
+        let reordered = items.map { item -> [String: Any] in
+            guard let id = item["id"] as? String, named.contains(id), let next = queue.popFirst() else { return item }
+            return next
+        }
+        object["items"] = reordered
+        guard let out = try? JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys])
+        else { return false }
+        return (try? out.write(to: url(folder))) != nil
+    }
+
     /// Sets "done" on one item in place, keeping everything else in the file.
     static func setDone(_ folder: URL, id: String, done: Bool) -> Bool {
         guard let data = try? Data(contentsOf: url(folder)),
@@ -286,8 +325,7 @@ enum ActionsFile {
 
 final class LibraryModel: ObservableObject {
     enum Tab: String, CaseIterable, Identifiable {
-        case summary = "Summary", transcript = "Transcript", actions = "Action Items", followup = "Follow-up Email"
-        case speakers = "Speakers", ask = "Ask"
+        case summary = "Summary", transcript = "Transcript", followup = "Follow-up Email", ask = "Ask"
         var id: String { rawValue }
     }
 
@@ -298,6 +336,9 @@ final class LibraryModel: ObservableObject {
     static let topicsID = "__topics__"
     static let digestID = "__digest__"
     static let todayID = "__today__"
+    static let askAllID = "__ask__"
+    static let reviewID = "__review__"
+    static let projectID = "__project__"
 
     @Published var meetings: [MeetingItem] = []
     @Published var selection: String?
@@ -309,6 +350,8 @@ final class LibraryModel: ObservableObject {
     /// Where the transcript should scroll to (seconds), set by clicking an action item's time.
     @Published var scrollTarget: Double?
     @Published var busyMessage: String?
+    /// What went wrong with the last background command, shown until dismissed.
+    @Published var lastError: String?
     /// Goes up each time an ownscribe run finishes, so open views reload their files.
     @Published var revision = 0
     /// A call is being recorded: the sidebar shows "Live now".
@@ -323,8 +366,18 @@ final class LibraryModel: ObservableObject {
     let digest = DigestModel()
     /// The calendar and Reminders (shared with the app).
     var eventKit = CalendarLink()
-    var calendarEnabled = true
+    var calendarEnabled = false
     var calendar: CalendarLink? { calendarEnabled ? eventKit : nil }
+    /// The meeting whose speakers are being named, shown as a sheet over the window.
+    @Published var speakersSheet: String?
+    /// Correct Spelling…: the meeting it was opened on, and the words to replace.
+    @Published var correction: (meetingID: String, wrong: String)?
+    /// Questions across every meeting (the sidebar's Ask All Meetings).
+    lazy var askAll: AskModel = {
+        let model = AskModel()
+        model.ownscribePath = ownscribePath
+        return model
+    }()
     /// Show only this project's meetings ("" = meetings in no project; nil = all).
     @Published var projectFilter: String?
     private var insightsWatcher: AnyCancellable?
@@ -337,6 +390,8 @@ final class LibraryModel: ObservableObject {
     var rootPath = ""
     var ownscribePath = ""
     var openNotes: ((String) -> Void)?
+    /// Opens the Settings window (on Notes, for Review Older Meetings).
+    var openSettings: (() -> Void)?
     private var index: [String: String] = [:]  // folder → lowercased transcript + summary
     private var askModels: [String: AskModel] = [:]
     private var speakersModels: [String: SpeakersModel] = [:]
@@ -396,10 +451,17 @@ final class LibraryModel: ObservableObject {
                     !($0["named"] as? Bool ?? false) && (($0["label"] as? String) ?? "").hasPrefix("Speaker ")
                 }.count
             }
+            var kind = "call"
+            var dismissed = false
+            if let data = try? Data(contentsOf: folder.appendingPathComponent("meeting.json")),
+               let info = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                if let value = info["kind"] as? String, ["room", "memo"].contains(value) { kind = value }
+                dismissed = info["review_dismissed"] as? Bool ?? false
+            }
             items.append(MeetingItem(id: folder.path, folder: folder, title: title ?? "Recording", started: date,
                                      hasSummary: summary != nil, hasSpeakers: hasSpeakers,
                                      openActions: actions.filter { !($0["done"] as? Bool ?? false) }.count,
-                                     unnamed: unnamed))
+                                     unnamed: unnamed, kind: kind, dismissed: dismissed))
         }
         return items.sorted { $0.started > $1.started }
     }
@@ -452,6 +514,129 @@ final class LibraryModel: ObservableObject {
     }
 
     var openActionCount: Int { actions.filter { !$0.done }.count }
+
+    /// Each meeting's length in seconds and its index entry, from the meetings index.
+    private var entryCache: (count: Int, entries: [String: IndexEntry]) = (-1, [:])
+    func entry(_ id: String) -> IndexEntry? {
+        if entryCache.count != insights.generation {
+            entryCache = (insights.generation,
+                          Dictionary(insights.entries.map { ($0.folder, $0) }, uniquingKeysWith: { a, _ in a }))
+        }
+        return entryCache.entries[id]
+    }
+
+    /// Meetings that need something from you: voices to name, or no summary yet.
+    var toReview: [MeetingItem] { meetings.filter { !$0.dismissed && ($0.unnamed > 0 || !$0.hasSummary) } }
+
+    /// Takes meetings off To Review (they stay in the list); saved in each meeting.json.
+    func dismissReview(_ items: [MeetingItem]) {
+        for item in items {
+            let url = item.folder.appendingPathComponent("meeting.json")
+            var info = (try? Data(contentsOf: url)).flatMap {
+                try? JSONSerialization.jsonObject(with: $0) as? [String: Any]
+            } ?? [:]
+            info["review_dismissed"] = true
+            if let data = try? JSONSerialization.data(withJSONObject: info, options: [.prettyPrinted, .sortedKeys]) {
+                try? data.write(to: url)
+            }
+            if let i = meetings.firstIndex(where: { $0.id == item.id }) { meetings[i].dismissed = true }
+        }
+    }
+
+    /// Back-to-back recordings that look like one call cut in two: the second started within
+    /// 10 minutes of the first ending, and they share a title or one is just a join.
+    var splitCalls: [(first: MeetingItem, second: MeetingItem)] {
+        let calls = meetings.filter { $0.kind == "call" && !$0.dismissed }.sorted { $0.started < $1.started }
+        var pairs: [(MeetingItem, MeetingItem)] = []
+        for (a, b) in zip(calls, calls.dropFirst()) {
+            let length = entry(a.id)?.duration ?? 0
+            let gap = b.started.timeIntervalSince(a.started) - length
+            guard gap < 10 * 60, b.started.timeIntervalSince(a.started) < 4 * 3600 else { continue }
+            let base = { (t: String) in t.components(separatedBy: " · ")[0].lowercased() }
+            let joinish = { (t: String) in ["meeting join", "join", "recording", "microsoft teams"].contains(t.lowercased()) }
+            if base(a.title) == base(b.title) || joinish(a.title) || joinish(b.title) {
+                pairs.append((a, b))
+            }
+        }
+        return pairs.reversed()
+    }
+
+    /// Joins two recordings of one call; the summary is written again for the whole call.
+    func merge(_ first: MeetingItem, _ second: MeetingItem) {
+        let alert = NSAlert()
+        alert.messageText = "Join these into one meeting?"
+        alert.informativeText = "“\(second.title)” is added after “\(first.title)”, and its folder goes to the Trash. "
+            + "The summary is written again for the whole call."
+        alert.addButton(withTitle: "Join")
+        alert.addButton(withTitle: "Cancel")
+        NSApp.activate()
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        releaseAudio?()
+        run(["merge", first.folder.path, second.folder.path, "--summarize"], message: "Joining the recordings…",
+            follow: first)
+    }
+    var unnamedVoiceCount: Int { meetings.reduce(0) { $0 + $1.unnamed } }
+
+    /// Called before a meeting's files go away or move, so its audio isn't held open.
+    var releaseAudio: (() -> Void)?
+
+    /// Moves a meeting's folder to the Trash, after asking. It can be put back from there.
+    func moveToTrash(_ meeting: MeetingItem) {
+        let alert = NSAlert()
+        alert.messageText = "Move “\(meeting.title)” to the Trash?"
+        alert.informativeText = "Its transcript, summary, notes, action items and audio go to the Trash. "
+            + "You can put it back from there until the Trash is emptied."
+        alert.addButton(withTitle: "Move to Trash")
+        alert.addButton(withTitle: "Cancel")
+        alert.buttons.first?.hasDestructiveAction = true
+        NSApp.activate()
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        releaseAudio?()
+        do {
+            try FileManager.default.trashItem(at: meeting.folder, resultingItemURL: nil)
+        } catch {
+            let failed = NSAlert()
+            failed.messageText = "Couldn't move it to the Trash"
+            failed.informativeText = error.localizedDescription
+            failed.runModal()
+            return
+        }
+        if selection == meeting.id {
+            let visible = filtered
+            let index = visible.firstIndex { $0.id == meeting.id } ?? 0
+            let next = visible.indices.contains(index + 1) ? visible[index + 1]
+                : index > 0 ? visible[index - 1] : nil
+            selection = next?.id
+        }
+        meetings.removeAll { $0.id == meeting.id }
+        actions.removeAll { $0.meetingID == meeting.id }
+        reload()
+    }
+
+    /// Asks for a new title, then renames the recording (its folder and notes).
+    func rename(_ meeting: MeetingItem) {
+        let alert = NSAlert()
+        alert.messageText = "Rename Meeting"
+        alert.informativeText = "The folder and notes get the new name. The date and time stay."
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
+        field.stringValue = meeting.title
+        alert.accessoryView = field
+        alert.addButton(withTitle: "Rename")
+        alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = field
+        NSApp.activate()
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let title = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty, title != meeting.title else { return }
+        releaseAudio?()
+        run(["rename", meeting.folder.path, title], message: "Renaming…", follow: meeting)
+    }
+
+    /// Opens a meeting with its Name Speakers sheet.
+    func nameSpeakers(meetingID: String) {
+        selection = meetingID
+        speakersSheet = meetingID
+    }
 
     /// Meetings in the index, in the project chosen in the sidebar.
     var visibleEntries: [IndexEntry] {
@@ -522,14 +707,73 @@ final class LibraryModel: ObservableObject {
         importFiles(panel.urls, memo: memo)
     }
 
+    /// The meeting's folder, or where it went if it was renamed since the list was read (Review
+    /// Older Meetings adds topics to titles): same date and time, a longer title. Reloads then.
+    func folder(_ meetingID: String) -> URL {
+        let url = URL(fileURLWithPath: meetingID)
+        if FileManager.default.fileExists(atPath: url.path) { return url }
+        let name = url.lastPathComponent
+        let parent = url.deletingLastPathComponent()
+        let siblings = (try? FileManager.default.contentsOfDirectory(atPath: parent.path)) ?? []
+        // "2026-11-20 Fri 09.30 – Teams NRC" → "… – Teams NRC · Routing fix", or a new title at the same time.
+        let stamp = name.components(separatedBy: " – ").first.map { $0 + " – " } ?? name
+        let sameTime = siblings.filter { $0.hasPrefix(stamp) }
+        guard let moved = siblings.first(where: { $0.hasPrefix(name + " · ") }) ?? (sameTime.count == 1 ? sameTime[0] : nil)
+        else { return url }
+        DispatchQueue.main.async { [weak self] in self?.reload() }
+        return parent.appendingPathComponent(moved)
+    }
+
     func setDone(_ entry: ActionEntry, _ done: Bool) {
-        guard ActionsFile.setDone(URL(fileURLWithPath: entry.meetingID), id: entry.id, done: done) else { return }
+        guard ActionsFile.setDone(folder(entry.meetingID), id: entry.id, done: done) else { return }
         if let i = actions.firstIndex(where: { $0.id == entry.id && $0.meetingID == entry.meetingID }) {
             actions[i].done = done
         }
         if let m = meetings.firstIndex(where: { $0.id == entry.meetingID }) {
             meetings[m].openActions = actions.filter { $0.meetingID == entry.meetingID && !$0.done }.count
         }
+    }
+
+    /// Gives an action item a due date (nil clears it).
+    func setDue(_ entry: ActionEntry, _ date: Date?) {
+        let value = date.map { DigestModel.dayString($0) }
+        guard ActionsFile.setField(folder(entry.meetingID), id: entry.id, "due_date", value) else { return }
+        if let i = actions.firstIndex(where: { $0.id == entry.id && $0.meetingID == entry.meetingID }) {
+            actions[i].dueDate = value
+        }
+    }
+
+    /// Gives an action item to someone (nil: nobody).
+    func setOwner(_ entry: ActionEntry, _ owner: String?) {
+        guard ActionsFile.setField(folder(entry.meetingID), id: entry.id, "owner", owner) else { return }
+        if let i = actions.firstIndex(where: { $0.id == entry.id && $0.meetingID == entry.meetingID }) {
+            actions[i].owner = owner
+        }
+    }
+
+    /// Everyone action items have been given to, most items first.
+    var actionOwners: [String] {
+        let counts = Dictionary(grouping: actions.compactMap(\.owner).filter { !$0.isEmpty }, by: { $0 })
+        return counts.sorted { $0.value.count != $1.value.count ? $0.value.count > $1.value.count : $0.key < $1.key }
+            .map(\.key)
+    }
+
+    /// Drag to reorder one meeting's action items: *visible* in their new order.
+    func reorderActions(meetingID: String, _ visible: [ActionEntry]) {
+        guard ActionsFile.reorder(folder(meetingID), ids: visible.map(\.id)) else { return }
+        let positions = actions.indices.filter { i in visible.contains { $0.id == actions[i].id && $0.meetingID == meetingID } }
+        for (slot, entry) in zip(positions, visible) { actions[slot] = entry }
+    }
+
+    /// ⌘[ and ⌘]: the meeting before or after the selected one in the list.
+    func selectAdjacent(_ step: Int) {
+        let list = filtered
+        guard let current = list.firstIndex(where: { $0.id == selection }) else {
+            selection = list.first?.id
+            return
+        }
+        let next = current + step
+        if list.indices.contains(next) { selection = list[next].id }
     }
 
     func show(meetingID: String, at seconds: Double?) {
@@ -563,10 +807,23 @@ final class LibraryModel: ObservableObject {
     /// Runs ownscribe in the background, then reloads. With *follow*, stays on that meeting
     /// even if ownscribe renamed its folder (Create Summary retitles it).
     func run(_ args: [String], message: String, follow: MeetingItem? = nil, then done: (() -> Void)? = nil) {
-        guard busyMessage == nil, FileManager.default.isExecutableFile(atPath: ownscribePath) else { return }
+        guard busyMessage == nil else {
+            lastError = "Wait for “\(busyMessage ?? "")” to finish, then try again."
+            return
+        }
+        guard FileManager.default.isExecutableFile(atPath: ownscribePath) else {
+            lastError = "ownscribe wasn't found at \(ownscribePath)."
+            return
+        }
         busyMessage = message
+        lastError = nil
         let before = Set(meetings.map(\.id))
         let path = ownscribePath
+        // A meeting renamed since the list was read (Review Older Meetings adds topics): use its new folder.
+        let root = rootPath
+        let args = args.map { arg in
+            arg.hasPrefix(root) && !FileManager.default.fileExists(atPath: arg) ? folder(arg).path : arg
+        }
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let process = Process()
             process.executableURL = URL(fileURLWithPath: path)
@@ -574,14 +831,33 @@ final class LibraryModel: ObservableObject {
             var env = ProcessInfo.processInfo.environment
             env["PATH"] = shellPath
             process.environment = env
+            let errors = Pipe()
             process.standardOutput = FileHandle.nullDevice
-            process.standardError = FileHandle.nullDevice
+            process.standardError = errors
             process.standardInput = FileHandle.nullDevice
-            try? process.run()
-            process.waitUntilExit()
+            var detail = ""
+            var failed = false
+            do {
+                try process.run()
+                let data = errors.fileHandleForReading.readDataToEndOfFile()
+                process.waitUntilExit()
+                detail = String(decoding: data, as: UTF8.self)
+                failed = process.terminationStatus != 0
+            } catch {
+                detail = error.localizedDescription
+                failed = true
+            }
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.busyMessage = nil
+                if failed {
+                    let lines = detail.split(separator: "\n").map(String.init)
+                        .filter { !$0.hasPrefix("  ") && !$0.hasPrefix("Traceback") }
+                    let tail = lines.suffix(2).joined(separator: " ").replacingOccurrences(of: "Error: ", with: "")
+                    self.lastError = "\(message.replacingOccurrences(of: "…", with: "")) didn't work"
+                        + (tail.isEmpty ? "." : ": \(tail)")
+                    log("Command failed: ownscribe \(args.joined(separator: " ")): \(detail.suffix(800))")
+                }
                 self.revision += 1
                 self.reload { [weak self] in
                     done?()
@@ -596,29 +872,91 @@ final class LibraryModel: ObservableObject {
     }
 }
 
-final class AudioPlayback: ObservableObject {
+/// Where playback is, updated a few times a second. Kept apart from AudioPlayback so only
+/// the playback bar and the transcript redraw as it moves, not the whole meeting page.
+final class PlaybackClock: ObservableObject {
+    @Published var time: Double = 0
+    @Published var duration: Double = 0
+}
+
+final class AudioPlayback: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published var playing = false
     @Published var folder: URL?
+    /// 1, 1.25, 1.5 or 2.
+    @Published var rate: Float = 1 { didSet { player?.rate = rate } }
+    let clock = PlaybackClock()
     private var player: AVAudioPlayer?
+    private var ticker: Timer?
 
+    /// Opens *url* (if it isn't open already) without playing it.
+    @discardableResult
+    func load(_ url: URL) -> AVAudioPlayer? {
+        if player?.url != url {
+            stop()
+            player = try? AVAudioPlayer(contentsOf: url)
+            player?.enableRate = true
+            player?.rate = rate
+            player?.delegate = self
+            player?.prepareToPlay()
+            folder = url.deletingLastPathComponent()
+            clock.duration = player?.duration ?? 0
+            clock.time = 0
+        }
+        return player
+    }
+
+    /// Plays from a second before *seconds*, so the line starts cleanly.
     func play(_ url: URL, at seconds: Double) {
-        if player?.url != url { player = try? AVAudioPlayer(contentsOf: url) }
-        guard let player else { return }
-        player.currentTime = max(0, seconds - 1)
-        player.play()
-        playing = true
-        folder = url.deletingLastPathComponent()
+        guard let player = load(url) else { return }
+        player.currentTime = min(max(0, seconds - 1), player.duration)
+        resume()
     }
 
     func toggle() {
         guard let player else { return }
-        if player.isPlaying { player.pause() } else { player.play() }
-        playing = player.isPlaying
+        if player.isPlaying { pause() } else { resume() }
+    }
+
+    func seek(to seconds: Double) {
+        guard let player else { return }
+        player.currentTime = min(max(0, seconds), player.duration)
+        clock.time = player.currentTime
+    }
+
+    func skip(_ seconds: Double) { seek(to: (player?.currentTime ?? 0) + seconds) }
+
+    private func resume() {
+        guard let player else { return }
+        player.rate = rate
+        player.play()
+        playing = true
+        clock.time = player.currentTime
+        ticker?.invalidate()
+        ticker = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
+            guard let self, let player = self.player else { return }
+            self.clock.time = player.currentTime
+        }
+        RunLoop.main.add(ticker!, forMode: .common)
+    }
+
+    func pause() {
+        player?.pause()
+        playing = false
+        ticker?.invalidate()
+        ticker = nil
+        if let player { clock.time = player.currentTime }
     }
 
     func stop() {
         player?.stop()
         playing = false
+        ticker?.invalidate()
+        ticker = nil
+    }
+
+    func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        pause()
+        clock.time = player.duration
     }
 
     /// Lets go of the file, so it is read again next time (after its audio was changed).
@@ -626,6 +964,110 @@ final class AudioPlayback: ObservableObject {
         stop()
         player = nil
         folder = nil
+        clock.time = 0
+        clock.duration = 0
+    }
+}
+
+/// Under the meeting when its audio was kept: play/pause, back and forward 15 seconds, a
+/// slider to scrub through the call, where you are, and the speed.
+struct PlaybackBar: View {
+    @ObservedObject var audio: AudioPlayback
+    @ObservedObject var clock: PlaybackClock
+    let url: URL
+    /// Who spoke when, and bookmarks and action items, drawn as a strip over the controls.
+    var segments: [SpeakerSegment] = []
+    var pins: [TimelinePin] = []
+    @State private var dragging: Double?
+    @State private var fileDuration: Double = 0
+
+    private var isMine: Bool { audio.folder?.path == url.deletingLastPathComponent().path }
+    private var duration: Double { isMine && clock.duration > 0 ? clock.duration : fileDuration }
+    private var time: Double { dragging ?? (isMine ? clock.time : 0) }
+
+    var body: some View {
+        VStack(spacing: 4) {
+            if !segments.isEmpty || !pins.isEmpty {
+                SpeakerTimeline(segments: segments, pins: pins, duration: max(duration, 1), time: time,
+                                seek: { target in
+                                    audio.load(url)
+                                    audio.seek(to: target)
+                                },
+                                play: { target in audio.play(url, at: target) })
+            }
+            controls
+        }
+        .buttonStyle(.borderless)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(.bar)
+        .onAppear {
+            fileDuration = (try? AVAudioPlayer(contentsOf: url))?.duration ?? 0
+        }
+    }
+
+    private var controls: some View {
+        HStack(spacing: 12) {
+            Button { audio.load(url); audio.skip(-15) } label: { Image(systemName: "gobackward.15") }
+                .help("Back 15 seconds")
+            Button {
+                if isMine { audio.toggle() } else { audio.play(url, at: 1) }
+            } label: {
+                Image(systemName: isMine && audio.playing ? "pause.fill" : "play.fill")
+                    .frame(width: 18)
+            }
+            .help(isMine && audio.playing ? "Pause" : "Play")
+            Button { audio.load(url); audio.skip(15) } label: { Image(systemName: "goforward.15") }
+                .help("Forward 15 seconds")
+            Text(clockString(time)).monospacedDigit().foregroundColor(.secondary)
+                .frame(minWidth: 44, alignment: .trailing)
+            Slider(value: Binding(get: { time }, set: { dragging = $0 }),
+                   in: 0...max(duration, 1)) { editing in
+                guard !editing, let target = dragging else { return }
+                audio.load(url)
+                audio.seek(to: target)
+                dragging = nil
+            }
+            .accessibilityLabel("Position in the recording")
+            Text(clockString(duration)).monospacedDigit().foregroundColor(.secondary)
+                .frame(minWidth: 44, alignment: .leading)
+            Menu {
+                ForEach([Float(1), 1.25, 1.5, 2], id: \.self) { speed in
+                    Button { audio.rate = speed } label: {
+                        if audio.rate == speed { Label(speedLabel(speed), systemImage: "checkmark") }
+                        else { Text(speedLabel(speed)) }
+                    }
+                }
+            } label: {
+                Text(speedLabel(audio.rate)).monospacedDigit()
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .help("Playback speed")
+        }
+    }
+
+    private func speedLabel(_ speed: Float) -> String {
+        speed == 1 ? "1×" : String(format: "%g×", speed)
+    }
+}
+
+/// The transcript document with the line being played highlighted.
+struct PlayingTranscript: View {
+    @ObservedObject var clock: PlaybackClock
+    /// This meeting's recording is the one loaded, and whether it's playing.
+    let loaded: Bool
+    let playing: Bool
+    let text: NSAttributedString
+    let contentKey: String
+    var scrollRequest: (location: Int, id: UUID)?
+    var onLink: ((URL) -> Void)?
+    var selectionMenu: ((NSAttributedString) -> [NSMenuItem])?
+
+    var body: some View {
+        DocumentText(text: text, contentKey: contentKey, scrollRequest: scrollRequest, onLink: onLink,
+                     selectionMenu: selectionMenu, playhead: loaded && (playing || clock.time > 0) ? clock.time : nil,
+                     followPlayhead: playing)
     }
 }
 
@@ -644,21 +1086,28 @@ struct LibraryView: View {
     var body: some View {
         NavigationSplitView {
             List(selection: $model.selection) {
-                if model.calendar != nil {
-                    Label("Today", systemImage: "sun.max").tag(LibraryModel.todayID)
-                }
                 if model.liveActive, model.liveView != nil {
-                    Section {
-                        Label {
-                            Text(model.liveTitle.map { "Live now · \($0)" } ?? "Live now").lineLimit(1)
-                        } icon: {
-                            Image(systemName: "record.circle").foregroundColor(.red)
-                                .symbolEffect(.pulse, options: .repeating)
+                    Label {
+                        HStack {
+                            Text(model.liveTitle.map { "Live now · \($0)" } ?? "Live now")
+                                .fontWeight(.semibold).lineLimit(1)
+                            Spacer()
+                            if let started = model.liveStarted {
+                                Text(timerInterval: started...Date.distantFuture, countsDown: false)
+                                    .monospacedDigit().font(.caption)
+                            }
                         }
-                        .tag(LibraryModel.liveID)
+                        .foregroundColor(.red)
+                    } icon: {
+                        Image(systemName: "record.circle").foregroundColor(.red)
+                            .symbolEffect(.pulse, options: .repeating)
                     }
+                    .tag(LibraryModel.liveID)
+                    .listRowBackground(RoundedRectangle(cornerRadius: 6).fill(Color.red.opacity(0.12)).padding(.horizontal, 8))
                 }
                 Section {
+                    Label("Today", systemImage: "sun.max").tag(LibraryModel.todayID)
+                    Label("Ask All Meetings", systemImage: "sparkle.magnifyingglass").tag(LibraryModel.askAllID)
                     Label {
                         HStack {
                             Text("Action Items")
@@ -671,16 +1120,69 @@ struct LibraryView: View {
                         Image(systemName: "checklist")
                     }
                     .tag(LibraryModel.actionsID)
+                    Label {
+                        HStack {
+                            Text("To Review")
+                            Spacer()
+                            if !model.toReview.isEmpty {
+                                Text("\(model.toReview.count)")
+                                    .font(.caption.weight(.semibold)).monospacedDigit()
+                                    .foregroundColor(Color(red: 0.48, green: 0.29, blue: 0))
+                                    .padding(.horizontal, 7)
+                                    .background(Capsule().fill(Color(red: 1, green: 0.91, blue: 0.76)))
+                            }
+                        }
+                    } icon: {
+                        Image(systemName: "tray")
+                    }
+                    .tag(LibraryModel.reviewID)
+                    .help("Voices to name and meetings without a summary")
+                }
+                Section {
                     Label("Decisions", systemImage: "checkmark.seal").tag(LibraryModel.decisionsID)
                     Label("People", systemImage: "person.2").tag(LibraryModel.peopleID)
                     Label("Topics", systemImage: "number").tag(LibraryModel.topicsID)
                     Label("Weekly Digest", systemImage: "calendar").tag(LibraryModel.digestID)
+                    if !model.knownProjects.isEmpty {
+                        Label("Project Status", systemImage: "folder.badge.gearshape").tag(LibraryModel.projectID)
+                    }
                 }
-                ForEach(monthGroups, id: \.0) { month, items in
-                    Section(month) {
-                        ForEach(items) { meeting in
-                            MeetingRow(meeting: meeting).tag(meeting.id)
+                ForEach(groups, id: \.0) { name, items in
+                    // The whole header row opens and closes the group, with the arrow always showing on the
+                    // left (the system's own arrow only appears on hover, at the far right, over the count).
+                    let open = !collapsed.contains(name)
+                    Section {
+                        if open {
+                            ForEach(items) { meeting in
+                                MeetingRow(meeting: meeting, duration: model.entry(meeting.id)?.duration)
+                                    .tag(meeting.id)
+                                    .contextMenu { MeetingContextMenu(model: model, meeting: meeting) }
+                            }
                         }
+                    } header: {
+                        Button {
+                            var set = collapsed
+                            if NSEvent.modifierFlags.contains(.option) {  // like Finder: all groups at once
+                                set = open ? Set(groups.map(\.0)) : []
+                            } else if open { set.insert(name) } else { set.remove(name) }
+                            withAnimation(.easeInOut(duration: 0.15)) {
+                                collapsedGroups = set.sorted().joined(separator: "\n")
+                            }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 9, weight: .bold))
+                                    .rotationEffect(.degrees(open ? 90 : 0))
+                                    .frame(width: 10)
+                                Text(name)
+                                Spacer()
+                                Text("\(items.count)").monospacedDigit()
+                            }
+                            .padding(.vertical, 3)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help(open ? "Collapse \(name) (⌥-click: all)" : "Expand \(name) (⌥-click: all)")
                     }
                 }
                 if !model.searchText.isEmpty && !model.indexReady {
@@ -688,6 +1190,9 @@ struct LibraryView: View {
                 }
             }
             .listStyle(.sidebar)
+            .onDeleteCommand {
+                if let meeting = model.selectedMeeting { model.moveToTrash(meeting) }
+            }
             .safeAreaInset(edge: .top) { projectBar }
             .navigationSplitViewColumnWidth(min: 240, ideal: 290, max: 420)
         } detail: {
@@ -713,6 +1218,14 @@ struct LibraryView: View {
                 }
             } else if model.selection == LibraryModel.actionsID {
                 ActionItemsView(model: model)
+            } else if model.selection == LibraryModel.askAllID {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("Ask All Meetings").font(.title2.bold()).padding(16)
+                    Divider()
+                    AskView(model: model.askAll)
+                }
+            } else if model.selection == LibraryModel.reviewID {
+                ToReviewView(model: model, openSettings: model.openSettings)
             } else if model.selection == LibraryModel.decisionsID {
                 DecisionsView(model: model, insights: model.insights)
             } else if model.selection == LibraryModel.peopleID {
@@ -721,14 +1234,21 @@ struct LibraryView: View {
                 TopicsView(model: model, insights: model.insights)
             } else if model.selection == LibraryModel.todayID {
                 TodayView(model: model)
+            } else if model.selection == LibraryModel.projectID {
+                ProjectStatusView(model: model, insights: model.insights)
             } else if model.selection == LibraryModel.digestID {
                 DigestView(model: model, digestModel: model.digest)
             } else if let meeting = model.selectedMeeting {
                 MeetingDetailView(model: model, audio: audio, meeting: meeting)
                     .id(meeting.id)
+            } else if model.meetings.isEmpty {
+                EmptyState(symbol: "waveform.badge.mic", title: "No meetings yet",
+                           detail: "Calls in Teams, Zoom or Webex are recorded and transcribed on their own. "
+                               + "You can also import a recording or drop audio and video files here.",
+                           action: ("Import Recording…", { model.chooseFilesToImport(memo: false) }))
             } else {
-                Text(model.meetings.isEmpty ? "No meetings yet." : "Choose a meeting.")
-                    .foregroundColor(.secondary)
+                EmptyState(symbol: "sidebar.left", title: "Choose a meeting",
+                           detail: "Or press ⌃⇧Space in any app to search everything that was said.")
             }
         }
         .searchable(text: $model.searchText, placement: .sidebar, prompt: "Search meetings")
@@ -748,6 +1268,7 @@ struct LibraryView: View {
                     .help("Reload the meetings")
             }
         }
+        .onAppear { model.releaseAudio = { [weak audio] in audio?.release() } }
         .onDrop(of: [.fileURL], isTargeted: nil) { providers in
             let group = DispatchGroup()
             let lock = NSLock()
@@ -773,9 +1294,8 @@ struct LibraryView: View {
     /// "All meetings ▾": show one project's meetings, here and on the Decisions, People and Topics pages.
     private var projectBar: some View {
         let projects = model.knownProjects
-        return Group {
+        return HStack(spacing: 10) {
             if !projects.isEmpty {
-                HStack {
                     Menu {
                         Button("All Meetings") { model.projectFilter = nil }
                         Divider()
@@ -790,28 +1310,98 @@ struct LibraryView: View {
                     }
                     .menuStyle(.borderlessButton)
                     .fixedSize()
-                    Spacer()
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 4)
             }
+            Spacer()
+            Menu {
+                Picker("Group By", selection: $grouping) {
+                    Text("Date").tag("date")
+                    Text("Project").tag("project")
+                    Text("Type").tag("type")
+                }
+                .pickerStyle(.inline)
+                Divider()
+                Picker("Show", selection: $kindFilter) {
+                    Text("All Meetings").tag("all")
+                    Text("Calls").tag("call")
+                    Text("In Person").tag("room")
+                    Text("Voice Memos").tag("memo")
+                }
+                .pickerStyle(.inline)
+                Divider()
+                Button("Expand All") { collapsedGroups = "" }
+                Button("Collapse All") { collapsedGroups = groups.map(\.0).joined(separator: "\n") }
+            } label: {
+                Image(systemName: kindFilter == "all" ? "line.3.horizontal.decrease.circle"
+                                                      : "line.3.horizontal.decrease.circle.fill")
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("Group and filter the meetings")
         }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 4)
+        .background(.bar)  // rows scroll under it, not through it
     }
 
-    private var monthGroups: [(String, [MeetingItem])] {
-        var order: [String] = []
-        var groups: [String: [MeetingItem]] = [:]
-        for meeting in model.filtered {
-            let key = Self.monthFormat.string(from: meeting.started)
-            if groups[key] == nil { order.append(key) }
-            groups[key, default: []].append(meeting)
+    /// Sidebar sections the user collapsed, one name per line.
+    @AppStorage("sidebarCollapsed") private var collapsedGroups = ""
+    /// How meetings are grouped: "date", "project" or "type".
+    @AppStorage("sidebarGrouping") private var grouping = "date"
+    /// Which meetings are listed: "all", "call", "room" or "memo".
+    @AppStorage("sidebarKind") private var kindFilter = "all"
+
+    private var collapsed: Set<String> { Set(collapsedGroups.split(separator: "\n").map(String.init)) }
+
+    private var groups: [(String, [MeetingItem])] {
+        var meetings = model.filtered
+        if kindFilter != "all" { meetings = meetings.filter { $0.kind == kindFilter } }
+        let key: (MeetingItem) -> String
+        switch grouping {
+        case "project":
+            let projects = Dictionary(model.insights.entries.map { ($0.folder, $0.project ?? "") },
+                                      uniquingKeysWith: { a, _ in a })
+            key = { (projects[$0.id] ?? "").isEmpty ? "No Project" : projects[$0.id]! }
+        case "type":
+            key = { $0.kind == "room" ? "In Person" : $0.kind == "memo" ? "Voice Memos" : "Calls" }
+        default:
+            key = { Self.dateGroup($0.started) }
         }
-        return order.map { ($0, groups[$0] ?? []) }
+        var order: [String] = []
+        var map: [String: [MeetingItem]] = [:]
+        for meeting in meetings {
+            let k = key(meeting)
+            if map[k] == nil { order.append(k) }
+            map[k, default: []].append(meeting)
+        }
+        if grouping == "project" {
+            order.sort { a, b in
+                if a == "No Project" { return false }
+                if b == "No Project" { return true }
+                return a.localizedCaseInsensitiveCompare(b) == .orderedAscending
+            }
+        }
+        return order.map { ($0, map[$0] ?? []) }
+    }
+
+    /// Today, Yesterday, This Week, Last Week, then the month ("October 2026").
+    static func dateGroup(_ date: Date, now: Date = Date()) -> String {
+        let calendar = Calendar.current
+        if calendar.isDateInToday(date) { return "Today" }
+        if calendar.isDateInYesterday(date) { return "Yesterday" }
+        if let week = calendar.dateInterval(of: .weekOfYear, for: now) {
+            if week.contains(date) { return "This Week" }
+            if let last = calendar.date(byAdding: .day, value: -7, to: week.start),
+               date >= last, date < week.start { return "Last Week" }
+        }
+        return monthFormat.string(from: date)
     }
 }
 
 struct MeetingRow: View {
     let meeting: MeetingItem
+    /// Seconds, from the meetings index (nil until it's built).
+    var duration: Double? = nil
 
     private static let format: DateFormatter = {
         let f = DateFormatter()
@@ -819,25 +1409,159 @@ struct MeetingRow: View {
         return f
     }()
 
+    /// "42 min", "1 h 05".
+    static func length(_ seconds: Double?) -> String? {
+        guard let seconds, seconds >= 60 else { return nil }
+        let minutes = Int((seconds / 60).rounded())
+        return minutes < 60 ? "\(minutes) min" : String(format: "%d h %02d", minutes / 60, minutes % 60)
+    }
+
+    /// "Mon 19 · 2:05 PM · 42 min · 2 voices to name": the one thing that needs you, if any.
+    static func subtitle(_ meeting: MeetingItem, duration: Double? = nil) -> String {
+        var parts = [format.string(from: meeting.started)]
+        if let length = length(duration) { parts.append(length) }
+        if meeting.unnamed > 0 {
+            parts.append(meeting.unnamed == 1 ? "1 voice to name" : "\(meeting.unnamed) voices to name")
+        } else if meeting.openActions > 0 {
+            parts.append(meeting.openActions == 1 ? "1 action item" : "\(meeting.openActions) action items")
+        } else if !meeting.hasSummary {
+            parts.append("no summary")
+        }
+        return parts.joined(separator: " · ")
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(meeting.title).lineLimit(1)
+        Label {
             HStack(spacing: 6) {
-                Text(Self.format.string(from: meeting.started))
-                if meeting.hasSummary { Image(systemName: "text.alignleft").help("Has a summary") }
-                if meeting.openActions > 0 {
-                    Label("\(meeting.openActions)", systemImage: "checklist").help("Open action items")
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(meeting.title).lineLimit(1)
+                    Text(subtitleLine)
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
                 }
-                if meeting.unnamed > 0 {
-                    Label("\(meeting.unnamed)", systemImage: "person.crop.circle.badge.questionmark")
-                        .help("Voices to name")
-                }
+                Spacer(minLength: 0)
+                badge
             }
-            .font(.caption)
-            .foregroundColor(.secondary)
-            .labelStyle(.titleAndIcon)
+        } icon: {
+            Image(systemName: meeting.kindSymbol).foregroundColor(.secondary).help(meeting.kindLabel)
         }
         .padding(.vertical, 2)
+    }
+
+    private var subtitleLine: String {
+        var parts = [Self.format.string(from: meeting.started)]
+        if let length = Self.length(duration) { parts.append(length) }
+        if !meeting.hasSummary && meeting.unnamed == 0 && meeting.openActions == 0 { parts.append("no summary") }
+        return parts.joined(separator: " · ")
+    }
+
+    /// What needs you: voices to name (orange), else open action items (a count).
+    @ViewBuilder private var badge: some View {
+        if meeting.unnamed > 0 {
+            Image(systemName: "person.crop.circle.badge.questionmark")
+                .foregroundColor(.orange)
+                .help(meeting.unnamed == 1 ? "1 voice to name" : "\(meeting.unnamed) voices to name")
+        } else if meeting.openActions > 0 {
+            Text("\(meeting.openActions)")
+                .font(.caption2.weight(.semibold))
+                .monospacedDigit()
+                .foregroundColor(.white)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 1)
+                .background(Capsule().fill(Color.orange.opacity(0.85)))
+                .help(meeting.openActions == 1 ? "1 open action item" : "\(meeting.openActions) open action items")
+        }
+    }
+}
+
+/// A page or panel with nothing to show yet: a symbol, what's missing, and how to get it.
+struct EmptyState: View {
+    let symbol: String
+    let title: String
+    let detail: String
+    var action: (String, () -> Void)? = nil
+    var secondary: (String, () -> Void)? = nil
+    var disabled = false
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Image(systemName: symbol)
+                .font(.system(size: 36, weight: .light))
+                .foregroundColor(.secondary.opacity(0.8))
+                .padding(.bottom, 2)
+            Text(title).font(.title3.weight(.semibold))
+            Text(detail)
+                .foregroundColor(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 400)
+            if let action {
+                HStack(spacing: 10) {
+                    Button(action.0, action: action.1)
+                        .buttonStyle(.borderedProminent)
+                    if let secondary {
+                        Button(secondary.0, action: secondary.1)
+                    }
+                }
+                .disabled(disabled)
+                .padding(.top, 6)
+            }
+        }
+        .padding(32)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// Right-click on a meeting in the sidebar.
+struct MeetingContextMenu: View {
+    @ObservedObject var model: LibraryModel
+    let meeting: MeetingItem
+
+    var body: some View {
+        Button("Open Notes") { model.openNotes?(meeting.id) }
+        Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([meeting.folder]) }
+        Divider()
+        Button("Rename…") { model.rename(meeting) }
+            .disabled(model.busyMessage != nil)
+        if meeting.hasSpeakers {
+            Button("Name Speakers…") { model.nameSpeakers(meetingID: meeting.id) }
+        }
+        if let transcript = MeetingFiles.transcript(meeting.folder) {
+            Button(meeting.hasSummary ? "Rewrite Summary" : "Create Summary") {
+                var args = ["summarize", transcript.path]
+                if meeting.hasSummary { args.append("--keep-title") }
+                model.run(args, message: "Summarizing \(meeting.title)…", follow: meeting)
+            }
+            .disabled(model.busyMessage != nil)
+        }
+        Menu("Project") {
+            let current = model.insights.entries.first { $0.folder == meeting.id }?.project ?? ""
+            ForEach(model.knownProjects, id: \.self) { name in
+                Button {
+                    model.setProject(meeting, name)
+                } label: {
+                    if name == current { Label(name, systemImage: "checkmark") } else { Text(name) }
+                }
+            }
+            if !model.knownProjects.isEmpty { Divider() }
+            Button("No Project") { model.setProject(meeting, "") }
+            Button("Automatic (from the name)") { model.setProject(meeting, nil) }
+        }
+        .disabled(model.busyMessage != nil)
+        Button("Copy Title") {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(meeting.title, forType: .string)
+        }
+        if let previous = model.meetings.filter({ $0.started < meeting.started }).max(by: { $0.started < $1.started }) {
+            Button("Join with Previous Meeting (\(previous.title))…") { model.merge(previous, meeting) }
+                .disabled(model.busyMessage != nil)
+        }
+        Button("Correct Spelling…") {
+            model.selection = meeting.id
+            model.correction = (meeting.id, "")
+        }
+        Divider()
+        Button("Move to Trash…", role: .destructive) { model.moveToTrash(meeting) }
     }
 }
 
@@ -851,6 +1575,8 @@ struct MeetingDetailView: View {
     @State private var summary: String?
     @State private var template: String?
     @State private var chapters: [ChapterItem] = []
+    /// Show the summary as cards (two columns on a wide window) or as one document.
+    @AppStorage("summaryCards") private var summaryCards = true
     /// After part of the transcript was removed: offer to rewrite the summary.
     @State private var justCut = false
     @State private var notice: String?
@@ -862,58 +1588,113 @@ struct MeetingDetailView: View {
         return f
     }()
 
-    var tabs: [LibraryModel.Tab] {
-        LibraryModel.Tab.allCases.filter { $0 != .speakers || meeting.hasSpeakers }
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(meeting.title).font(.title2.bold()).textSelection(.enabled)
-                Text([Self.format.string(from: meeting.started), duration, languageNames].compactMap { $0 }
-                        .joined(separator: " · "))
-                    .foregroundColor(.secondary)
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .top, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 7) {
+                        Text(meeting.title).font(.title2.bold()).textSelection(.enabled)
+                        chips
+                    }
+                    Spacer()
+                    headerButtons
+                }
+                if meeting.unnamed > 0 {
+                    HStack(spacing: 12) {
+                        if suggested.isEmpty {
+                            Text(meeting.unnamed == 1 ? "1 voice in this call doesn't have a name yet."
+                                                      : "\(meeting.unnamed) voices in this call don't have names yet.")
+                        } else {
+                            Text(suggestedSentence)
+                                .help(suggested.compactMap { $0.clue.map { "“\($0)”" } }.joined(separator: "\n"))
+                        }
+                        Spacer()
+                        if !suggested.isEmpty {
+                            Button(suggested.count == 1 ? "Accept" : "Accept All") {
+                                model.run(["speakers", "name", meeting.folder.path]
+                                          + suggested.map { "\($0.label)=\($0.name)" },
+                                          message: "Naming the speakers…")
+                            }
+                            .disabled(model.busyMessage != nil)
+                        }
+                        Button("Name Speakers…") { model.speakersSheet = meeting.id }
+                    }
+                    .font(.callout)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(Color.orange.opacity(0.14)))
+                }
+                if !autoNamed.isEmpty {
+                    HStack(spacing: 10) {
+                        Image(systemName: "person.crop.circle.badge.checkmark").foregroundColor(.accentColor)
+                        Text(ListFormatter.localizedString(byJoining: autoNamed)
+                             + (autoNamed.count == 1 ? " was" : " were")
+                             + " named from the conversation.")
+                        Spacer()
+                        Button("Show Why") { model.speakersSheet = meeting.id }
+                        Button {
+                            UserDefaults.standard.set(true, forKey: "autoSeen|" + meeting.id)
+                            autoNamed = []
+                        } label: { Image(systemName: "xmark") }
+                            .buttonStyle(.borderless)
+                            .help("Dismiss")
+                    }
+                    .font(.callout)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(Color.accentColor.opacity(0.08)))
+                }
                 HStack {
                     Picker("", selection: $model.tab) {
-                        ForEach(tabs) { Text($0.rawValue).tag($0) }
+                        ForEach(LibraryModel.Tab.allCases) { Text($0.rawValue).tag($0) }
                     }
                     .pickerStyle(.segmented)
                     .labelsHidden()
                     .fixedSize()
+                    .help("⌘1 Summary · ⌘2 Transcript · ⌘3 Follow-up Email · ⌘4 Ask · ⌘F find in the transcript · "
+                          + "⌘[ and ⌘] previous and next meeting")
                     Spacer()
                     if let message = model.busyMessage {
                         ProgressView().controlSize(.small)
                         Text(message).font(.caption).foregroundColor(.secondary)
+                    } else if let error = model.lastError {
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundColor(.orange)
+                        Text(error).font(.caption).foregroundColor(.secondary).lineLimit(2).textSelection(.enabled)
+                        Button { model.lastError = nil } label: { Image(systemName: "xmark") }
+                            .buttonStyle(.borderless)
+                            .help("Dismiss")
                     }
-                    if audio.playing, audio.folder == meeting.folder {
-                        Button { audio.toggle() } label: { Image(systemName: "pause.fill") }.help("Pause")
-                    }
-                    ProjectPicker(model: model, insights: model.insights, meeting: meeting)
-                    ShareMenu(model: model, meeting: meeting, summary: summary, chapters: chapters)
-                    Button { model.openNotes?(meeting.id) } label: { Image(systemName: "doc.text") }
-                        .help("Open the notes file")
-                    Button { NSWorkspace.shared.activateFileViewerSelecting([meeting.folder]) } label: {
-                        Image(systemName: "folder")
-                    }
-                    .help("Show in Finder")
                 }
             }
-            .padding(16)
+            .padding(.horizontal, 20)
+            .padding(.top, 16)
+            .padding(.bottom, 12)
             Divider()
             switch model.tab {
             case .summary: summaryView
             case .transcript: transcriptView
-            case .actions: ActionList(model: model, entries: model.actions.filter { $0.meetingID == meeting.id },
-                                      showMeeting: false)
             case .followup: FollowUpView(model: model, meeting: meeting)
-            case .speakers:
-                SpeakersView(model: model.speakersModel(for: meeting),
-                             openNotes: { model.openNotes?(meeting.id) },
-                             chooseRecording: {},
-                             close: { model.tab = .summary })
             case .ask: AskView(model: model.askModel(for: meeting))
             }
+            if let audioURL = MeetingFiles.audio(meeting.folder) {
+                Divider()
+                PlaybackBar(audio: audio, clock: audio.clock, url: audioURL,
+                            segments: speakerSegments, pins: timelinePins)
+            }
         }
+        .sheet(isPresented: Binding(get: { model.speakersSheet == meeting.id },
+                                    set: { if !$0 { model.speakersSheet = nil } })) {
+            SpeakersView(model: model.speakersModel(for: meeting),
+                         openNotes: { model.openNotes?(meeting.id) },
+                         chooseRecording: {},
+                         close: { model.speakersSheet = nil })
+                .frame(width: 600, height: 620)
+        }
+        .sheet(isPresented: Binding(get: { model.correction?.meetingID == meeting.id },
+                                    set: { if !$0 { model.correction = nil } })) {
+            CorrectSpellingSheet(model: model, meeting: meeting, wrong: model.correction?.wrong ?? "")
+        }
+        .background(shortcutKeys)
         .onAppear(perform: load)
         .onChange(of: meeting.hasSummary) { _, _ in load() }
         .onChange(of: model.revision) { _, _ in load() }
@@ -922,6 +1703,147 @@ struct MeetingDetailView: View {
             notice = nil
             load()
         }
+    }
+
+    // MARK: Speakers from the conversation
+
+    /// Unnamed voices with a suggested name from speakers.json: (label, name, the telling line).
+    @State private var suggested: [(label: String, name: String, clue: String?)] = []
+    /// Voices named automatically from the conversation (shown once, until reviewed).
+    @State private var autoNamed: [String] = []
+
+    private var suggestedSentence: String {
+        let names = suggested.map { "\($0.label) is probably \($0.name)" }
+        return ListFormatter.localizedString(byJoining: names) + "."
+    }
+
+    private func loadSpeakerNotes() {
+        let url = meeting.folder.appendingPathComponent("speakers.json")
+        guard let data = try? Data(contentsOf: url),
+              let record = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let list = record["speakers"] as? [[String: Any]] else {
+            suggested = []
+            autoNamed = []
+            return
+        }
+        suggested = list.compactMap { s in
+            guard !(s["named"] as? Bool ?? false), let label = s["label"] as? String,
+                  let name = s["suggestion"] as? String else { return nil }
+            let clue = (s["clues"] as? [[String: Any]])?.first?["text"] as? String
+            return (label, name, clue)
+        }
+        autoNamed = UserDefaults.standard.bool(forKey: "autoSeen|" + meeting.id) ? []
+            : list.compactMap { s in (s["auto_named"] as? Bool ?? false) ? s["label"] as? String : nil }
+        // Older recordings: look for names in the conversation once (no model, a second or two).
+        if meeting.unnamed > 0, !list.contains(where: { $0["clues"] != nil }),
+           !UserDefaults.standard.bool(forKey: "clues|" + meeting.id) {
+            UserDefaults.standard.set(true, forKey: "clues|" + meeting.id)
+            OwnscribeJSON.run(model.ownscribePath, ["speakers", "clues", meeting.folder.path, "--json"]) { data in
+                if data != nil { loadSpeakerNotes() }
+            }
+        }
+    }
+
+    // MARK: Header chips
+
+    private var entry: IndexEntry? { model.entry(meeting.id) }
+
+    /// Date, length, kind, project, people and languages, as small chips under the title.
+    private var chips: some View {
+        FlowLayout(spacing: 6) {
+            chip("calendar", Self.format.string(from: meeting.started))
+            if let length = MeetingRow.length(entry?.duration ?? parseClock(duration)) {
+                chip("clock", length)
+            }
+            chip(meeting.kindSymbol, meeting.kindLabel)
+            if let project = entry?.project, !project.isEmpty {
+                chip("folder", project, tint: .accentColor)
+            }
+            let people = entry?.people.isEmpty == false ? entry!.people : (entry?.attendees ?? [])
+            if !people.isEmpty {
+                let shown = people.prefix(3).joined(separator: ", ")
+                chip("person.2", people.count > 3 ? "\(shown) +\(people.count - 3)" : shown)
+                    .help(people.joined(separator: ", "))
+            }
+            if let languageNames { chip("globe", languageNames) }
+            if meeting.openActions > 0 {
+                chip("checklist", meeting.openActions == 1 ? "1 open item" : "\(meeting.openActions) open items",
+                     tint: .orange)
+            }
+        }
+    }
+
+    private func chip(_ symbol: String, _ text: String, tint: Color = .secondary) -> some View {
+        Label(text, systemImage: symbol)
+            .labelStyle(.titleAndIcon)
+            .font(.caption)
+            .lineLimit(1)
+            .foregroundColor(tint == .secondary ? .secondary : tint)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(Capsule().fill((tint == .secondary ? Color.primary : tint).opacity(0.08)))
+    }
+
+    // MARK: Keyboard
+
+    /// ⌘1–⌘4 for the tabs, ⌘F to find in the transcript, ⌘[ ⌘] for the previous and next meeting.
+    private var shortcutKeys: some View {
+        ZStack {
+            ForEach(Array(LibraryModel.Tab.allCases.enumerated()), id: \.offset) { index, tab in
+                Button("") { model.tab = tab }
+                    .keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: .command)
+            }
+            Button("") {
+                let wasTranscript = model.tab == .transcript
+                model.tab = .transcript
+                DispatchQueue.main.asyncAfter(deadline: .now() + (wasTranscript ? 0 : 0.2)) {
+                    NotificationCenter.default.post(name: .twShowFind, object: nil)
+                }
+            }
+            .keyboardShortcut("f", modifiers: .command)
+            Button("") { model.selectAdjacent(-1) }.keyboardShortcut("[", modifiers: .command)
+            Button("") { model.selectAdjacent(1) }.keyboardShortcut("]", modifiers: .command)
+        }
+        .frame(width: 0, height: 0)
+        .opacity(0)
+        .accessibilityHidden(true)
+    }
+
+    @ViewBuilder private var headerButtons: some View {
+        HStack(spacing: 6) {
+            if meeting.hasSpeakers {
+                Button { model.speakersSheet = meeting.id } label: { Image(systemName: "person.2") }
+                    .help("Name the speakers in this call")
+            }
+            ProjectPicker(model: model, insights: model.insights, meeting: meeting)
+            ShareMenu(model: model, meeting: meeting, summary: summary, chapters: chapters)
+            Button { model.openNotes?(meeting.id) } label: { Image(systemName: "doc.text") }
+                .help("Open the notes file")
+            Button { NSWorkspace.shared.activateFileViewerSelecting([meeting.folder]) } label: {
+                Image(systemName: "folder")
+            }
+            .help("Show in Finder")
+        }
+    }
+
+    /// This meeting's action items, shown beside the summary.
+    private var meetingActions: [ActionEntry] { model.actions.filter { $0.meetingID == meeting.id } }
+
+    @ViewBuilder private var actionsColumn: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Action items").font(.headline).padding(.bottom, 6)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(meetingActions) { entry in
+                        Divider()
+                        CompactActionRow(model: model, entry: entry).padding(.vertical, 9)
+                    }
+                }
+            }
+        }
+        .padding(.top, 16)
+        .padding(.trailing, 20)
+        .frame(width: 320)
     }
 
     private var languageNames: String? {
@@ -941,9 +1863,9 @@ struct MeetingDetailView: View {
             languages = parsed.languages
         }
         summary = MeetingFiles.summary(meeting.folder).flatMap { try? String(contentsOf: $0, encoding: .utf8) }
+        loadSpeakerNotes()
         template = MeetingFiles.template(meeting.folder)
         chapters = MeetingFiles.chapters(meeting.folder)
-        if model.tab == .speakers && !meeting.hasSpeakers { model.tab = .summary }
     }
 
     @ViewBuilder private var summaryView: some View {
@@ -955,6 +1877,14 @@ struct MeetingDetailView: View {
             let _ = DocumentBuilder.highlight(text, query)
             VStack(spacing: 0) {
                 HStack {
+                    Picker("", selection: $summaryCards) {
+                        Image(systemName: "square.grid.2x2").help("Cards").tag(true)
+                        Image(systemName: "doc.plaintext").help("One page").tag(false)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
+                    .help("Show the summary as cards or as one page")
                     Spacer()
                     Menu {
                         ForEach(summaryTemplates, id: \.name) { template in
@@ -977,35 +1907,43 @@ struct MeetingDetailView: View {
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 6)
-                DocumentText(text: text, contentKey: "summary|\(meeting.id)|\(summary.count)|\(chapters.count)|\(query)",
-                             onLink: { url in
-                                 guard url.scheme == "tw-chapter",
-                                       let seconds = Double(url.absoluteString.dropFirst("tw-chapter:".count))
-                                 else { return }
-                                 model.show(meetingID: meeting.id, at: seconds)
-                             })
-            }
-        } else {
-            VStack(alignment: .leading, spacing: 10) {
-                Text("No summary for this meeting.").font(.headline)
-                Text("Create one now with the local model. It takes about a minute per hour of meeting.")
-                    .foregroundColor(.secondary)
-                if let transcript = MeetingFiles.transcript(meeting.folder) {
-                    Button("Create Summary") {
-                        model.run(["summarize", transcript.path], message: "Summarizing…", follow: meeting)
+                HStack(alignment: .top, spacing: 16) {
+                    if summaryCards {
+                        SummaryCards(markdown: summary, chapters: chapters, query: query,
+                                     hideActionItems: !meetingActions.isEmpty) { seconds in
+                            model.show(meetingID: meeting.id, at: seconds)
+                        }
+                    } else {
+                        DocumentText(text: text, contentKey: "summary|\(meeting.id)|\(summary.count)|\(chapters.count)|\(query)",
+                                     onLink: { url in
+                                         guard url.scheme == "tw-chapter",
+                                               let seconds = Double(url.absoluteString.dropFirst("tw-chapter:".count))
+                                         else { return }
+                                         model.show(meetingID: meeting.id, at: seconds)
+                                     })
                     }
-                    .disabled(model.busyMessage != nil)
+                    if !meetingActions.isEmpty { actionsColumn }
                 }
             }
-            .padding(18)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        } else if let transcript = MeetingFiles.transcript(meeting.folder) {
+            EmptyState(symbol: "text.badge.star", title: "No summary yet",
+                       detail: "Write one with the local model: a summary, key points, decisions, action items "
+                           + "and chapters. It takes about a minute per hour of meeting.",
+                       action: ("Create Summary", {
+                           model.run(["summarize", transcript.path], message: "Summarizing…", follow: meeting)
+                       }),
+                       disabled: model.busyMessage != nil)
+        } else {
+            EmptyState(symbol: "text.badge.xmark", title: "Nothing to summarize",
+                       detail: "This recording has no transcript, so there's nothing to write a summary from.")
         }
     }
 
     @ViewBuilder private var transcriptView: some View {
         if turns.isEmpty {
-            Text("No transcript.").foregroundColor(.secondary).padding(18)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            EmptyState(symbol: "text.quote", title: "No transcript",
+                       detail: "This recording hasn't been transcribed, or its transcript was removed. "
+                           + "Audio still being transcribed shows up here when it's done.")
         } else {
             let audioURL = MeetingFiles.audio(meeting.folder)
             let query = model.searchText.trimmingCharacters(in: .whitespaces).lowercased()
@@ -1013,13 +1951,17 @@ struct MeetingDetailView: View {
                                                              chapters: chapters)
             VStack(spacing: 0) {
                 timelineBar
+                speakerBar
                 if justCut {
                     banner("Removed. The summary, action items and follow-up email may still mention it.",
                            action: rewriteAction)
                 } else if let notice {
                     banner(notice, action: nil)
                 }
-                DocumentText(text: text,
+                PlayingTranscript(clock: audio.clock,
+                             loaded: audio.folder?.path == meeting.folder.path,
+                             playing: audio.playing && audio.folder?.path == meeting.folder.path,
+                             text: text,
                              contentKey: "transcript|\(meeting.id)|\(turns.count)|\(chapters.count)|\(model.revision)|\(query)",
                              scrollRequest: scrollRequest(anchors),
                              onLink: { url in
@@ -1060,6 +2002,76 @@ struct MeetingDetailView: View {
             .padding(.vertical, 6)
             Divider()
         }
+    }
+
+    // MARK: Speakers
+
+    /// Each stretch of talk: who and from when to when (bookmarks left out).
+    private var speakerSegments: [SpeakerSegment] {
+        let talk = turns.filter { !$0.isBookmark }
+        let colors = DocumentBuilder.speakerColors(turns)
+        let total = totalSeconds
+        return talk.enumerated().map { i, turn in
+            let end = i + 1 < talk.count ? talk[i + 1].start : total
+            let name = turn.speaker ?? "Unknown"
+            return SpeakerSegment(start: turn.start, end: max(turn.start, end), speaker: name,
+                                  color: Color(nsColor: colors[name] ?? .secondaryLabelColor))
+        }
+    }
+
+    /// Who spoke and for how long: "Ana 42% · Them 31%", then a menu to jump to a chapter.
+    @ViewBuilder private var speakerBar: some View {
+        let segments = speakerSegments
+        let speakers = Dictionary(grouping: segments, by: \.speaker)
+            .map { (name: $0.key, seconds: $0.value.reduce(0) { $0 + $1.end - $1.start }, color: $0.value[0].color) }
+            .sorted { $0.seconds > $1.seconds }
+        let total = max(1, speakers.reduce(0) { $0 + $1.seconds })
+        if !speakers.isEmpty {
+            HStack(spacing: 14) {
+                ForEach(speakers.prefix(6), id: \.name) { speaker in
+                    HStack(spacing: 5) {
+                        Circle().fill(speaker.color).frame(width: 8, height: 8)
+                        Text(speaker.name).lineLimit(1)
+                        Text("\(Int((speaker.seconds / total * 100).rounded()))%")
+                            .monospacedDigit()
+                            .foregroundColor(.secondary)
+                    }
+                    .help("\(speaker.name) spoke for about \(MeetingRow.length(speaker.seconds) ?? "under a minute")")
+                }
+                if speakers.count > 6 {
+                    Text("+\(speakers.count - 6) more").foregroundColor(.secondary)
+                }
+                Spacer()
+                if !chapters.isEmpty {
+                    Menu {
+                        ForEach(chapters) { chapter in
+                            Button("\(clockString(chapter.start))  \(chapter.title)") { model.scrollTarget = chapter.start }
+                        }
+                    } label: {
+                        Label("Jump to", systemImage: "list.bullet.indent")
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .help("Go to a chapter of the meeting")
+                }
+            }
+            .font(.caption)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 6)
+            Divider()
+        }
+    }
+
+    /// Bookmarks and action items, as pins on the playback timeline.
+    private var timelinePins: [TimelinePin] {
+        let marks = turns.filter(\.isBookmark).map {
+            TimelinePin(time: $0.start, symbol: "star.fill", color: .orange,
+                        label: $0.note.map { "Bookmark: \($0)" } ?? "Bookmark")
+        }
+        let actions = meetingActions.compactMap { a in
+            a.at.map { TimelinePin(time: $0, symbol: "checkmark.circle.fill", color: .green, label: a.text) }
+        }
+        return marks + actions
     }
 
     private var rewriteAction: (String, () -> Void)? {
@@ -1126,6 +2138,12 @@ struct MeetingDetailView: View {
         if let audioURL {
             items.append(ClosureMenuItem("Save Audio Clip (\(span))", symbol: "waveform") {
                 saveClip(audioURL, from: picked.start, to: picked.end)
+            })
+        }
+        let words = selection.string.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+        if !words.isEmpty, words.count <= 40, words.split(separator: " ").count <= 4, !words.contains("\n") {
+            items.append(ClosureMenuItem("Correct “\(words)”…", symbol: "character.cursor.ibeam") {
+                model.correction = (meeting.id, words)
             })
         }
         items.append(ClosureMenuItem("Remove from Transcript (\(span))…", symbol: "scissors") {
@@ -1303,6 +2321,9 @@ struct FollowUpView: View {
                     .background(RoundedRectangle(cornerRadius: 8).stroke(Color.secondary.opacity(0.3)))
                     .onChange(of: emailBody) { _, _ in copied = false }
                 HStack(spacing: 8) {
+                    Button("More Detailed") { redraft("detailed") }
+                        .help("Every topic, decision, owner and open question, with the specifics from the "
+                              + "transcript. Takes a little longer.")
                     Button("Shorter") { redraft("shorter") }
                     Button("More Formal") { redraft("formal") }
                     Button("Friendlier") { redraft("friendly") }
@@ -1320,15 +2341,14 @@ struct FollowUpView: View {
                     .font(.caption)
                     .foregroundColor(.secondary)
             } else {
-                Text("No follow-up email yet.").font(.headline)
-                Text(canDraft
-                     ? "Draft one from this meeting's summary and action items with the local model."
-                     : "This meeting has no summary or transcript to write from.")
-                    .foregroundColor(.secondary)
-                if canDraft {
-                    Button("Draft Follow-up Email") { redraft("default") }
-                        .disabled(model.busyMessage != nil)
-                }
+                EmptyState(symbol: "envelope", title: "No follow-up email yet",
+                           detail: canDraft
+                               ? "Draft one from this meeting's summary and action items with the local model. "
+                                   + "You can edit it before it opens in your email app."
+                               : "This meeting has no summary or transcript to write from.",
+                           action: canDraft ? ("Draft Follow-up Email", { redraft("default") }) : nil,
+                           secondary: canDraft ? ("Draft Detailed Email", { redraft("detailed") }) : nil,
+                           disabled: model.busyMessage != nil)
             }
         }
         .padding(16)
@@ -1358,7 +2378,9 @@ struct FollowUpView: View {
 
     private func redraft(_ style: String) {
         save()
-        model.run(["followup", meeting.folder.path, "--style", style], message: "Drafting the follow-up email…")
+        model.run(["followup", meeting.folder.path, "--style", style],
+                  message: style == "detailed" ? "Writing a detailed follow-up email (up to a minute or two)…"
+                                               : "Drafting the follow-up email…")
     }
 
     private func copy() {
@@ -1381,12 +2403,19 @@ struct FollowUpView: View {
 
 struct ActionItemsView: View {
     @ObservedObject var model: LibraryModel
+    @AppStorage("actionGrouping") private var grouping = "meeting"
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
+            HStack(spacing: 12) {
                 Text("Action Items").font(.title2.bold())
                 Spacer()
+                Picker("Group by", selection: $grouping) {
+                    Text("Meeting").tag("meeting")
+                    Text("Person").tag("person")
+                    Text("Due date").tag("due")
+                }
+                .fixedSize()
                 Picker("", selection: $model.showDoneActions) {
                     Text("Open").tag(false)
                     Text("All").tag(true)
@@ -1397,7 +2426,7 @@ struct ActionItemsView: View {
             }
             .padding(16)
             Divider()
-            ActionList(model: model, entries: model.actions, showMeeting: true)
+            ActionList(model: model, entries: model.actions, showMeeting: true, grouping: grouping)
         }
     }
 }
@@ -1406,6 +2435,10 @@ struct ActionList: View {
     @ObservedObject var model: LibraryModel
     let entries: [ActionEntry]
     let showMeeting: Bool
+    /// "meeting", "person" or "due".
+    var grouping = "meeting"
+    @State private var picking: ActionEntry?
+    @State private var pickedDate = Date()
 
     private static let format: DateFormatter = {
         let f = DateFormatter()
@@ -1419,43 +2452,102 @@ struct ActionList: View {
 
     var body: some View {
         if visible.isEmpty {
-            VStack(alignment: .leading, spacing: 8) {
-                Text(entries.isEmpty ? "No action items." : "Nothing open. Nice.").font(.headline)
-                if entries.isEmpty {
-                    Text("Action items are listed after each call by the local model. For older meetings, run "
-                         + "`ownscribe actions extract --missing` in Terminal.")
-                        .foregroundColor(.secondary)
-                }
+            if entries.isEmpty {
+                EmptyState(symbol: "checklist", title: "No action items yet",
+                           detail: "They're listed after each call by the local model. For older meetings, use "
+                               + "Settings › Notes › Review Older Meetings.")
+            } else {
+                EmptyState(symbol: "checkmark.circle", title: "Nothing open",
+                           detail: "Every action item is done. Choose All to see them again.")
             }
-            .padding(18)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         } else {
             List {
-                ForEach(groups, id: \.0) { meetingID, items in
+                ForEach(groups, id: \.key) { group in
                     Section {
-                        ForEach(items) { entry in row(entry) }
-                    } header: {
-                        if showMeeting, let first = items.first {
-                            Button("\(Self.format.string(from: first.started)) · \(first.meetingTitle)") {
-                                model.selection = meetingID
-                                model.tab = .actions
-                            }
-                            .buttonStyle(.link)
+                        if grouping == "meeting" {
+                            ForEach(group.items) { entry in row(entry) }
+                                .onMove { from, to in
+                                    var items = group.items
+                                    items.move(fromOffsets: from, toOffset: to)
+                                    model.reorderActions(meetingID: group.key, items)
+                                }
+                        } else {
+                            // Item IDs are only unique within a meeting.
+                            ForEach(group.items, id: \.self) { entry in row(entry) }
                         }
+                    } header: {
+                        header(group)
                     }
                 }
+            }
+            .popover(item: $picking) { entry in
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Due date").font(.headline)
+                    DatePicker("", selection: $pickedDate, displayedComponents: .date)
+                        .datePickerStyle(.graphical)
+                        .labelsHidden()
+                    HStack {
+                        Button("Clear") { model.setDue(entry, nil); picking = nil }
+                        Spacer()
+                        Button("Set") { model.setDue(entry, pickedDate); picking = nil }
+                            .keyboardShortcut(.defaultAction)
+                    }
+                }
+                .padding(14)
+                .frame(width: 260)
             }
         }
     }
 
-    private var groups: [(String, [ActionEntry])] {
-        var order: [String] = []
-        var map: [String: [ActionEntry]] = [:]
-        for entry in visible {
-            if map[entry.meetingID] == nil { order.append(entry.meetingID) }
-            map[entry.meetingID, default: []].append(entry)
+    @ViewBuilder private func header(_ group: (key: String, title: String, items: [ActionEntry])) -> some View {
+        if grouping == "meeting", showMeeting, let first = group.items.first {
+            Button("\(Self.format.string(from: first.started)) · \(first.meetingTitle)") {
+                model.selection = group.key
+                model.tab = .summary
+            }
+            .buttonStyle(.link)
+        } else if grouping != "meeting" {
+            HStack {
+                Text(group.title)
+                Spacer()
+                Text("\(group.items.count)").monospacedDigit()
+            }
+            .foregroundColor(group.key == "overdue" ? .red : .secondary)
         }
-        return order.map { ($0, map[$0] ?? []) }
+    }
+
+    private var groups: [(key: String, title: String, items: [ActionEntry])] {
+        switch grouping {
+        case "person":
+            let byOwner = Dictionary(grouping: visible) { ($0.owner ?? "").trimmingCharacters(in: .whitespaces) }
+            return byOwner.sorted { a, b in
+                if a.key.isEmpty != b.key.isEmpty { return !a.key.isEmpty }
+                return a.value.count != b.value.count ? a.value.count > b.value.count : a.key < b.key
+            }
+            .map { ($0.key.isEmpty ? "~nobody" : $0.key, $0.key.isEmpty ? "No one yet" : $0.key, $0.value) }
+        case "due":
+            let today = DigestModel.dayString(Date())
+            let week = DigestModel.dayString(Date().addingTimeInterval(7 * 86400))
+            func bucket(_ e: ActionEntry) -> Int {
+                guard let d = e.dueDate else { return 4 }
+                return d < today ? 0 : d == today ? 1 : d <= week ? 2 : 3
+            }
+            let titles = ["Overdue", "Today", "This week", "Later", "No date"]
+            let keys = ["overdue", "today", "week", "later", "none"]
+            let byBucket = Dictionary(grouping: visible, by: bucket)
+            return (0..<5).compactMap { i in
+                guard let items = byBucket[i] else { return nil }
+                return (keys[i], titles[i], items.sorted { ($0.dueDate ?? "") < ($1.dueDate ?? "") })
+            }
+        default:
+            var order: [String] = []
+            var map: [String: [ActionEntry]] = [:]
+            for entry in visible {
+                if map[entry.meetingID] == nil { order.append(entry.meetingID) }
+                map[entry.meetingID, default: []].append(entry)
+            }
+            return order.map { ($0, $0, map[$0] ?? []) }
+        }
     }
 
     private func row(_ entry: ActionEntry) -> some View {
@@ -1469,9 +2561,105 @@ struct ActionList: View {
                     .foregroundColor(entry.done ? .secondary : .primary)
                     .textSelection(.enabled)
                 HStack(spacing: 8) {
-                    if let owner = entry.owner { Label(owner, systemImage: "person") }
-                    if let due = entry.dueDate ?? entry.due { Label(due, systemImage: "calendar") }
+                    if let owner = entry.owner, !owner.isEmpty { Label(owner, systemImage: "person") }
+                    if let due = entry.dueDate ?? entry.due {
+                        Label(due, systemImage: "calendar")
+                            .foregroundColor(isOverdue(entry) ? .red : .secondary)
+                    }
                     if let at = entry.at {
+                        Button("at \(clockString(at))") { model.show(meetingID: entry.meetingID, at: at) }
+                            .buttonStyle(.link)
+                            .help("Show this moment in the transcript")
+                    }
+                    if showMeeting && grouping != "meeting" {
+                        Button("\(entry.meetingTitle) · \(Self.format.string(from: entry.started))") {
+                            model.selection = entry.meetingID
+                            model.tab = .summary
+                        }
+                        .buttonStyle(.link)
+                    }
+                }
+                .font(.caption)
+                .foregroundColor(.secondary)
+            }
+        }
+        .padding(.vertical, 2)
+        .contextMenu { menu(entry) }
+    }
+
+    private func isOverdue(_ entry: ActionEntry) -> Bool {
+        guard !entry.done, let d = entry.dueDate else { return false }
+        return d < DigestModel.dayString(Date())
+    }
+
+    @ViewBuilder private func menu(_ entry: ActionEntry) -> some View {
+        Button(entry.done ? "Mark as Not Done" : "Mark as Done") { model.setDone(entry, !entry.done) }
+        Divider()
+        Menu("Due") {
+            let calendar = Calendar.current
+            let today = calendar.startOfDay(for: Date())
+            Button("Today") { model.setDue(entry, today) }
+            Button("Tomorrow") { model.setDue(entry, calendar.date(byAdding: .day, value: 1, to: today)) }
+            Button("Next Monday") {
+                model.setDue(entry, calendar.nextDate(after: today, matching: DateComponents(weekday: 2),
+                                                      matchingPolicy: .nextTime))
+            }
+            Button("In a Week") { model.setDue(entry, calendar.date(byAdding: .day, value: 7, to: today)) }
+            Button("Choose a Date…") {
+                pickedDate = entry.dueDate.flatMap { DigestModel.parseDay($0) } ?? Date()
+                picking = entry
+            }
+            if entry.dueDate != nil {
+                Divider()
+                Button("No Due Date") { model.setDue(entry, nil) }
+            }
+        }
+        Menu("Owner") {
+            ForEach(model.actionOwners.prefix(12), id: \.self) { name in
+                Button {
+                    model.setOwner(entry, name)
+                } label: {
+                    if name == entry.owner { Label(name, systemImage: "checkmark") } else { Text(name) }
+                }
+            }
+            if entry.owner != nil {
+                Divider()
+                Button("No One") { model.setOwner(entry, nil) }
+            }
+        }
+        Divider()
+        if let at = entry.at {
+            Button("Show in Transcript") { model.show(meetingID: entry.meetingID, at: at) }
+        }
+        Button("Open Meeting") { model.selection = entry.meetingID; model.tab = .summary }
+        Button("Copy") {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(entry.text, forType: .string)
+        }
+    }
+}
+
+/// An action item in the column beside a meeting's summary: checkbox, text, then
+/// "owner · due · at 12:40".
+struct CompactActionRow: View {
+    @ObservedObject var model: LibraryModel
+    let entry: ActionEntry
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Toggle("", isOn: Binding(get: { entry.done }, set: { model.setDone(entry, $0) }))
+                .toggleStyle(.checkbox)
+                .labelsHidden()
+            VStack(alignment: .leading, spacing: 2) {
+                Text(entry.text)
+                    .strikethrough(entry.done)
+                    .foregroundColor(entry.done ? .secondary : .primary)
+                    .textSelection(.enabled)
+                HStack(spacing: 0) {
+                    let details = [entry.owner, entry.dueDate ?? entry.due].compactMap { $0 }
+                    Text(details.joined(separator: " · "))
+                    if let at = entry.at {
+                        if !details.isEmpty { Text(" · ") }
                         Button("at \(clockString(at))") { model.show(meetingID: entry.meetingID, at: at) }
                             .buttonStyle(.link)
                             .help("Show this moment in the transcript")
@@ -1481,6 +2669,122 @@ struct ActionList: View {
                 .foregroundColor(.secondary)
             }
         }
+        .font(.callout)
+    }
+}
+
+/// Meetings that need something from you: voices to name, summaries not written yet.
+struct ToReviewView: View {
+    @ObservedObject var model: LibraryModel
+    var openSettings: (() -> Void)?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text("To Review").font(.title2.bold())
+                Spacer()
+                Menu("Dismiss…") {
+                    Button("Everything Older Than a Week") { dismissOlder(than: 7) }
+                    Button("Everything Older Than a Month") { dismissOlder(than: 30) }
+                    Divider()
+                    Button("All of It") { model.dismissReview(model.toReview) }
+                }
+                .fixedSize()
+                .help("Take meetings off this list. They stay in your meetings.")
+            }
+            .padding(16)
+            Divider()
+            let pending = model.toReview
+            let unnamed = pending.filter { $0.unnamed > 0 }
+            let unsummarized = pending.filter { !$0.hasSummary && MeetingFiles.transcript($0.folder) != nil }
+            let splits = model.splitCalls
+            if unnamed.isEmpty && unsummarized.isEmpty && splits.isEmpty {
+                EmptyState(symbol: "checkmark.seal", title: "Nothing to review",
+                           detail: "Every voice has a name and every meeting has a summary.")
+            } else {
+                List {
+                    if unsummarized.count > 3 {
+                        HStack(spacing: 10) {
+                            Image(systemName: "sparkles").foregroundColor(.accentColor)
+                            Text("\(unsummarized.count) meetings have no summary. Review Older Meetings writes them "
+                                 + "in the background, newest first.")
+                                .font(.callout)
+                            Spacer()
+                            if let openSettings { Button("Open Settings…", action: openSettings) }
+                        }
+                        .padding(.vertical, 4)
+                    }
+                    if !splits.isEmpty {
+                        Section("Looks like one call") {
+                            ForEach(splits, id: \.second.id) { pair in
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("\(pair.first.title)  +  \(pair.second.title)")
+                                        Text(MeetingRow.subtitle(pair.first) + " and "
+                                             + DateFormatter.localizedString(from: pair.second.started, dateStyle: .none,
+                                                                            timeStyle: .short))
+                                            .font(.caption).foregroundColor(.secondary)
+                                    }
+                                    Spacer()
+                                    Button("Join") { model.merge(pair.first, pair.second) }
+                                        .disabled(model.busyMessage != nil)
+                                    Button("Not the Same") { model.dismissReview([pair.second]) }
+                                        .buttonStyle(.borderless)
+                                }
+                                .padding(.vertical, 2)
+                            }
+                        }
+                    }
+                    if !unnamed.isEmpty {
+                        Section("Voices to name") {
+                            ForEach(unnamed) { meeting in
+                                row(meeting) {
+                                    Button("Name Speakers…") { model.nameSpeakers(meetingID: meeting.id) }
+                                }
+                            }
+                        }
+                    }
+                    if !unsummarized.isEmpty {
+                        Section("No summary") {
+                            ForEach(unsummarized) { meeting in
+                                row(meeting) {
+                                    Button("Create Summary") {
+                                        guard let transcript = MeetingFiles.transcript(meeting.folder) else { return }
+                                        model.run(["summarize", transcript.path], message: "Summarizing \(meeting.title)…")
+                                    }
+                                    .disabled(model.busyMessage != nil)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func dismissOlder(than days: Double) {
+        let cutoff = Date().addingTimeInterval(-days * 86400)
+        model.dismissReview(model.toReview.filter { $0.started < cutoff })
+    }
+
+    private func row(_ meeting: MeetingItem, @ViewBuilder action: () -> some View) -> some View {
+        HStack {
+            Button {
+                model.selection = meeting.id
+                model.tab = .summary
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(meeting.title)
+                    Text(MeetingRow.subtitle(meeting)).font(.caption).foregroundColor(.secondary)
+                }
+            }
+            .buttonStyle(.plain)
+            Spacer()
+            action()
+            Button { model.dismissReview([meeting]) } label: { Image(systemName: "xmark") }
+                .buttonStyle(.borderless)
+                .help("Take it off this list")
+        }
         .padding(.vertical, 2)
     }
 }
@@ -1489,6 +2793,11 @@ struct ActionList: View {
 //
 // SwiftUI Text only selects within one view at a time, so the summary and transcript
 // are rendered into one NSTextView: drag-select across everything, ⌘A, ⌘C, ⌘F.
+
+extension Notification.Name {
+    /// ⌘F in the meetings window: show the find bar in the transcript.
+    static let twShowFind = Notification.Name("TeamsWatcherShowFind")
+}
 
 extension NSAttributedString.Key {
     /// On each transcript line: when it was said (seconds) and who said it.
@@ -1522,10 +2831,61 @@ struct DocumentText: NSViewRepresentable {
     var onLink: ((URL) -> Void)?
     /// Items put at the top of the right-click menu for the selected text.
     var selectionMenu: ((NSAttributedString) -> [NSMenuItem])?
+    /// Seconds into the recording: the transcript line said then is highlighted.
+    var playhead: Double? = nil
+    /// Scroll to keep the highlighted line on screen.
+    var followPlayhead = false
 
     final class Coordinator: NSObject, NSTextViewDelegate {
+        weak var textView: NSTextView?
+        private var findObserver: NSObjectProtocol?
+
+        override init() {
+            super.init()
+            // ⌘F: the find bar of the document on screen in the front window.
+            findObserver = NotificationCenter.default.addObserver(forName: .twShowFind, object: nil, queue: .main) {
+                [weak self] _ in
+                guard let view = self?.textView, let window = view.window, window.isKeyWindow,
+                      view.visibleRect.height > 0 else { return }
+                window.makeFirstResponder(view)
+                let item = NSMenuItem()
+                item.tag = NSTextFinder.Action.showFindInterface.rawValue
+                view.performTextFinderAction(item)
+            }
+        }
+
+        deinit {
+            if let findObserver { NotificationCenter.default.removeObserver(findObserver) }
+        }
+
         var contentKey = ""
         var scrollID: UUID?
+        /// Each transcript line's start and its characters, in order.
+        var lines: [(start: Double, range: NSRange)] = []
+        var highlighted: NSRange?
+
+        func indexLines(_ storage: NSTextStorage) {
+            lines = []
+            highlighted = nil
+            storage.enumerateAttribute(.twStart, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
+                guard let start = value as? Double else { return }
+                if let last = lines.last, last.start == start, NSMaxRange(last.range) >= range.location - 2 {
+                    lines[lines.count - 1].range = NSUnionRange(last.range, range)
+                } else {
+                    lines.append((start, range))
+                }
+            }
+        }
+
+        /// The line playing at *time*: the last one that started by then.
+        func line(at time: Double) -> NSRange? {
+            var low = 0, high = lines.count - 1, found: Int?
+            while low <= high {
+                let mid = (low + high) / 2
+                if lines[mid].start <= time + 0.3 { found = mid; low = mid + 1 } else { high = mid - 1 }
+            }
+            return found.map { lines[$0].range }
+        }
         var onLink: ((URL) -> Void)?
         var selectionMenu: ((NSAttributedString) -> [NSMenuItem])?
 
@@ -1565,6 +2925,7 @@ struct DocumentText: NSViewRepresentable {
             textView.isIncrementalSearchingEnabled = true
             textView.textContainerInset = NSSize(width: 14, height: 14)
             textView.delegate = context.coordinator
+            context.coordinator.textView = textView
             textView.linkTextAttributes = [
                 .foregroundColor: NSColor.linkColor,
                 .cursor: NSCursor.pointingHand,
@@ -1577,10 +2938,33 @@ struct DocumentText: NSViewRepresentable {
         guard let textView = scroll.documentView as? NSTextView else { return }
         context.coordinator.onLink = onLink
         context.coordinator.selectionMenu = selectionMenu
-        if context.coordinator.contentKey != contentKey {
-            context.coordinator.contentKey = contentKey
+        let coordinator = context.coordinator
+        if coordinator.contentKey != contentKey {
+            coordinator.contentKey = contentKey
             textView.textStorage?.setAttributedString(text)
             textView.scrollToBeginningOfDocument(nil)
+            if let storage = textView.textStorage { coordinator.indexLines(storage) }
+        }
+        let current = playhead.flatMap { coordinator.line(at: $0) }
+        if current != coordinator.highlighted, let layout = textView.layoutManager {
+            if let old = coordinator.highlighted, NSMaxRange(old) <= textView.string.utf16.count {
+                layout.removeTemporaryAttribute(.backgroundColor, forCharacterRange: old)
+            }
+            coordinator.highlighted = current
+            if let range = current {
+                layout.addTemporaryAttribute(.backgroundColor,
+                                             value: NSColor.controlAccentColor.withAlphaComponent(0.22),
+                                             forCharacterRange: range)
+                if followPlayhead {
+                    let glyphs = layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+                    let rect = layout.boundingRect(forGlyphRange: glyphs, in: textView.textContainer!)
+                        .offsetBy(dx: 0, dy: textView.textContainerInset.height)
+                    let visible = textView.visibleRect
+                    if !visible.insetBy(dx: 0, dy: 30).contains(rect) {
+                        textView.scroll(NSPoint(x: 0, y: max(0, rect.midY - visible.height / 3)))
+                    }
+                }
+            }
         }
         if let request = scrollRequest, request.id != context.coordinator.scrollID {
             context.coordinator.scrollID = request.id
@@ -1683,6 +3067,16 @@ enum DocumentBuilder {
     private static let palette: [NSColor] = [.systemBlue, .systemOrange, .systemPurple, .systemGreen,
                                              .systemPink, .systemTeal, .systemBrown, .systemIndigo]
 
+    /// A colour for each speaker in the order they first speak, so the first eight all differ.
+    static func speakerColors(_ turns: [TranscriptTurn]) -> [String: NSColor] {
+        var colors: [String: NSColor] = [:]
+        for turn in turns where !turn.isBookmark {
+            let name = turn.speaker ?? "Unknown"
+            if colors[name] == nil { colors[name] = palette[colors.count % palette.count] }
+        }
+        return colors
+    }
+
     static func speakerColor(_ speaker: String?) -> NSColor {
         guard let speaker else { return .secondaryLabelColor }
         let hash = speaker.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0xFFFF }
@@ -1723,6 +3117,7 @@ enum DocumentBuilder {
         var nextChapter = 0
         let out = NSMutableAttributedString()
         var anchors: [(Double, Int)] = []
+        let colors = speakerColors(turns)
         let body = NSFont.systemFont(ofSize: bodySize)
         let small = NSFont.monospacedDigitSystemFont(ofSize: bodySize - 2, weight: .regular)
         func time(_ seconds: Double) -> NSAttributedString {
@@ -1767,7 +3162,7 @@ enum DocumentBuilder {
             }
             anchors.append((turn.start, start))
             let header = NSMutableAttributedString(string: turn.speaker ?? "Unknown", attributes: [
-                .font: NSFont.systemFont(ofSize: bodySize, weight: .semibold), .foregroundColor: speakerColor(turn.speaker)])
+                .font: NSFont.systemFont(ofSize: bodySize, weight: .semibold), .foregroundColor: colors[turn.speaker ?? "Unknown"] ?? speakerColor(turn.speaker)])
             header.append(NSAttributedString(string: "   ", attributes: [.font: body]))
             header.append(time(turn.start))
             header.append(NSAttributedString(string: "\n"))
@@ -1806,3 +3201,115 @@ enum DocumentBuilder {
         }
     }
 }
+
+/// Fix a misheard name or term in this meeting or every meeting, and spell it right from now on.
+struct CorrectSpellingSheet: View {
+    @ObservedObject var model: LibraryModel
+    let meeting: MeetingItem
+    @State var wrong: String
+    @State private var right = ""
+    @State private var everywhere = true
+    @State private var remember = true
+    @State private var count: (replacements: Int, meetings: Int)?
+    @State private var counting = false
+    @State private var error: String?
+
+    init(model: LibraryModel, meeting: MeetingItem, wrong: String) {
+        self.model = model
+        self.meeting = meeting
+        _wrong = State(initialValue: wrong)
+        _right = State(initialValue: wrong)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Correct Spelling").font(.title3.bold())
+            Text("Replaces whole words, any capitalisation, in the transcript, notes, summary, action items, "
+                 + "chapters and follow-up email.")
+                .font(.callout).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
+            Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 10) {
+                GridRow {
+                    Text("Replace").foregroundColor(.secondary)
+                    TextField("Will Socks", text: $wrong).textFieldStyle(.roundedBorder)
+                }
+                GridRow {
+                    Text("With").foregroundColor(.secondary)
+                    TextField("Will Sox", text: $right).textFieldStyle(.roundedBorder)
+                }
+            }
+            Picker("", selection: $everywhere) {
+                Text("In every meeting").tag(true)
+                Text("Only in this meeting").tag(false)
+            }
+            .pickerStyle(.radioGroup)
+            .labelsHidden()
+            Toggle("Add “\(right.isEmpty ? "it" : right)” to Spell These Correctly, so later calls get it right",
+                   isOn: $remember)
+            HStack(spacing: 6) {
+                if counting { ProgressView().controlSize(.small) }
+                if let error {
+                    Text(error).foregroundColor(.red)
+                } else if let count {
+                    Text(count.replacements == 0 ? "Not found."
+                         : "\(count.replacements) to replace in \(count.meetings) meeting\(count.meetings == 1 ? "" : "s").")
+                        .foregroundColor(.secondary)
+                }
+            }
+            .font(.callout)
+            HStack {
+                Spacer()
+                Button("Cancel") { model.correction = nil }.keyboardShortcut(.cancelAction)
+                Button("Replace") { apply() }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!ready || (count?.replacements ?? 1) == 0 || counting)
+            }
+        }
+        .padding(20)
+        .frame(width: 460)
+        .onAppear(perform: recount)
+        .onChange(of: wrong) { recount() }
+        .onChange(of: everywhere) { recount() }
+    }
+
+    private var ready: Bool {
+        let w = wrong.trimmingCharacters(in: .whitespaces), r = right.trimmingCharacters(in: .whitespaces)
+        return !w.isEmpty && !r.isEmpty && w != r
+    }
+
+    private var args: [String] {
+        var a = ["correct", wrong.trimmingCharacters(in: .whitespaces), right.trimmingCharacters(in: .whitespaces)]
+        if !everywhere { a += ["--folder", model.folder(meeting.id).path] }
+        return a
+    }
+
+    private func recount() {
+        guard !wrong.trimmingCharacters(in: .whitespaces).isEmpty else { count = nil; return }
+        counting = true
+        error = nil
+        let query = wrong
+        var a = args
+        if a[2].isEmpty { a[2] = "x" }  // only counting
+        OwnscribeJSON.run(model.ownscribePath, a + ["--dry-run", "--json"]) { data in
+            guard query == wrong else { return }
+            counting = false
+            if let data, let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                count = (object["replacements"] as? Int ?? 0, object["meetings"] as? Int ?? 0)
+            } else {
+                error = "Couldn't count the matches."
+            }
+        }
+    }
+
+    private func apply() {
+        let a = args + (remember ? ["--remember"] : [])
+        model.correction = nil
+        model.run(a, message: "Correcting the spelling…") {
+            if remember { NotificationCenter.default.post(name: .twVocabularyChanged, object: nil) }
+        }
+    }
+}
+
+extension Notification.Name {
+    static let twVocabularyChanged = Notification.Name("twVocabularyChanged")
+}
+

@@ -176,7 +176,10 @@ class LlamaCppSummarizer(Summarizer):
         llm = self._get_llm()
         for attempt in range(self._RETRIES):
             try:
-                return llm.create_chat_completion(**kwargs)
+                from ownscribe.summarization.model_lock import model_turn
+
+                with model_turn():
+                    return llm.create_chat_completion(**kwargs)
             except RuntimeError as exc:
                 if "llama_decode" not in str(exc) or attempt == self._RETRIES - 1:
                     raise

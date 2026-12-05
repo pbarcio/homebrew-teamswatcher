@@ -2,78 +2,11 @@
 
 A Mac menu bar app that records your meetings and turns them into notes, entirely on your Mac.
 
-When a meeting app (Microsoft Teams, Zoom or Webex) opens your microphone, TeamsWatcher starts recording. When the call ends, it transcribes the call with the people labeled, writes the summary, action items and a follow-up email draft, and saves everything in one folder. It uses a bundled fork of [ownscribe](ownscribe/FORK.md). No audio or text is sent to any outside service.
+When Microsoft Teams, Zoom or Webex opens your microphone, TeamsWatcher starts recording. When the call ends, it transcribes it with the people labeled, writes the summary, action items, chapters and a follow-up email draft, and saves it all in one folder. It uses a bundled fork of [ownscribe](ownscribe/FORK.md). No audio or text is sent to any outside service.
 
-Requires an Apple Silicon Mac with macOS 14.2 or later.
+Requires an Apple Silicon Mac with macOS 14.2 or later (live captions and dictation need macOS 26).
 
-![The TeamsWatcher window: a meeting's summary, open questions and chapters](docs/images/meetings.png)
-
-## What you get for each call
-
-- **A transcript that shows who's talking.** Your mic and the call audio are recorded as separate tracks, so your lines are labeled with your name. The other people are told apart by voice and labeled Speaker 1, Speaker 2 and so on (just "Them" when only one other person spoke). After the call, choose **Name Speakers…** to give them names; the transcript, notes and summary are updated. See [Who's talking](#whos-talking).
-- **Fast, local transcription.** Whisper large-v3-turbo runs on the Mac's GPU.
-- **Mixed-language calls, if you need them.** Transcription is English by default. Turn on Spanish (or other languages) and people can switch languages at any point; each stretch of speech is transcribed in the language it was spoken in.
-- **A notes file ready to upload to Glean.** It holds the title, date, duration, app and speakers, then the summary (if on) and the transcript.
-- **The real meeting name.** Teams names its meeting window after the meeting, and TeamsWatcher uses that for the folder and notes, so you get "Weekly cutover sync" instead of "Microsoft Teams call". No calendar access is needed.
-- **Bookmarks.** Press **⌃⌥B** (Control-Option-B) in any app during a call to mark something important. You hear a short sound and the menu bar icon briefly turns into a bookmark. Bookmarks show up as ★ lines in the transcript and in a **Bookmarks** list at the top of the notes, and the summary (if on) makes sure to cover them.
-- **Live captions, if you want them.** A floating window shows what you and the others are saying as it's said, and can translate each line (for example Spanish to English). See [Live Captions](#live-captions).
-- **Ask My Meetings.** Ask questions across all your transcripts, like "what did we decide about the go-live date?" or "what was I asked to do last week?". The local model answers and lists the meetings it used; click one to open its notes.
-- **A notification when it's done.** Clicking it opens Finder at that recording's folder, with the notes selected, or the Name Speakers window when there are voices to name.
-
-Two options are in the menu (a checkmark shows when they're on):
-
-- **Create Summary (on by default):** after each call, the local AI model (Qwen 3.6 35B-A3B) writes the summary, with key points, decisions and open questions, plus the action items, chapters and a follow-up email draft. The first call downloads the model, about 21 GB, so it takes longer. It needs about 24 GB of free memory while it runs and is freed again when it's done. Updating from a version where this was off turns it on once; turn it off from the menu, and choose which of these you want in **Settings**.
-- **Save Recording (off by default):** keep the audio files. When it's off, audio is deleted once it's transcribed. Audio clips need it on.
-
-Both are remembered between calls. Changing one during a call applies to that call, as long as you change it before the call ends.
-
-## Where things are saved
-
-Recordings are grouped by year and month, and each gets one folder named with the date, weekday, time and title:
-
-```
-~/ownscribe/
-  2026/
-    2026-10 October/
-      2026-10-19 Mon 14.05 – Spec handoff/
-        Notes.md          <- the notes: upload this one to Glean
-        Transcript.md
-        Summary.md        <- only with Create Summary
-        speakers.json     <- who's who, for Name Speakers
-        recording.wav, recording.me.wav,
-        recording.them.wav   <- only with Save Recording
-      2026-10-20 Tue 09.30 – Go-live date and cutover plan/
-        ...
-```
-
-The title is the meeting's name from the Teams window. Otherwise the local model writes one from what was said (for example "Go-live date and cutover plan"), and if the model hasn't been downloaded yet, it's the app's name, such as "Microsoft Teams call". While a call is still being recorded, the folder is just the date and time, and it gets its title when processing finishes. The copy of the notes in OneDrive (if on) is named after the folder, since a folder of files all called Notes.md wouldn't help there.
-
-**Cleaning up older recordings:** older versions used folder names like `2026-10-19 1405 - Spec handoff` or `2026-10-19_1405_spec-handoff`, all in one folder, and versions before 0.4 kept notes in a separate `Exports` folder. Choose **Tidy Transcripts Folder…** from the menu to convert them. It shows what will change before doing anything: it renames old folders and moves them into year and month folders, renames their files to Notes.md, Transcript.md and Summary.md, moves each notes file from `Exports` into its recording's folder, and removes empty folders left by failed recordings. It only deletes empty folders and never touches a recording made in the last 10 minutes. From Terminal, the same thing is `ownscribe tidy` to preview and `ownscribe tidy --apply` to make the changes.
-
-## The menu
-
-![The TeamsWatcher menu during a call](docs/images/menu.png)
-
-| Item | What it does |
-|---|---|
-| Start Recording Now / Stop Recording | Record manually. With no meeting app on the mic, this records all sound the Mac plays, plus your mic. Stopping during a call keeps what was recorded and doesn't start again until that call ends; Start Recording Now picks it back up, and that recording stops by itself when the call ends. |
-| Record In-Person Meeting | Record a meeting in the room on the Mac's mic, until you stop it. The voices are told apart afterwards, just like the other side of a call. |
-| Record Voice Memo | Talk through an idea or a to-do list, until you stop it. It's written up as notes: a summary, key points and to-dos (no follow-up email). |
-| Bookmark This Moment (⌃⌥B) | Mark the current moment as important. The shortcut works in any app while a call is recorded. |
-| Skip This Call | Stop, and don't record again until the current call ends. |
-| Pause Auto-Start | Stop recording calls automatically until you turn it back on. |
-| Save Recording / Create Summary | The two options above. |
-| Open TeamsWatcher (⌘O) | The meetings window (see below). |
-| Ask My Meetings… (⌃⌥A) | Ask questions across your transcripts (see below). The shortcut works in any app. |
-| Import Recording… | Transcribe and summarize an audio or video file (see below). |
-| Open Latest Notes | Show the most recent recording's folder in Finder. |
-| Open Transcripts Folder | Open `~/ownscribe`. |
-| Tidy Transcripts Folder… | Convert older recordings to one folder each (see above). |
-| Open Logs / Log Audio Processes (Debug) | For troubleshooting. |
-| Settings… (⌘,) | Change how TeamsWatcher records and transcribes (see Settings). |
-| Check for Updates… | Install the latest release. |
-
-The menu bar icon shows what's happening: microphone = watching, red microphone = recording, hourglass = processing, crossed-out microphone = paused.
+![The TeamsWatcher window: a meeting's summary as cards, with action items](docs/images/meetings.png)
 
 ## Install
 
@@ -84,247 +17,252 @@ brew install pbarcio/teamswatcher/teamswatcher
 teamswatcher-setup
 ```
 
-`brew install` builds the app on your Mac, so you need Xcode Command Line Tools first (`xcode-select --install`). `teamswatcher-setup` then:
+You need Xcode Command Line Tools first (`xcode-select --install`), because `brew install` builds the app on your Mac. `teamswatcher-setup` installs the ownscribe fork, writes `~/.config/ownscribe/config.toml` (backing up any existing file), downloads the Whisper model, puts TeamsWatcher in /Applications, starts it and adds it to Login Items.
 
-- installs the bundled ownscribe fork and builds its audio capture helper
-- writes the transcription settings to `~/.config/ownscribe/config.toml`, backing up any existing file
-- downloads the Whisper model (no accounts or tokens needed)
-- puts TeamsWatcher in /Applications (or ~/Applications if you aren't an admin), starts it, and adds it to Login Items
+**One-time permissions:** choose **Start Recording** from the menu bar icon and allow **Microphone** and **Screen & System Audio Recording**, and allow notifications. Then **Stop and Transcribe**, and quit and reopen TeamsWatcher.
 
-**One-time permissions:** choose **Start Recording Now** from the menu bar icon and allow the **Microphone** and **Screen & System Audio Recording** prompts. Allow notifications too, so the notifications can be clicked. Then choose **Stop Recording**, and quit and reopen TeamsWatcher.
+A short welcome tour opens the first time (**Settings › About › Show Again** brings it back).
 
-To install from a git checkout instead (for example, to try changes), clone the repo and run `./install.sh`.
+To install from a git checkout instead, clone the repo and run `./install.sh`.
 
 ## Updating
 
-Choose **Check for Updates…** from the menu. If a new release is out, TeamsWatcher offers to install it and restarts if the app itself changed. Updates wait until any call has finished processing.
+TeamsWatcher checks weekly and tells you when an update is out; **Settings › About › Check Now** checks straight away. It installs the update, restarts if the app changed, and waits until any call has finished processing. From Terminal: `brew update && brew upgrade teamswatcher && teamswatcher-setup`.
 
-When the app itself changes, macOS asks for its Microphone and Screen Recording permissions again. If recordings come out silent after an update, see Troubleshooting.
+**Keep permissions across updates.** Run this once:
 
-Newer versions of Homebrew won't install anything from a tap until you trust it. If Check for Updates… says so, run `brew trust pbarcio/teamswatcher` once.
+```
+~/src/homebrew-teamswatcher/tools/make-signing-cert.sh
+~/src/homebrew-teamswatcher/install.sh --rebuild
+```
 
-From Terminal, the equivalent is `brew update && brew upgrade teamswatcher && teamswatcher-setup`. Run `brew update` first, because Homebrew only checks for new releases about once a day on its own.
+It makes a self-signed certificate, "TeamsWatcher Local Signing", in your login keychain and signs every build with it, so macOS keeps the Accessibility, Microphone, Screen Recording and Calendar permissions across updates. Allow them one last time after that rebuild (and choose **Always Allow** if codesign asks for the key). Without it, macOS asks for the permissions again whenever the app changes.
+
+If Check for Updates says the tap isn't trusted, run `brew trust pbarcio/teamswatcher` once.
+
+## What you get for each call
+
+- **A transcript that shows who's talking.** Your mic and the call audio are separate tracks, so your lines carry your name. The others are told apart by voice (Speaker 1, Speaker 2…) and often named automatically from the conversation ("Thanks, Sarah"). See [Who's talking](#whos-talking).
+- **A summary** written by the local model (Qwen 3.6 35B-A3B): overview, key points, decisions, open questions, and a style picked from the meeting's name (one-on-one, stand-up, client call, project check-in or general).
+- **Action items** with who, by when and the moment they were agreed.
+- **Chapters:** each topic with a line on what was said.
+- **A follow-up email draft** to send the others.
+- **The real meeting name**, taken from the Teams window (or the calendar, or written from what was said), for the folder and notes.
+- **Bookmarks:** press **⌃⌥B** in any app during a call to mark a moment. They show as ★ lines in the transcript and the summary makes sure to cover them.
+- **A notification when it's done**, with **Open Notes**, **Open Follow-up Email** and **Name Speakers** buttons.
+
+Two options in the menu are remembered between calls:
+
+- **Create Summary** (on): the summary, action items, chapters and email. The first call downloads the model (about 21 GB); it needs about 24 GB of free memory while it runs.
+- **Keep Audio** (off): keep the recording. Needed for playback and audio clips.
+
+Calls under two minutes with almost nothing said (test calls, dropped joins) go to the Trash; turn that off in **Settings › Notes**.
+
+### Where things are saved
+
+```
+~/ownscribe/
+  2026/
+    2026-12 December/
+      2026-12-03 Thu 10.00 – Vendor sync · Cutover plan/
+        Notes.md          <- title, date, speakers, summary and transcript: upload this one to Glean
+        Transcript.md
+        Summary.md
+        actions.json      <- action items
+        speakers.json     <- who's who
+        recording*.wav    <- only with Keep Audio
+```
+
+**Settings › Notes** can also copy each notes file to OneDrive or another folder. **Tidy…** there converts folders from older versions.
+
+## The menu
+
+![The TeamsWatcher menu during a call](docs/images/menu.png)
+
+The top of the menu says what's happening, with your last call, action items due and your next meeting. Waiting for a call:
+
+| Item | What it does |
+|---|---|
+| Open TeamsWatcher (⌘O) | The meetings window. |
+| Start Recording (⌘R) | Record manually: the meeting app (or all Mac sound) plus your mic. |
+| Start In-Person Meeting (⇧⌘R) | Record a meeting in the room on the Mac's mic; voices are told apart afterwards. |
+| Record Voice Memo (⌥⌘R) | Talk through an idea; it's written up as notes and to-dos. |
+| Pause Auto-Start › | For 1 hour, until tomorrow, until this call ends, or until you turn it back on. |
+
+During a call the icon turns red and the menu offers **Live Captions** (⌥⌘L), **Bookmark This Moment** (⌃⌥B), **Stop and Transcribe** and **Discard This Call…**. **Settings › Recording** can show the call's time beside the icon, or keep the icon plain while recording.
 
 ## The meetings window
 
-**Open TeamsWatcher** shows every recorded meeting in one window:
+**Open TeamsWatcher** shows every meeting. The sidebar groups them by date, project or type; click a section header to collapse it (⌥-click for all). Each row shows how long the call ran and an orange count of open action items, or a person icon when voices need names.
 
-- **Sidebar:** meetings by month, newest first, with icons for a summary, open action items and voices still to name. The search box matches titles straight away, and everything said or summarized once the transcripts are read (a second or two).
-- **Live now:** while a call is being recorded, the top of the sidebar opens the live call page (see Live Captions).
-- **Today:** today's meetings from your calendar, each with what happened last time, and a link to the recording once there is one (see Calendar).
-- **Decisions, People, Topics and Weekly Digest:** pages across all your meetings (see below).
-- **Projects:** when you have projects, **All meetings ▾** above the list shows just one project's meetings, here and on the Decisions, People and Topics pages. A meeting's project is shown, and changed, next to its title (see Projects).
-- **Share** (the arrow next to a meeting's title): **Copy Summary** for pasting into Teams, Slack, Outlook or Word; **Save as PDF** or **Word Document**; **Add Action Items to Reminders** (each item once, with its due date and the meeting in the notes).
-- **Import:** the arrow-into-tray button in the toolbar, or drop audio and video files on the window (see Importing recordings).
-- **Last time:** above a summary, a meeting you have every week shows what was decided, still open and still to do the time before. Click to expand it.
-- **Summary:** the meeting summary, including **Open Questions** (things raised but not settled). If there isn't one, **Create Summary** makes it with the local model. The summary is written for the kind of meeting, picked from its title: one-on-one ("1:1", "one-on-one"), stand-up, client or vendor call ("client", "vendor", "kickoff", "demo"…), project check-in ("check-in", "status", "go-live", "planning"…), or a general meeting. **Template** above the summary rewrites it as another kind; the folder keeps its name.
-- **Summary** also lists the meeting's **Chapters** at the bottom: each topic, with a line on what was said. Click a chapter's time to jump to it in the transcript.
-- **Transcript:** who said what, with translations under other-language lines and search matches highlighted. If the recording was saved, click a time to play from there. A bar across the top shows the meeting's chapters, sized by how long each ran, with a star for each bookmark; hover for what was said, click to jump there. Each chapter also gets a heading in the transcript. Chapters are found after each call when the summary model is downloaded; for older meetings, click **Find Chapters**.
-- **Quotes, clips and removing things:** select some lines in the transcript and right-click:
-  - **Copy as Quote** copies what was said with who said it, the meeting and the time, ready to paste into a chat or email.
-  - **Save Audio Clip** saves that stretch of the recording as an .m4a in the meeting's `Clips` folder and shows it in Finder (only when the recording was saved).
-  - **Remove from Transcript** takes those lines out of the transcript and the notes file, and silences the recording there, after asking first. It can't be undone. The summary, action items and follow-up email aren't changed; click **Rewrite Summary** afterwards if they mention it. A copy of the notes elsewhere (the **copy_to** setting) isn't changed either. From Terminal: `ownscribe cut "<recording folder>" 12:30 14:05`.
-- **Action Items:** tick items off; ticking writes to the meeting's `actions.json`. The **Action Items** row at the top of the sidebar lists open items from every meeting; click an item's time to jump to that moment in the transcript.
-- **Follow-up Email:** a draft of the email you'd send the others: thanks, what was decided, next steps with who and when, and what's still open. It's written after the summary, from the summary and action items. Edit it in place, redraft it **Shorter**, **More Formal** or **Friendlier**, then **Copy** it or **Open as Email** (a new message in your email app; add the recipients there). Nothing is ever sent by TeamsWatcher. From Terminal: `ownscribe followup "<recording folder>" --style shorter`.
-- **Speakers:** name the voices, same as Name Speakers.
-- **Ask:** questions about just this meeting, answered by the local model.
+At the top of the sidebar:
 
+- **Live now:** the call being recorded (see [Live Captions](#live-captions)).
+- **Today:** meetings recorded today, yesterday's summaries, **You promised** (action items you own), every open action item, and today's calendar if it's on.
+- **Ask All Meetings:** questions across all your transcripts (see [Ask My Meetings](#ask-my-meetings)).
+- **Action Items:** open items from every meeting, grouped by meeting, person or due date. Right-click to set a due date or owner.
+- **To Review:** meetings with voices to name or no summary yet. It also spots two recordings that look like one call (Teams dropped and rejoined) and offers to **Join** them.
+- **Decisions, People, Topics, Weekly Digest:** pages across all your meetings (see [Across meetings](#across-meetings)).
+- **Project Status:** see [Projects](#projects).
+
+**A meeting's page** has four tabs (⌘1–⌘4): **Summary**, **Transcript**, **Follow-up Email** and **Ask**. Chips under the title show the date, length, project, who was there and what's open. Share it with **Copy Summary**, **Save as PDF**, **Word Document** or **Add Action Items to Reminders**. When the audio was kept, a playback bar shows who was talking when, with bookmarks and action items as pins.
+
+- **Summary:** cards for the overview, key points, decisions and open questions, with action items alongside (tick them off) and chapters at the bottom. **Last time** above it shows what a weekly meeting left open the week before. **Template** rewrites it as another kind of meeting.
+- **Transcript:** who said what, with translations under other-language lines and a chapters bar across the top. Click a time to play from there. Select lines and right-click to **Copy as Quote**, **Save Audio Clip** or **Remove from Transcript**.
+- **Follow-up Email:** see below.
+- **Ask:** questions about just this meeting.
 
 ![The transcript with its chapters bar, and the menu for selected lines](docs/images/transcript.png)
 
+**Right-click a meeting** for **Rename…**, **Name Speakers…**, **Create Summary** or **Rewrite Summary**, **Project ›**, **Join with Previous Meeting…**, **Correct Spelling…** and **Move to Trash…**.
+
+**Correct Spelling** fixes a misheard name or term everywhere it appears ("Will Socks" → "Will Sox"): transcript, notes, summary, action items, chapters and email, in one meeting or all of them. It can also add the right spelling to **Spell These Correctly**, so later calls get it right. Select the words in the transcript and right-click **Correct “…”** to start from the selection. From Terminal: `ownscribe correct "Will Socks" "Will Sox" --remember`.
+
+### Follow-up email
+
 ![A follow-up email draft](docs/images/followup.png)
 
-## Across meetings
+A draft of the email you'd send after the call: what was decided, next steps with who and when, and what's still open. Edit it in place, redraft it **More Detailed**, **Shorter**, **More Formal** or **Friendlier**, then **Copy** or **Open as Email**. Nothing is ever sent by TeamsWatcher.
 
-The rows under **Action Items** in the sidebar look across every meeting. They're built from what's already saved (summaries, chapters, action items and named speakers), so they open in a moment and need no AI model.
-
-- **Decisions:** what was decided in each meeting, newest first, with a filter box. Switch to **Open Questions** for the things meetings left unanswered. Click a time to see where it was said.
-- **People:** everyone you've named in a meeting, most met first. Pick someone to see what's open with them (action items they own), what you've talked about lately, what you decided together and every meeting with them.
-- **Topics:** the chapters of every meeting, with the ones that come up again and again at the top. Click a meeting to jump to that chapter.
-- **Weekly Digest:** a week on one page: how many meetings and hours, who you spent most time with, decisions, open questions, action items still open and done, and each meeting's topics. Step through weeks with the arrows. **Write Highlights** adds the week's most important points, written by the local model. **Save as File** saves it as `Digests/2026-W49.md` in your recordings folder. On Friday afternoons TeamsWatcher saves the week's digest (with highlights when summaries are on) and sends a notification; turn it off in Settings.
-- **Last time in this meeting:** when a call starts and the meeting's name matches an earlier one (dates and numbers in the name are ignored, so "Weekly sync 3 Dec" matches "Weekly sync 26 Nov"), a notification says what happened last time, and the live page shows the decisions, open questions and to-dos from then.
-
-People appear once their voices are named (or an action item is given to them), and decisions and open questions come from the summary, so meetings without a summary don't add any.
-
-From Terminal: `ownscribe index`, `ownscribe brief --title "Weekly sync"`, `ownscribe digest --week 2026-W49 --highlights --save`.
-
-## Calendar
-
-TeamsWatcher reads the Calendar app on your Mac (it asks once). For Outlook and Teams meetings to be there, add your work account in **System Settings → Internet Accounts**, or subscribe to your Outlook calendar in Calendar. Nothing leaves your Mac.
-
-- **Meeting names:** a recording is named after the calendar meeting going on, when the meeting window doesn't give a name.
-- **Who was invited:** saved with the recording; when you name voices, **Invited ▾** next to each name offers them.
-- **Today:** the sidebar's **Today** page lists today's meetings with who's coming, what happened last time (for a meeting you've had before), and the recording once it's made.
-- **Before a meeting:** about two minutes before a meeting you've had before, a notification says what happened last time; click it for the Today page.
-
-Turn any of it off in Settings → General → Calendar. Declined meetings and all-day events are left out.
-
-## Importing recordings
-
-Choose **Import Recording…** from the menu, use the toolbar button in the TeamsWatcher window, or drop files on the window. Any audio or video file works (a Zoom or Teams recording, a phone voice memo, a webinar): it's transcribed with the voices told apart, summarized, and listed under the day it was recorded. **Import Voice Memo…** writes it up as notes and to-dos instead. The original file is left where it is. It takes a few minutes per hour of audio.
-
-From Terminal: `ownscribe import ~/Downloads/call.mp4 --title "Vendor demo"` (`--memo` for a voice memo, `--started 2026-12-04T10:00` to set when it was recorded).
+**More Detailed** (or **Draft Detailed Email**) reads the whole transcript and chapters and writes the full picture for someone who missed the meeting: each topic with its specifics, decisions with their reasons, every action item, open questions and risks. It leaves out small talk and takes about 20 seconds.
 
 ## Projects
 
-Put meetings under a client, team or piece of work:
+![Project Status: where a project stands, with decisions, open questions and action items](docs/images/project.png)
 
-- **Settings → Projects:** give each project a name and the words that appear in its meetings' names (for example "northwind, cutover"). With no words, the project's own name is used.
-- **On a meeting's page:** the folder button next to the title picks a project, makes a new one, or sets **No Project**. Later meetings with the same name (ignoring dates) follow it.
-- **Then:** **All meetings ▾** at the top of the sidebar shows one project's meetings and narrows the Decisions, People and Topics pages; **Ask My Meetings** can search just one project.
+Put meetings under a client, team or piece of work. In **Settings › Notes**, give each project a name and the words that appear in its meetings' names ("northwind, cutover"), or pick a project from the folder button next to a meeting's title; later meetings with the same name follow it. **All meetings ▾** at the top of the sidebar then shows one project, and Ask can search just one project.
 
-From Terminal: `ownscribe project "<recording folder>" Northwind` (`--none`, `--auto`), `ownscribe ask --project Northwind "what's still open?"`.
+**Project Status** shows one project over the last 7, 30 or 90 days or all time, with tabs:
 
-## In-person meetings and voice memos
+- **Overview:** "Where it stands" from the latest meeting, and cards for decisions, open questions, action items, meetings, people and topics.
+- **Decisions**, **Open Questions**, **Action Items** (a card per person) and **Meetings**.
+- **Weekly Update:** **Draft Weekly Update** writes this week's status email for the client (what happened, decisions, next steps, open questions) in 10 to 30 seconds. Edit, then **Copy** or **Open as Email**.
 
-**Record In-Person Meeting** records a meeting in the room with you on the Mac's microphone, until you choose **Stop Recording**. Everyone is on the same mic, so all of it is transcribed and the voices are told apart afterwards: name them in the Speakers tab, as you would for a call. Put the Mac in the middle of the table for the best results.
+## Across meetings
 
-**Record Voice Memo** is for talking through an idea, a plan or a to-do list on your own. It's transcribed as you, and summarized as notes: what it's about, key points and to-dos. No follow-up email is drafted.
+These pages are built from what's already saved, so they open instantly and need no model:
 
-Both are saved, searched and summarized like calls. From Terminal: `ownscribe --kind room` or `ownscribe --kind memo`.
+- **Decisions:** what each meeting decided, newest first; switch to **Open Questions** for what was left unanswered.
+- **People:** everyone you've named, with what's open with them, what you've talked about and decided, and every meeting together.
+- **Topics:** every meeting's chapters, with recurring ones at the top.
+- **Weekly Digest:** a week on one page: meetings, hours, people, decisions, open questions and action items. **Write Highlights** adds the main points. On Friday afternoons it's saved to `Digests/` and you get a notification.
+- **Last time:** when a call starts and its name matches an earlier meeting, a notification says what happened last time. With your calendar on, it comes two minutes before.
 
-## Ask My Meetings
+## Shortcuts in any app
 
-Choose **Ask My Meetings…** from the menu and type a question. TeamsWatcher finds the passages of your transcripts that best match it and has the local model (the same one Create Summary uses) write an answer, citing them as [1], [2] and so on. Under the answer, each source shows the meeting and where in it the passage starts; click it to open that meeting's notes. Nothing leaves your Mac.
+These work wherever you are and never show up when you share your screen. Turn each on or off in **Settings › Recording › Shortcuts in any app**.
 
-- **Name a time to narrow it down:** "today", "yesterday", "this week", "last week", "on Monday", "past 10 days". "The last meeting", "my latest call" or "my last 3 meetings" means just your most recent recordings.
-- **Use the words that were said.** Matching is by words, so "go-live date" finds the passage where people said "go-live". Names of people help if they were said aloud, or once you've named the speakers in that recording.
-- **Each question stands alone.** It doesn't remember the previous question, so "and what about Friday?" won't work; ask in full.
-- **Speed:** a typical answer takes 10 to 30 seconds on a recent Mac (most of it is the model reading the passages), and it appears as it's written. The first question downloads the model, about 21 GB, unless Create Summary already did.
-- **It can be wrong.** It only sees the best-matching passages, not every transcript in full. Check the sources before acting on anything important.
+![Quick search over every meeting, with filters](docs/images/search.png)
 
-From Terminal: `ownscribe ask "what did we decide about the go-live date?"`.
+**⌃⇧Space: search my meetings.** A search box over the app you're in lists every place the words were said, across every meeting, instantly. Press ↩ to open the meeting at that moment.
 
-## Who's talking
+- Narrow it with `@ana` (what Ana said), `project:northwind`, and dates such as "today", "last week" or "monday". Mix them: `@ana labels last week`.
+- The last row sends your words to Ask My Meetings. It also runs commands: "record", "stop", "bookmark", "today", "digest", "settings".
 
-Your own lines always carry your name. Everyone else comes from the call audio, which is one track, so TeamsWatcher tells them apart by voice, on the Mac, with two small models (about 40 MB, downloaded once during setup):
+**⌃⌥A: Ask My Meetings** from anywhere.
 
-- Each different voice gets a label: Speaker 1, Speaker 2, … in the order they first spoke. If only one other person spoke, they stay "Them".
-- **Name them after the call.** When a recording has voices to name, the notification says so; click it, or choose **Name Speakers…** from the menu (it opens the latest recording; **Other Recording…** picks an older one). For each voice you see how long they spoke and a few things they said. Type a name, or click a suggestion: the local model suggests names when people are addressed by name in the call ("Thanks, Sarah"). Giving two voices the same name merges them, which fixes a person the model split in two.
-- **Remember voices (off by default).** Turn it on in **Settings › Transcription** and each person you name is remembered by voice and labeled automatically in later calls ("recognized by voice" in the Name Speakers window). A voice that only roughly matches is offered as a suggestion instead. Voiceprints are kept in `~/.local/share/ownscribe/voices.json` on your Mac, readable only by you. **Forget All Remembered Voices…** in Settings removes them; from Terminal, `ownscribe voices list` and `ownscribe voices forget "Sarah"`.
-- It isn't perfect. Two similar voices can get one label, and someone on a bad line can get two. Crosstalk lines go to whoever was loudest. Rename or merge in Name Speakers.
-- Telling voices apart adds a few minutes per hour of call (about 5 minutes per hour on a 4-core test machine; less on an M-series Mac). Turn it off in **Settings › Transcription** to get the old "Them" labels.
+**⌃⇧W: draft a reply.** Select a message in Outlook or Teams and press ⌃⇧W. The local model drafts a reply from what was actually agreed in your meetings, and lists the meetings it used. If no meeting covers it, the draft says you'll check. Type a hint ("yes, but next week") to redraft. The same panel can **Rewrite**, **Shorten**, **Fix spelling** or **Clean up rough notes** in your own text, and **Paste into Outlook** (⌘↩) puts it back.
 
-From Terminal: `ownscribe speakers name "<recording folder>" "Speaker 1=Sarah" "Speaker 2=Dev"`.
+**Hold ⌃⌥D: dictation.** Hold, speak, let go: your words are typed where the cursor is. Tap once instead to keep listening, and tap again to finish.
+
+- **Hold ⌃⌥⇧D to dictate and polish:** the local model takes out filler words and false starts and fixes punctuation, keeping your words.
+- Say "new line", "new paragraph", "comma", "period", "question mark", "colon" or "bullet". "The period of time" stays as words.
+
+Reading the selection and pasting need Accessibility permission (**Settings › Recording › Allow…**). Without it, copy the message first, and dictated words are left on the clipboard.
 
 ## Live Captions
 
-![A live call in the TeamsWatcher window: captions with translation, a catch-up and notes](docs/images/live.png)
+![A live call: captions with translation, a question for you, and a catch-up](docs/images/live.png)
 
-During a call, choose **Live Captions** from the menu, or **Live now** at the top of the TeamsWatcher window's sidebar. The call gets a page of its own: captions as they're said, notes, and questions about the call.
+During a call, **Live Captions** (⌥⌘L) opens a floating panel, and **Live now** in the sidebar shows the same call on a full page. Both are hidden from screen sharing.
 
-- **Captions settle instead of jumping.** New words fade in as they're heard and stay grey until they're final, then the line settles in place; translations fade in under it. The page scrolls with the call. Scroll up to read back and it stops following; **Jump to Live** returns. (With Reduce Motion on, words just appear.)
-- **Pop out:** the button at the top right shrinks the captions to a small strip that floats over the meeting app, for when Teams fills the screen. The strip's expand button brings back the full page. **Settings › General › Show the caption strip when a recording starts** opens the strip automatically. Option-click **Live Captions** in the menu to toggle the strip.
-- **Hidden from screen sharing.** The strip, and the TeamsWatcher window while a call is recorded, are kept out of screen sharing and screen recordings, so your captions and notes don't appear when you share your screen.
-- **Options** (the sliders button) set the language, translation and text size:
-- **Spoken:** the language of the call. Live captions follow one language at a time; switch it mid-call if the conversation changes language.
-- **Translate to:** adds a translation under each line, updated a few times a second while the sentence is still being spoken and corrected once it's finished. **Show the Translation First** puts the translation in large type with what was said under it. The first time you pick a language pair, macOS asks to download it.
-- **Larger Text**, **Smaller Text** and **Clear Captions** are in the same menu. The bookmark button marks the moment, like ⌃⌥B.
-- **Notes:** type in the note box and press Return. The note is saved as a bookmark at the moment you started typing, so it shows up in the transcript (`> ★ Bookmark [12:04] — your note`), in the notes file's Bookmarks list, and the summary takes it into account.
-- **For you:** when someone asks you something ("Can you send the slides by Monday?", "Alex, what do you think?"), it's pinned under the call's header, and the line gets a small marker in the captions. **Help Me Answer** has the local model suggest a reply from what's been said; the checkmark unpins it. If the page isn't in front of you, you also get an "Asked of you" notification; click it to open the call. Spotting questions is plain text matching on this Mac, so it's instant, but it can miss a question or pin something that wasn't for you.
-- **Catch up:** click **What did I miss?** for the last few minutes, or use its arrow for **The Whole Call So Far**. Come back to the page after a couple of minutes away, or open it well into a call, and a banner offers **Catch Me Up** from where you left.
-- **Suggest a question:** the lightbulb button has the local model suggest three short questions you could ask now.
-- **From earlier meetings:** as the call goes on, TeamsWatcher looks through your meetings from the last six months for what's being discussed (names, systems, projects) and lists up to three with the passage that matched. Click one to open that meeting at that point; **Live now** in the sidebar brings you back. It's a keyword search on this Mac, no model, so it's quick.
-- **Ask about this call:** type a question like "what did they just ask me?". The local model answers from the live captions so far, in a few seconds (it needs the summary model, see Create Summary).
-- **All through the call:** captions keep running for the whole call even with the page closed, so nothing above misses the time you weren't looking. Turn it off in **Settings › General › Listen for questions for you all through the call**; then captions only run while the page or strip is open. **Show earlier meetings about what's being discussed** turns off the earlier-meetings list.
-- It all runs on this Mac with Apple's built-in speech recognition and translation (macOS 26 or later). The first use of a language downloads its speech model, once.
-- Live captions are a preview. They're less accurate than the saved transcript, which Whisper still makes after the call with speakers told apart and names. Captions on screen aren't saved (your notes are), and closing the page or the strip doesn't affect the recording.
+- **Captions and translation:** each side's lines as they're spoken, with a translation underneath (for example Spanish to English). Pick the languages in the panel's options.
+- **For you:** when someone asks you something ("Can you send the slides by Monday?"), it's pinned at the top, with **Help Me Answer** for a suggested reply. If the page is hidden, you get a notification.
+- **What did I miss?** catches you up on the last few minutes or the whole call. The lightbulb suggests questions you could ask.
+- **From earlier meetings:** past meetings about what's being discussed, with the passage that matched.
+- **Notes:** type a note and press Return; it's saved as a bookmark at that moment.
+- **Ask about this call:** "what did they just ask me?"
 
-## Action items
+Captions use Apple's on-device speech recognition and translation. They're a preview: the saved transcript is still made by Whisper after the call.
 
-After each call, the local model (once it's downloaded) lists the call's action items: what, who, by when, and the moment it was agreed. They're saved in `actions.json` in the recording's folder.
+## Ask My Meetings
 
-- From Terminal: `ownscribe actions list` (`--open` for just the ones not done), `ownscribe actions done <folder> <id>` to tick one off.
-- For recordings made before this: `ownscribe actions extract --missing` (about 30 seconds per hour of meeting). Add `--days 7` (or `--since 2026-11-27`) for just recent ones; without `--missing` it redoes those, keeping what you ticked off.
-- Naming speakers also renames who owns each item.
-- In the app: the Action Items list in the meetings window.
+Ask a question across all your transcripts, like "what did we decide about the go-live date?". TeamsWatcher finds the best-matching passages and the local model writes an answer citing them; click a source to open that meeting. A typical answer takes 10 to 30 seconds.
+
+- Name a time to narrow it: "yesterday", "last week", "my last 3 meetings".
+- Use the words that were said; matching is by words.
+- Each question stands alone, and the answer can be wrong. Check the sources.
+
+From Terminal: `ownscribe ask "what did we decide about the go-live date?"` (`--project Northwind` for one project).
+
+## Who's talking
+
+Your own lines always carry your name. The other side is one audio track, so voices are told apart on the Mac with two small models (about 40 MB).
+
+- **Named from the conversation:** when people are addressed or introduce themselves ("Hey Mike", "This is Dev from IT") and the same name points at the same voice at least twice, that voice is named automatically, with **Show Why** and **Undo**. A single clue becomes a suggestion.
+- **Name Speakers…** on a meeting's page shows each voice with a few things they said. Type a name or click a suggestion; **Accept All** takes every suggestion. Giving two voices the same name merges them.
+- **Remember voices** (off by default, **Settings › People & Language**) recognizes people you've named in later calls. Voiceprints stay in `~/.local/share/ownscribe/voices.json`.
+
+It isn't perfect: similar voices can share a label and a bad line can split one person in two. Fix either in Name Speakers.
+
+## Importing, in-person meetings and voice memos
+
+- **Import:** drop any audio or video file on the window, or use the toolbar's import button. It's transcribed, summarized and listed under the day it was recorded.
+- **In-person meeting** (⇧⌘R): records the room on the Mac's mic; name the voices afterwards. Put the Mac in the middle of the table.
+- **Voice memo** (⌥⌘R): written up as notes and to-dos, with no follow-up email.
+
+## Older meetings
+
+**Settings › Notes › Review Older Meetings** writes the summaries, action items and chapters missing from meetings recorded before summaries were on. It goes newest first, about a minute per meeting, pauses during calls, and **Stop** keeps what's done. Meetings named only after the app get a title from their summary, and a name shared by many meetings gets its topic added ("Teams NRC · Label printing"). From Terminal: `ownscribe backfill --plan`, then `ownscribe backfill`.
+
+## Languages
+
+Transcription is English by default. Turn on Spanish (or enter codes such as `pt` or `fr`) in **Settings › People & Language**, and calls can switch languages at any point: each stretch of speech is transcribed in the language it was spoken in, with an English translation underneath. Only turn on languages your calls actually use.
+
+**Spell These Correctly**, in the same tab, lists names and terms that transcription, summaries, drafts, dictation and live captions should get right.
+
+## Meeting apps
+
+Teams, Zoom and Webex are on by default; Slack huddles and browsers (Chrome, Edge, Safari) can be turned on in **Settings › Recording**, and **Add App…** adds others by bundle ID. Recording starts once the app has held the mic for 10 seconds and stops 30 seconds after it lets go. Only the meeting app's audio and your mic are recorded. **Use a headset when you can**: on laptop speakers your mic also picks up the other side.
 
 ## Claude and other AI agents (MCP)
 
-`ownscribe mcp` is a read-only MCP server, so Claude Code or Claude desktop can search your meetings, read a meeting's summary, action items and transcript, and list open action items. To add it to Claude Code:
+`ownscribe mcp` is a read-only MCP server for Claude Code or Claude desktop:
 
 ```
 claude mcp add ownscribe -- ~/.local/bin/ownscribe mcp
 ```
 
-Then ask Claude things like "what did we decide about the sandbox server in my meetings last week?". The server only reads your recordings folder and never changes anything, but **whatever Claude reads from your meetings is sent to Claude**, like anything else you share with it. Don't use it for calls that must stay on the Mac.
+Tools: `list_meetings`, `search_meetings`, `get_meeting`, `list_action_items`, `list_decisions`, `list_people`, `list_topics`, `project_status`, `weekly_digest` and `meeting_brief`. Prompts: **brief** (before a meeting), **recall** (what did we say about…) and **week** (your week).
 
-## Meeting apps
-
-Teams, Zoom and Webex are on by default. To change the list, open **Settings… › Meeting Apps** and check or uncheck apps.
-
-| App | Default | Note |
-|---|---|---|
-| Microsoft Teams, Zoom, Webex | on | |
-| Slack huddles | off | |
-| Google Chrome, Microsoft Edge, Safari | off | Any website using the mic would start a recording (Google Meet, Teams on the web, and so on). |
-
-To add another app, enter its name and bundle ID under **Add another app** on the same tab. Find an app's bundle ID with `osascript -e 'id of app "AppName"'`.
-
-Recording starts once the app has held the mic for **10 seconds**, which keeps device tests from triggering it, and stops after the app has released it for **30 seconds**. While recording, only the meeting app's audio and your mic are captured, so music or videos playing elsewhere on the Mac aren't included.
-
-**Use a headset when you can.** On laptop speakers, your mic also picks up the other side. Lines the mic picked up from the call are filtered out, but a headset gives the cleanest result.
-
-## Languages
-
-Transcription is **English only** by default. If your calls use other languages, open **Settings… › Transcription** and check Spanish, or enter other language codes such as `pt` or `fr`.
-
-With more than one language on, calls can switch between them at any moment, mid-conversation or person to person. Each track is split at natural pauses, the language of every stretch of speech is detected (choosing only among the languages you turned on), and each stretch is transcribed in that language. The notes file lists the languages, such as `languages: ["en", "es"]`, when more than one was spoken.
-
-- Very short replies like "sí" or "OK" keep the language of the surrounding conversation, unless they're clearly the other one.
-- A switch in the middle of a sentence, with no pause, is transcribed in whichever language most of that stretch was in.
-- **English translations.** Lines spoken in another language get an English translation underneath, written by the local summary model after the call (once it's downloaded), like this:
-  ```
-  [00:09] La fecha de arranque se mueve al 9 de noviembre.
-  > ↳ The start date is moved to November 9.
-  ```
-  Titles, summaries, Name Speakers suggestions and Ask My Meetings read the English. Turn it off in **Settings › Transcription**.
-- **Turn the language on.** If Spanish is spoken but only English is on, Whisper tries to write the Spanish as English and the result is poor. Lines that still come out in Spanish are caught and translated, but checking Spanish gives much better transcripts.
-- The summary is written in English, covering all the languages spoken.
-- Only turn on languages your calls actually use. Each extra language gives Whisper one more option to mistake speech for, especially on short replies.
-- Mixed-language calls need the default GPU (`mlx`) backend.
+The server never changes anything, but **whatever Claude reads from your meetings is sent to Claude**. Don't use it for calls that must stay on the Mac.
 
 ## Settings
 
-Everything is set in the app: choose **Settings…** from the menu (or press ⌘, while the menu is open). You never need to edit a file. Changes take effect when you click **Save**. Save Recording and Create Summary also apply to a call that's already being recorded.
+![Settings](docs/images/settings.png)
 
-![Settings, General tab: everything written after each call, recording and live captions](docs/images/settings.png)
+Everything is set in the app (**Settings…**, ⌘,); you never need to edit a file.
 
-| Tab | What you can change |
+| Tab | What's there |
 |---|---|
-| **General** | **After each call:** write a summary, its style (automatic from the meeting's name, or always general, one-on-one, stand-up, client, project or brief bullets), action items, chapters, and a follow-up email draft. Save the recording. Naming recordings after the meeting's window title; the ⌃⌥B bookmark shortcut; what happened last time when a call starts; the ⌃⌥A Ask My Meetings shortcut; the Friday weekly digest; using your calendar and the reminder before meetings; the caption strip, live captions language and translation; record only the meeting app's audio or everything the Mac plays; how long the mic must be in use before recording starts (10 s) and released before it stops (30 s); notifications |
-| **Meeting Apps** | Which apps start a recording; add or remove other apps |
-| **Projects** | Your projects and the words in meeting names that put a meeting under each |
-| **Transcription** | Your name and the label for everyone else; telling the other people apart by voice, remembering voices and forgetting them; the languages spoken in your calls; the Whisper model; vocabulary hints such as product, system and client names |
-| **Notes** | The recordings folder; titles written from the transcript; whether to write a notes file and include the transcript in it; an extra copy of each notes file in your work OneDrive or another folder |
-| **Troubleshooting** | Open the logs. The settings files are tucked away here too, for support only |
+| **Recording** | What's written after each call, which apps start a recording, live captions and other options during a call, the calendar, briefs and weekly digest, and the shortcuts in any app |
+| **People & Language** | Your name, telling voices apart and naming them, remembered voices, languages and translation, Spell These Correctly, the Whisper model |
+| **Notes** | The recordings folder, meeting names, the notes file and an extra copy, projects, Review Older Meetings, skipping short calls, Tidy |
+| **About** | Appearance, version and updates, logs, the welcome tour |
 
-<details>
-<summary>Where the settings are stored (for support)</summary>
-
-- `~/.config/teamswatcher/config.json`: recording, meeting apps, live captions and notifications.
-- `~/.config/ownscribe/config.toml`: transcription, notes and what's written after each call. Saving from the window changes only the lines for the settings you changed and keeps the file's comments. Updates never overwrite your changes to this file. If a later release changes its defaults, they're saved alongside as `config.toml.new`. One exception: if the file still names the old default summary model (Llama 3.1 8B), setup switches it to the new one (Qwen 3.6 35B-A3B) and keeps a backup.
-
-A few developer options exist only in the files, such as `extraArgs` (extra ownscribe flags) in `config.json`, and `backend = "whisperx"` (CPU instead of GPU) in `config.toml`.
-</details>
+Settings are stored in `~/.config/teamswatcher/config.json` and `~/.config/ownscribe/config.toml`. Updates never overwrite your changes to the latter; new defaults are saved alongside as `config.toml.new`.
 
 ## Troubleshooting
 
-**"No audio was captured," or only your side appears in the transcript.** TeamsWatcher doesn't have Screen & System Audio Recording permission, which is needed to hear the call. In System Settings > Privacy & Security > Screen & System Audio Recording, turn TeamsWatcher off and on again, then quit and reopen it. This is common right after an update. If your work Mac's management software blocks this permission, call audio can't be recorded.
+**"No audio was captured," or only your side is in the transcript.** In System Settings › Privacy & Security › Screen & System Audio Recording, turn TeamsWatcher off and on, then quit and reopen it. This is common after an update unless you've run `make-signing-cert.sh`.
 
-**Testing it.** In Teams, go to Settings > Devices > Make a test call. It starts recording just like a real meeting. Or, with no meeting app open, choose **Start Recording Now**, play a video on the Mac, and talk over it. Sound from a TV or another device only reaches your mic, which records it as you, and usually too quietly to transcribe.
+**Testing it.** In Teams, Settings › Devices › Make a test call starts a recording like a real meeting.
 
-**A call wasn't detected.** Join a test call, then choose **Log Audio Processes (Debug)**. The meeting app should be listed with `in=true`. Also check that `in=true` stays on when you mute yourself; if it drops, increase the stop delay in **Settings… › General**.
+**A call wasn't detected, or got the wrong name.** During a call, choose **Settings › About › Log Audio Processes**. The meeting app should be listed with `in=true`, along with its window titles.
 
-**The folder has the wrong meeting name, or no name.** During a call, choose **Log Audio Processes (Debug)**. The log lists each meeting app window, and what TeamsWatcher made of it. It reads window titles with the Screen & System Audio Recording permission, so without that permission you get "Microsoft Teams call". To turn this off, uncheck it in **Settings… › General**.
+**⌃⌥B does nothing.** Another app may use the shortcut (the log says so at startup). **Bookmark This Moment** in the menu still works.
 
-**⌃⌥B does nothing.** Another app may already use that shortcut; the TeamsWatcher log says so at startup. **Bookmark This Moment** in the menu still works.
-
-**Notifications can't be clicked.** Allow notifications for TeamsWatcher in System Settings > Notifications.
-
-**Recording stopped right after it started.** If ownscribe exits within a minute, auto-start pauses so it doesn't keep failing. Click the notification to see the log. It's usually a permissions problem.
-
-**Logs** are in `~/Library/Logs/TeamsWatcher/`: `teamswatcher.log` for the app, one `ownscribe-*.log` per recording, and one `update-*.log` per update.
+**Logs** are in `~/Library/Logs/TeamsWatcher/`: `teamswatcher.log`, one `ownscribe-*.log` per recording and one `update-*.log` per update.
 
 ## Uninstall
 
@@ -333,35 +271,31 @@ teamswatcher-uninstall
 brew uninstall teamswatcher
 ```
 
-`teamswatcher-uninstall` removes the app, its settings and logs, and optionally ownscribe. Your recordings in `~/ownscribe` are kept.
+Your recordings in `~/ownscribe` are kept.
 
 ## Privacy and consent
 
-Audio, transcripts and summaries never leave the Mac, unless you set `copy_to` to a synced folder or upload the notes yourself. The only downloads are the Whisper, summary and speaker models, once each.
+Audio, transcripts and summaries never leave the Mac unless you copy the notes to a synced folder, upload them yourself or connect an AI agent over MCP. The only downloads are the Whisper, summary and speaker models, once each.
 
-With Remember voices on, TeamsWatcher keeps a voiceprint of each person you name. That's biometric data in many places: tell people, follow your company's rules, and use **Forget All Remembered Voices…** when someone asks.
-
-Tell people when you're transcribing a call, especially clients. Some places and companies require everyone's consent.
+Tell people when you're transcribing a call, especially clients; some places and companies require everyone's consent. Remembered voiceprints are biometric data in many places: tell people, follow your company's rules, and use **Forget All Remembered Voices…** when someone asks.
 
 ---
 
 ## For maintainers
 
-**Repository layout**
-
 | Path | What it is |
 |---|---|
-| `main.swift`, `Settings.swift`, `Ask.swift`, `Speakers.swift`, `LiveCaptions.swift`, `Library.swift`, `Insights.swift`, `Integrations.swift`, `Info.plist`, `build.sh` | The TeamsWatcher menu bar app, its Settings window, the meetings window (Library; the Decisions, People, Topics and Weekly Digest pages in Insights; calendar, Today, Reminders, exports and projects in Integrations), and the Ask My Meetings, Name Speakers and Live Captions windows |
-| `tools/screenshots/` | The README pictures: drawings of the windows in `screens.html`, rendered to `docs/images/` with `node tools/screenshots/render.js` (needs Playwright) |
-| `AppIcon.png`, `tools/make_icon.py` | The app icon and the script that draws it (`python3 tools/make_icon.py AppIcon.png`, needs Pillow) |
-| `ownscribe/` | The ownscribe fork: transcription, labels, speakers by voice, notes, bookmarks, `ask`, `tidy`. See `ownscribe/FORK.md` for how it differs from upstream. |
+| `*.swift`, `Info.plist`, `build.sh` | The menu bar app: `main.swift` (menu, hotkeys, notifications), `Library.swift` (meetings window), `Insights.swift`, `Projects.swift`, `Integrations.swift`, `LiveCaptions.swift`, `Speakers.swift`, `Ask.swift`, `QuickSearch.swift`, `Draft.swift`, `Dictation.swift`, `Settings.swift`, `Welcome.swift` |
+| `ownscribe/` | The ownscribe fork: transcription, speakers, summaries, action items, `ask`, `update`, `correct`, the MCP server. See `ownscribe/FORK.md`. |
 | `ownscribe-config.toml` | Default transcription settings installed by setup |
 | `teamswatcher-setup`, `install.sh`, `uninstall.sh` | Setup and removal |
 | `Formula/teamswatcher.rb` | The Homebrew formula (this repo is its own tap) |
 | `release.sh` | Publishes a release |
+| `tools/screenshots/` | The README pictures, drawn with made-up data in `screens.html` and rendered to `docs/images/` by `node tools/screenshots/render.js` (Playwright, or playwright-core with Edge or Chrome) |
+| `AppIcon.png`, `tools/make_icon.py` | The app icon and the script that draws it |
 
-**Publishing a release.** Commit your changes, push, then run `./release.sh 0.4.0` (or the next version number). It tags the commit, points the formula at the new release, and pushes. Coworkers then get it from **Check for Updates…**. The repo must stay public and named `homebrew-teamswatcher` for `brew install pbarcio/teamswatcher/teamswatcher` to work.
+**Publishing a release:** commit, push, then `./release.sh 0.9.0` (the next version). It tags the commit, points the formula at the release and pushes; users get it from Check for Updates. The repo must stay public and named `homebrew-teamswatcher`.
 
-**Tests** for the ownscribe fork: `cd ownscribe && uv run pytest`. The Swift app has no automated tests, so check a build with `./build.sh` before releasing.
+**Tests:** `cd ownscribe && uv run pytest` and `uv run ruff check src tests`. The Swift app has no automated tests, so check `./build.sh` before releasing.
 
-Telling speakers apart uses sherpa-onnx (pyannote segmentation 3.0 and 3D-Speaker CAM++), on the "Them" track only, downloaded from the sherpa-onnx GitHub releases with pinned SHA-256 checksums; no HuggingFace account. WhisperX's own diarization stays off.
+Telling speakers apart uses sherpa-onnx (pyannote segmentation 3.0 and 3D-Speaker CAM++) on the "Them" track only, downloaded from sherpa-onnx's GitHub releases with pinned SHA-256 checksums.

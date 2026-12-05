@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>TeamsWatcher menu, before and after</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+.menu{background:#F6F6F7;border:1px solid rgba(0,0,0,.14);border-radius:10px;box-shadow:0 14px 36px rgba(0,0,0,.18);padding:5px;font-size:13px;box-sizing:border-box}
+.mi{display:flex;justify-content:space-between;align-items:center;height:22px;padding:0 10px 0 22px;border-radius:5px;position:relative;white-space:nowrap}
+.mi:hover,.mi.on{background:#0A64D6;color:#fff}
+.mi:hover .kb,.mi.on .kb{color:#fff}
+.ck{position:absolute;left:7px}
+.sep{height:1px;background:rgba(0,0,0,.1);margin:5px 10px}
+.dis{color:#6e6e73}
+.kb{color:#6e6e73;font-size:12px}
+.grp{font-size:11px;font-weight:600;color:#5a5a5f;padding:6px 10px 2px}
+a{color:#0A64D6}a:hover{color:#084ea8}
+</style>
+</helmet>
+<div style="width: 1440px; min-height: 1060px; box-sizing: border-box; padding: 56px 64px; background: #ECECEF; font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', Inter, sans-serif; color: #1d1d1f; display: flex; flex-direction: column; gap: 36px">
+  <div style="display: flex; flex-direction: column; gap: 8px; max-width: 900px">
+    <h1 style="margin: 0; font-size: 34px; font-weight: 700; letter-spacing: -0.02em">The menu goes from 19 commands to 7</h1>
+    <p style="margin: 0; font-size: 16px; line-height: 1.5; color: #3a3a3c">The TeamsWatcher window already has every meeting, summary, action item and speaker, so the menu only needs to open it. Call controls, Live Captions included, appear only during a call. Maintenance moves to Settings.</p>
+  </div>
+
+  <div style="display: flex; gap: 104px; align-items: flex-start">
+    <div style="width: 300px; display: flex; flex-direction: column; gap: 8px">
+      <div style="font-size: 12px; font-weight: 700; letter-spacing: 0.08em; color: #5a5a5f">TODAY</div>
+      <div style="height: 26px; background: #2b2b2e; border-radius: 6px; display: flex; justify-content: flex-end; align-items: center; padding: 0 12px">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"></rect><path d="M5 11a7 7 0 0 0 14 0M12 18v3"></path></svg>
+      </div>
+      <div class="menu" style="width: 300px">
+        <div class="mi dis">Watching for calls</div>
+        <div class="sep"></div>
+        <div class="mi">Start Recording Now</div>
+        <div class="mi dis">Stop Recording</div>
+        <div class="mi dis"><span>Bookmark This Moment</span><span class="kb">⌃⌥B</span></div>
+        <div class="mi dis">Live Captions</div>
+        <div class="mi dis">Skip This Call</div>
+        <div class="mi">Pause Auto-Start</div>
+        <div class="sep"></div>
+        <div class="mi">Save Recording</div>
+        <div class="mi"><span class="ck">✓</span>Create Summary</div>
+        <div class="sep"></div>
+        <div class="mi">Open TeamsWatcher</div>
+        <div class="mi">Ask My Meetings…</div>
+        <div class="mi">Open Latest Notes</div>
+        <div class="mi">Name Speakers in Latest Call…</div>
+        <div class="mi">Open Transcripts Folder</div>
+        <div class="mi">Tidy Transcripts Folder…</div>
+        <div class="mi">Open Logs</div>
+        <div class="mi">Log Audio Processes (Debug)</div>
+        <div class="mi"><span>Settings…</span><span class="kb">⌘,</span></div>
+        <div class="sep"></div>
+        <div class="mi">Check for Updates…</div>
+        <div class="mi">Quit TeamsWatcher</div>
+      </div>
+    </div>
+
+    <div style="width: 300px; display: flex; flex-direction: column; gap: 8px">
+      <div style="font-size: 12px; font-weight: 700; letter-spacing: 0.08em; color: #0A64D6">NEW · WAITING FOR A CALL</div>
+      <div style="height: 26px; background: #2b2b2e; border-radius: 6px; display: flex; justify-content: flex-end; align-items: center; padding: 0 12px">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"></rect><path d="M5 11a7 7 0 0 0 14 0M12 18v3"></path></svg>
+      </div>
+      <div class="menu" style="width: 300px">
+        <div style="padding: 5px 10px 6px; display: flex; flex-direction: column; gap: 2px">
+          <div style="display: flex; align-items: center; gap: 7px; font-weight: 600"><span style="width: 8px; height: 8px; border-radius: 50%; background: #1F8A4C"></span>Watching Teams, Zoom and Webex</div>
+          <div style="font-size: 12px; color: #5a5a5f; padding-left: 15px">Last call: Spec handoff, 14.05</div>
+        </div>
+        <div class="sep"></div>
+        <div class="mi on"><span>Open TeamsWatcher</span><span class="kb">⌘O</span></div>
+        <div style="font-size: 12px; color: #5a5a5f; padding: 2px 10px 4px 22px">2 voices to name · 5 action items</div>
+        <div class="sep"></div>
+        <div class="mi"><span>Start Recording</span><span class="kb">⌘R</span></div>
+        <div class="mi"><span>Pause Auto-Start</span><span class="kb">›</span></div>
+        <div class="sep"></div>
+        <div class="mi"><span class="ck">✓</span>Create Summary</div>
+        <div class="mi">Keep Audio</div>
+        <div class="sep"></div>
+        <div class="mi"><span>Settings…</span><span class="kb">⌘,</span></div>
+        <div class="mi"><span>Quit</span><span class="kb">⌘Q</span></div>
+      </div>
+      <div style="font-size: 12px; color: #3a3a3c; line-height: 1.45; padding: 4px 2px">Clicking a “done” notification opens the meeting in the window, on Speakers if voices need names.</div>
+    </div>
+
+    <div style="width: 300px; display: flex; flex-direction: column; gap: 8px">
+      <div style="font-size: 12px; font-weight: 700; letter-spacing: 0.08em; color: #0A64D6">NEW · DURING A CALL</div>
+      <div style="height: 26px; background: #2b2b2e; border-radius: 6px; display: flex; justify-content: flex-end; align-items: center; gap: 6px; padding: 0 12px">
+        <span style="font-size: 12px; color: #fff; font-variant-numeric: tabular-nums">12:34</span>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="#FF5A4E" stroke="#FF5A4E" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"></rect><path d="M5 11a7 7 0 0 0 14 0M12 18v3" fill="none"></path></svg>
+      </div>
+      <div class="menu" style="width: 300px">
+        <div style="padding: 5px 10px 6px; display: flex; flex-direction: column; gap: 2px">
+          <div style="display: flex; align-items: center; gap: 7px; font-weight: 600"><span style="width: 8px; height: 8px; border-radius: 50%; background: #D93025"></span>Recording · 12:34</div>
+          <div style="font-size: 12px; color: #5a5a5f; padding-left: 15px">Weekly cutover sync · Teams</div>
+        </div>
+        <div class="sep"></div>
+        <div class="mi"><span class="ck">✓</span><span>Live Captions</span><span class="kb">⌥⌘L</span></div>
+        <div class="mi"><span>Bookmark This Moment (3)</span><span class="kb">⌃⌥B</span></div>
+        <div class="mi">Stop and Transcribe</div>
+        <div class="mi">Discard This Call…</div>
+        <div class="sep"></div>
+        <div class="mi"><span>Open TeamsWatcher</span><span class="kb">⌘O</span></div>
+        <div class="sep"></div>
+        <div class="mi"><span class="ck">✓</span>Create Summary</div>
+        <div class="mi">Keep Audio</div>
+        <div class="sep"></div>
+        <div class="mi"><span>Settings…</span><span class="kb">⌘,</span></div>
+        <div class="mi"><span>Quit</span><span class="kb">⌘Q</span></div>
+      </div>
+      <div style="font-size: 12px; color: #3a3a3c; line-height: 1.45; padding: 4px 2px">After the call, the header reads “Transcribing Weekly cutover sync…” until it’s done.</div>
+    </div>
+  </div>
+
+  <div style="display: flex; flex-direction: column; gap: 14px">
+    <h2 style="margin: 0; font-size: 18px; font-weight: 700">Where the other commands went</h2>
+    <div style="display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 16px">
+      <div style="background: #fff; border-radius: 10px; padding: 16px; display: flex; flex-direction: column; gap: 6px">
+        <div style="font-size: 13px; font-weight: 600">Stop, Bookmark, Live Captions, Skip</div>
+        <div style="font-size: 13px; line-height: 1.45; color: #3a3a3c">Shown only during a call, never greyed out. Skip becomes Discard This Call.</div>
+      </div>
+      <div style="background: #fff; border-radius: 10px; padding: 16px; display: flex; flex-direction: column; gap: 6px">
+        <div style="font-size: 13px; font-weight: 600">Ask, Latest Notes, Name Speakers</div>
+        <div style="font-size: 13px; line-height: 1.45; color: #3a3a3c">Already in the TeamsWatcher window: Ask All Meetings in its sidebar, each meeting’s notes and speakers in its page.</div>
+      </div>
+      <div style="background: #fff; border-radius: 10px; padding: 16px; display: flex; flex-direction: column; gap: 6px">
+        <div style="font-size: 13px; font-weight: 600">Open Transcripts Folder</div>
+        <div style="font-size: 13px; line-height: 1.45; color: #3a3a3c">The folder button on each meeting, and Settings › Notes.</div>
+      </div>
+      <div style="background: #fff; border-radius: 10px; padding: 16px; display: flex; flex-direction: column; gap: 6px">
+        <div style="font-size: 13px; font-weight: 600">Pause, Skip This Call</div>
+        <div style="font-size: 13px; line-height: 1.45; color: #3a3a3c">Pause Auto-Start › For 1 Hour, Until Tomorrow, Until I Turn It Back On.</div>
+      </div>
+      <div style="background: #fff; border-radius: 10px; padding: 16px; display: flex; flex-direction: column; gap: 6px">
+        <div style="font-size: 13px; font-weight: 600">Tidy, Updates, Logs, Debug</div>
+        <div style="font-size: 13px; line-height: 1.45; color: #3a3a3c">Settings › Notes and Settings › About. Updates are checked weekly on their own.</div>
+      </div>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1060}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>

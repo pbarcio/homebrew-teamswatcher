@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 FOLLOWUP_FILE = "Follow-up.md"
-STYLES = ("", "shorter", "formal", "friendly")
+STYLES = ("", "shorter", "formal", "friendly", "detailed")
 
 
 @dataclass
@@ -61,8 +61,10 @@ def write_followup(folder: Path, followup: FollowUp) -> Path:
     return path
 
 
-def notes_for_followup(summary: str | None, actions: list | None = None, transcript: str = "") -> str:
-    """What the model writes the email from: the summary and action items, else the transcript."""
+def notes_for_followup(summary: str | None, actions: list | None = None, transcript: str = "",
+                       chapters: list | None = None, detailed: bool = False) -> str:
+    """What the model writes the email from: the summary and action items, else the transcript.
+    *detailed* adds the chapters and the transcript too (cut to fit), for the specifics."""
     parts: list[str] = []
     if summary and summary.strip():
         parts.append(re.sub(r"^# Meeting Summary\s*", "", summary.strip()))
@@ -73,9 +75,33 @@ def notes_for_followup(summary: str | None, actions: list | None = None, transcr
             when = f" (by {item.due})" if getattr(item, "due", None) else ""
             lines.append(f"- {who}{item.text}{when}")
         parts.append("Action items:\n" + "\n".join(lines))
-    if not parts and transcript.strip():
+    if detailed and chapters:
+        lines = [f"- {c.title}" + (f": {c.gist}" if getattr(c, "gist", None) else "") for c in chapters]
+        parts.append("Topics, in order:\n" + "\n".join(lines))
+    if (detailed or not parts) and transcript.strip():
         parts.append("Transcript:\n" + transcript.strip())
     return "\n\n".join(parts)
+
+
+def compact_transcript(markdown: str) -> str:
+    """The transcript as "Name: what they said" lines, without times and headers, so more of a
+    long call fits in the model's window."""
+    out: list[str] = []
+    speaker = ""
+    for raw in markdown.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or line.startswith(("**Duration", "**Language", ">")):
+            continue
+        m = re.match(r"^\*\*(.+?)\*\*\s*(\[[\d:]+\])?\s*$", line)
+        if m:
+            speaker = m.group(1)
+            continue
+        text = re.sub(r"^\[[\d:]+\]\s*", "", line)
+        if out and out[-1].startswith(f"{speaker}: "):
+            out[-1] += " " + text
+        else:
+            out.append(f"{speaker}: {text}" if speaker else text)
+    return "\n".join(out)
 
 
 def draft_followup(
@@ -89,13 +115,22 @@ def draft_followup(
 ) -> FollowUp | None:
     """A follow-up email from *me* to *people*, or None when there's nothing to write from."""
     from ownscribe.summarization.chunking import truncate_to_tokens
-    from ownscribe.summarization.prompts import FOLLOWUP_PROMPT, FOLLOWUP_STYLES, FOLLOWUP_SYSTEM
+    from ownscribe.summarization.prompts import (
+        FOLLOWUP_DETAILED_PROMPT,
+        FOLLOWUP_DETAILED_SYSTEM,
+        FOLLOWUP_PROMPT,
+        FOLLOWUP_STYLES,
+        FOLLOWUP_SYSTEM,
+    )
 
     if not notes.strip():
         return None
-    system = FOLLOWUP_SYSTEM.format(me=me)
+    detailed = style == "detailed"
+    system = (FOLLOWUP_DETAILED_SYSTEM if detailed else FOLLOWUP_SYSTEM).format(me=me)
+    if hasattr(summarizer, "_with_vocabulary"):
+        system = summarizer._with_vocabulary(system)
     others = [p for p in people if p and p != me]
-    template = FOLLOWUP_PROMPT.format(
+    template = (FOLLOWUP_DETAILED_PROMPT if detailed else FOLLOWUP_PROMPT).format(
         me=me,
         title=title or "Meeting",
         people=", ".join(others) if others else "the other attendees (names unknown)",
