@@ -24,6 +24,10 @@
     <true/>
     <key>NSMicrophoneUsageDescription</key>
     <string>TeamsWatcher launches ownscribe to record your side of Teams calls for local transcription.</string>
+    <key>NSCalendarsFullAccessUsageDescription</key>
+    <string>TeamsWatcher reads your calendar on this Mac to name recordings after the meeting, offer the people invited when you name voices, and list today's meetings.</string>
+    <key>NSRemindersFullAccessUsageDescription</key>
+    <string>TeamsWatcher adds a meeting's action items to Reminders when you ask it to.</string>
     <key>NSAudioCaptureUsageDescription</key>
     <string>TeamsWatcher launches ownscribe to capture Teams call audio for local transcription.</string>
 </dict>

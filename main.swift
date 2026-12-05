@@ -151,6 +151,10 @@ struct Config: Codable {
     var briefAtCallStart = true
     /// On Friday afternoon, save the week's digest and send a notification.
     var weeklyDigest = true
+    /// Read the Mac's calendar: meeting names, who's invited, the Today page.
+    var useCalendar = true
+    /// A couple of minutes before a meeting you've had before, show what happened last time.
+    var meetingReminders = true
     var transcriptsDir = "~/ownscribe"
     var logDir = "~/Library/Logs/TeamsWatcher"
 
@@ -182,6 +186,8 @@ struct Config: Codable {
         if let v = try c.decodeIfPresent(Bool.self, forKey: .quickAskShortcut) { quickAskShortcut = v }
         if let v = try c.decodeIfPresent(Bool.self, forKey: .briefAtCallStart) { briefAtCallStart = v }
         if let v = try c.decodeIfPresent(Bool.self, forKey: .weeklyDigest) { weeklyDigest = v }
+        if let v = try c.decodeIfPresent(Bool.self, forKey: .useCalendar) { useCalendar = v }
+        if let v = try c.decodeIfPresent(Bool.self, forKey: .meetingReminders) { meetingReminders = v }
         if let v = try c.decodeIfPresent(String.self, forKey: .transcriptsDir) { transcriptsDir = v }
         if let v = try c.decodeIfPresent(String.self, forKey: .logDir) { logDir = v }
         // Settings from the Teams-only version.
@@ -577,9 +583,14 @@ final class Session {
     var kind = "call"
     /// "Last time in this meeting" was looked up for the title.
     var briefChecked = false
+    /// The calendar event going on when recording started.
+    var calendarTitle: String?
+    var attendees: [String] = []
 
+    /// The meeting's name from its window, or else from the calendar.
     var meetingTitle: String? {
         titleVotes.max { a, b in a.value == b.value ? a.key.count < b.key.count : a.value < b.value }?.key
+            ?? calendarTitle
     }
 
     init(process: Process, stdinPipe: Pipe, logURL: URL, resultURL: URL, optionsURL: URL,
@@ -597,6 +608,7 @@ final class Session {
     func writeOptions(saveRecording: Bool, createSummary: Bool) {
         var options: [String: Any] = ["keep_recording": saveRecording, "summarize": createSummary]
         if let title = meetingTitle { options["title"] = title }
+        if !attendees.isEmpty { options["attendees"] = attendees }
         if !bookmarks.isEmpty { options["bookmarks"] = bookmarks.map { $0.timeIntervalSince1970 } }
         if !notes.isEmpty {
             options["notes"] = notes.map { ["at": $0.0.timeIntervalSince1970, "text": $0.1] as [String: Any] }
@@ -637,6 +649,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     var hotKey: HotKey?
     var askHotKey: HotKey?
     var lastDigestCheck = Date.distantPast
+    var lastCalendarCheck = Date.distantPast
+    /// Calendar meetings already announced ("starts in 2 minutes").
+    var announcedMeetings: Set<String> = []
+    let eventKit = CalendarLink()
     /// The menu bar icon shows a bookmark until then, confirming a bookmark.
     var bookmarkFlashUntil = Date.distantPast
     var askWindow: NSWindow?
@@ -671,6 +687,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         buildMenu()
         registerHotKey()
         setUpNotifications()
+        if config.useCalendar { eventKit.requestCalendar() }
         log("TeamsWatcher started. Config: \(configPath)")
         let watched = config.meetingApps.filter { $0.enabled }.map { $0.name }
         log("Watching: \(watched.joined(separator: ", "))")
@@ -710,7 +727,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     /// Shows a notification. With `open`, clicking it opens that file, folder or URL;
     /// with `reveal`, it shows the file selected in its Finder folder instead.
     func notify(_ title: String, _ body: String, open path: String? = nil, reveal: Bool = false,
-                nameSpeakersIn speakersFolder: String? = nil, openLive: Bool = false, openDigest: Bool = false) {
+                nameSpeakersIn speakersFolder: String? = nil, openLive: Bool = false, openDigest: Bool = false,
+                openToday: Bool = false) {
         guard config.notifications else { return }
         guard clickableNotifications else {
             notifyViaAppleScript(title, body)
@@ -723,6 +741,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         if let speakersFolder { content.userInfo["speakers"] = speakersFolder }
         if openLive { content.userInfo["live"] = true }
         if openDigest { content.userInfo["digest"] = true }
+        if openToday { content.userInfo["today"] = true }
         let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
         UNUserNotificationCenter.current().add(request) { error in
             guard let error else { return }
@@ -747,6 +766,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             DispatchQueue.main.async { self.openLiveInLibrary() }
         } else if info["digest"] as? Bool == true {
             DispatchQueue.main.async { self.openDigest() }
+        } else if info["today"] as? Bool == true {
+            DispatchQueue.main.async {
+                self.openLibrary()
+                self.libraryModel?.selection = LibraryModel.todayID
+            }
         } else if let folder = info["speakers"] as? String {
             DispatchQueue.main.async { self.openSpeakers(folder: folder) }
         } else if let path = info["path"] as? String {
@@ -806,6 +830,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         askItem.toolTip = "Ask questions across your transcripts, answered by the local model "
             + "(\(quickAskShortcutLabel) works in any app)."
         menu.addItem(askItem)
+        let importItem = item("Import Recording…", #selector(importRecording))
+        importItem.toolTip = "Transcribe and summarize an audio or video file, such as a Zoom recording or a phone memo."
+        menu.addItem(importItem)
         latestNotesItem = item("Open Latest Notes", #selector(openLatestNotes))
         menu.addItem(latestNotesItem)
         namePeopleItem = item("Name Speakers…", #selector(openSpeakersForLatest))
@@ -911,6 +938,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             lastDigestCheck = now
             checkWeeklyDigest()
         }
+        if now.timeIntervalSince(lastCalendarCheck) >= 60 {
+            lastCalendarCheck = now
+            announceUpcomingMeetings()
+        }
         let inUse = meetingAppUsingMic(audioProcesses())
 
         if let inUse {
@@ -1008,6 +1039,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         session.appBundlePrefixes = kind == "call" ? app?.bundlePrefixes ?? [] : []
         session.liveServer = liveServer
         session.kind = kind
+        if kind == "call", config.useCalendar, let event = eventKit.meeting(at: Date()) {
+            session.calendarTitle = event.title
+            session.attendees = event.attendees
+            log("Calendar: \(event.title) with \(event.attendees.count) invited")
+        }
         session.writeOptions(saveRecording: config.saveRecording, createSummary: config.createSummary)
         process.terminationHandler = { [weak self] proc in
             let status = proc.terminationStatus
@@ -1028,12 +1064,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             live.recordingStarted(at: session.started)
             if config.liveCaptions { live.show() }
         }
-        libraryModel?.liveTitle = nil
+        libraryModel?.liveTitle = session.meetingTitle
         libraryModel?.liveStarted = session.started
         libraryModel?.liveActive = true
         // Live captions and notes stay out of screen sharing while a call is recorded.
         libraryWindow?.sharingType = .none
+        if #available(macOS 26, *) { live.model.meetingTitle = session.meetingTitle }
         sampleMeetingTitle(session)
+        showBriefIfAny(session)
         log("Started ownscribe (\(automatic ? "auto" : "manual"), \(appName)) args=\(args) log=\(sessionLog.lastPathComponent)")
         if kind == "room" {
             notify("Recording in-person meeting", "Listening on the Mac's mic. Stop from the menu bar when you're done.")
@@ -1284,6 +1322,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         model.liveActive = current != nil
         model.liveTitle = current?.meetingTitle
         model.liveStarted = current?.started
+        model.eventKit = eventKit
+        model.calendarEnabled = config.useCalendar
         libraryModel = model
         model.reload()
         let window = libraryWindow ?? {
@@ -1341,6 +1381,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             if !digest.actions_open.isEmpty { parts.append("\(digest.actions_open.count) open items") }
             self.notify("Your week", parts.joined(separator: " · ") + ". Click to read the digest.", openDigest: true)
         }
+    }
+
+    /// A couple of minutes before a calendar meeting you've had before: what happened last time.
+    func announceUpcomingMeetings() {
+        guard config.useCalendar, config.meetingReminders, current == nil else { return }
+        let now = Date()
+        for meeting in eventKit.meetings(from: now.addingTimeInterval(30), to: now.addingTimeInterval(180))
+        where meeting.start > now.addingTimeInterval(30) && !announcedMeetings.contains(meeting.id) {
+            announcedMeetings.insert(meeting.id)
+            Brief.load(expand(config.ownscribePath), title: meeting.title, before: meeting.start) { [weak self] brief in
+                guard let self, let brief else { return }
+                let time = clockFormatter.string(from: meeting.start)
+                self.notify("\(meeting.title) at \(time)", brief.oneLine, openToday: true)
+            }
+        }
+    }
+
+    @objc func importRecording() {
+        openLibrary()
+        libraryModel?.chooseFilesToImport(memo: false)
     }
 
     /// Refreshes the meetings window after a recording is processed.
@@ -1774,6 +1834,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         config.quickAskShortcut = model.quickAskShortcut
         config.briefAtCallStart = model.briefAtCallStart
         config.weeklyDigest = model.weeklyDigest
+        if model.useCalendar && !config.useCalendar { eventKit.requestCalendar() }
+        config.useCalendar = model.useCalendar
+        config.meetingReminders = model.meetingReminders
+        libraryModel?.calendarEnabled = model.useCalendar
+        ProjectsFile.save(model.projects)
+        libraryModel?.insights.refresh(expand(config.ownscribePath))
         if #available(macOS 26, *), let controller = liveCaptionsController as? LiveCaptionsController {
             if controller.model.language != model.liveLanguage { controller.model.language = model.liveLanguage }
             if controller.model.translateTo != model.liveTranslateTo { controller.model.translateTo = model.liveTranslateTo }

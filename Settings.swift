@@ -50,6 +50,9 @@ final class SettingsModel: ObservableObject {
     @Published var quickAskShortcut = true
     @Published var briefAtCallStart = true
     @Published var weeklyDigest = true
+    @Published var useCalendar = true
+    @Published var meetingReminders = true
+    @Published var projects: [ProjectRule] = []
     @Published var startDebounceSeconds = 10.0
     @Published var stopGraceSeconds = 30.0
     @Published var meetingApps: [EditableApp] = []
@@ -107,6 +110,9 @@ final class SettingsModel: ObservableObject {
         quickAskShortcut = config.quickAskShortcut
         briefAtCallStart = config.briefAtCallStart
         weeklyDigest = config.weeklyDigest
+        useCalendar = config.useCalendar
+        meetingReminders = config.meetingReminders
+        projects = ProjectsFile.load()
         startDebounceSeconds = config.startDebounceSeconds
         stopGraceSeconds = config.stopGraceSeconds
         let builtInNames = Set(MeetingApp.defaults.map { $0.name })
@@ -371,6 +377,20 @@ struct GeneralTab: View {
                     .foregroundColor(.secondary)
             }
             Section {
+                Toggle("Use my calendar", isOn: $model.useCalendar)
+                Toggle("Before a meeting I've had before, show what happened last time", isOn: $model.meetingReminders)
+                    .disabled(!model.useCalendar)
+            } header: {
+                Text("Calendar")
+            } footer: {
+                Text("Reads the Calendar app on this Mac (add your work account in System Settings → Internet "
+                     + "Accounts to include Outlook and Teams meetings). Recordings get the meeting's name when the "
+                     + "window doesn't show it, the people invited are offered when you name voices, and the Today "
+                     + "page lists today's meetings. Nothing leaves your Mac.")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+            Section {
                 Toggle("Ask My Meetings shortcut: \(quickAskShortcutLabel)", isOn: $model.quickAskShortcut)
                 Toggle("Weekly digest on Friday afternoon", isOn: $model.weeklyDigest)
             } header: {
@@ -615,6 +635,7 @@ struct SettingsView: View {
             TabView {
                 GeneralTab(model: model).tabItem { Text("General") }
                 AppsTab(model: model).tabItem { Text("Meeting Apps") }
+                ProjectsTab(model: model).tabItem { Text("Projects") }
                 TranscriptionTab(model: model).tabItem { Text("Transcription") }
                 NotesTab(model: model).tabItem { Text("Notes") }
                 AdvancedTab(openTeamsWatcherFile: openTeamsWatcherFile,
@@ -642,5 +663,45 @@ struct SettingsView: View {
             .padding()
         }
         .frame(width: 640, height: 640)
+    }
+}
+
+struct ProjectsTab: View {
+    @ObservedObject var model: SettingsModel
+
+    var body: some View {
+        Form {
+            Section {
+                if model.projects.isEmpty {
+                    Text("No projects yet.").foregroundColor(.secondary)
+                }
+                ForEach($model.projects) { $rule in
+                    HStack(alignment: .firstTextBaseline) {
+                        TextField("Name", text: $rule.name, prompt: Text("Project or client"))
+                            .frame(width: 170)
+                        TextField("Words in the meeting's name", text: $rule.keywords,
+                                  prompt: Text("e.g. northwind, cutover"))
+                        Button {
+                            model.projects.removeAll { $0.id == rule.id }
+                        } label: {
+                            Image(systemName: "minus.circle")
+                        }
+                        .buttonStyle(.borderless)
+                        .help("Remove this project (its meetings keep their files)")
+                    }
+                }
+                Button("Add Project") { model.projects.append(ProjectRule(name: "", keywords: "")) }
+            } header: {
+                Text("Projects")
+            } footer: {
+                Text("A meeting goes under the first project whose words appear in its name (with no words, the "
+                     + "project's own name). You can also choose a project on a meeting's page; later meetings "
+                     + "with the same name follow it. The sidebar, Decisions, People, Topics and Ask can then show "
+                     + "just one project.")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+        }
+        .formStyle(.grouped)
     }
 }

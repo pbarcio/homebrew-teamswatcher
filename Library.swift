@@ -6,7 +6,9 @@
 
 import AppKit
 import AVFoundation
+import Combine
 import SwiftUI
+import UniformTypeIdentifiers
 
 // MARK: - Data
 
@@ -295,6 +297,7 @@ final class LibraryModel: ObservableObject {
     static let peopleID = "__people__"
     static let topicsID = "__topics__"
     static let digestID = "__digest__"
+    static let todayID = "__today__"
 
     @Published var meetings: [MeetingItem] = []
     @Published var selection: String?
@@ -318,6 +321,18 @@ final class LibraryModel: ObservableObject {
     /// Decisions, people and topics across meetings, and the weekly digest.
     let insights = InsightsModel()
     let digest = DigestModel()
+    /// The calendar and Reminders (shared with the app).
+    var eventKit = CalendarLink()
+    var calendarEnabled = true
+    var calendar: CalendarLink? { calendarEnabled ? eventKit : nil }
+    /// Show only this project's meetings ("" = meetings in no project; nil = all).
+    @Published var projectFilter: String?
+    private var insightsWatcher: AnyCancellable?
+
+    init() {
+        // The sidebar's project filter reads the index: redraw when it changes.
+        insightsWatcher = insights.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+    }
 
     var rootPath = ""
     var ownscribePath = ""
@@ -341,6 +356,7 @@ final class LibraryModel: ObservableObject {
                 self.indexReady = false
                 if !self.searchText.isEmpty { self.buildIndexIfNeeded() }
                 if self.selection == nil { self.selection = found.first?.id }
+                self.insights.refresh(self.ownscribePath)
                 done?()
             }
         }
@@ -422,6 +438,11 @@ final class LibraryModel: ObservableObject {
     /// Meetings matching the search: title, or (once indexed) anything said or summarized.
     var filtered: [MeetingItem] {
         let query = searchText.trimmingCharacters(in: .whitespaces).lowercased()
+        var meetings = self.meetings
+        if let projectFilter {
+            let projects = Dictionary(insights.entries.map { ($0.folder, $0.project ?? "") }, uniquingKeysWith: { a, _ in a })
+            meetings = meetings.filter { (projects[$0.id] ?? "") == projectFilter }
+        }
         guard !query.isEmpty else { return meetings }
         let words = query.split(separator: " ").map(String.init)
         return meetings.filter { meeting in
@@ -431,6 +452,75 @@ final class LibraryModel: ObservableObject {
     }
 
     var openActionCount: Int { actions.filter { !$0.done }.count }
+
+    /// Meetings in the index, in the project chosen in the sidebar.
+    var visibleEntries: [IndexEntry] {
+        guard let projectFilter else { return insights.entries }
+        return insights.entries.filter { ($0.project ?? "") == projectFilter }
+    }
+
+    /// Projects from Settings, and any set on a meeting.
+    var knownProjects: [String] {
+        var names = ProjectsFile.names
+        for entry in insights.entries {
+            if let name = entry.project, !name.isEmpty, !names.contains(name) { names.append(name) }
+        }
+        return names.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+    }
+
+    /// Puts a meeting under *name* ("" = no project, nil = automatic). A new name is added
+    /// to the project list, so meetings with it in their name go under it too.
+    func setProject(_ meeting: MeetingItem, _ name: String?) {
+        if let name, !name.isEmpty, !ProjectsFile.names.contains(name) {
+            ProjectsFile.save(ProjectsFile.load() + [ProjectRule(name: name, keywords: "")])
+        }
+        let args: [String] = name == nil ? ["--auto"] : name!.isEmpty ? ["--none"] : [name!]
+        run(["project", meeting.folder.path] + args, message: "Saving…")
+    }
+
+    func addToReminders(_ items: [ActionEntry]) {
+        guard !items.isEmpty else { return }
+        eventKit.requestReminders { [weak self] granted in
+            guard let self else { return }
+            guard granted else {
+                let alert = NSAlert()
+                alert.messageText = "TeamsWatcher can't add to Reminders"
+                alert.informativeText = "Allow it in System Settings → Privacy & Security → Reminders, then try again."
+                alert.addButton(withTitle: "Open System Settings")
+                alert.addButton(withTitle: "Cancel")
+                if alert.runModal() == .alertFirstButtonReturn {
+                    NSWorkspace.shared.open(URL(string:
+                        "x-apple.systempreferences:com.apple.preference.security?Privacy_Reminders")!)
+                }
+                return
+            }
+            self.eventKit.addReminders(items)
+            self.objectWillChange.send()
+        }
+    }
+
+    /// Transcribes audio or video files as new meetings, one after another.
+    func importFiles(_ urls: [URL], memo: Bool = false) {
+        guard let url = urls.first else { return }
+        let rest = Array(urls.dropFirst())
+        let more = rest.isEmpty ? "" : " (\(rest.count) more after this)"
+        run(["import", url.path] + (memo ? ["--memo"] : []),
+            message: "Transcribing \(url.lastPathComponent)…\(more)") { [weak self] in
+            self?.importFiles(rest, memo: memo)
+        }
+    }
+
+    func chooseFilesToImport(memo: Bool) {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.audio, .movie, .mpeg4Movie, .quickTimeMovie]
+        panel.allowsMultipleSelection = true
+        panel.prompt = "Transcribe"
+        panel.message = memo ? "Choose voice memos to write up as notes."
+                             : "Choose recordings of meetings (audio or video) to transcribe and summarize."
+        NSApp.activate()
+        guard panel.runModal() == .OK else { return }
+        importFiles(panel.urls, memo: memo)
+    }
 
     func setDone(_ entry: ActionEntry, _ done: Bool) {
         guard ActionsFile.setDone(URL(fileURLWithPath: entry.meetingID), id: entry.id, done: done) else { return }
@@ -554,6 +644,9 @@ struct LibraryView: View {
     var body: some View {
         NavigationSplitView {
             List(selection: $model.selection) {
+                if model.calendar != nil {
+                    Label("Today", systemImage: "sun.max").tag(LibraryModel.todayID)
+                }
                 if model.liveActive, model.liveView != nil {
                     Section {
                         Label {
@@ -595,6 +688,7 @@ struct LibraryView: View {
                 }
             }
             .listStyle(.sidebar)
+            .safeAreaInset(edge: .top) { projectBar }
             .navigationSplitViewColumnWidth(min: 240, ideal: 290, max: 420)
         } detail: {
             if model.selection == LibraryModel.liveID {
@@ -625,6 +719,8 @@ struct LibraryView: View {
                 PeopleView(model: model, insights: model.insights)
             } else if model.selection == LibraryModel.topicsID {
                 TopicsView(model: model, insights: model.insights)
+            } else if model.selection == LibraryModel.todayID {
+                TodayView(model: model)
             } else if model.selection == LibraryModel.digestID {
                 DigestView(model: model, digestModel: model.digest)
             } else if let meeting = model.selectedMeeting {
@@ -638,11 +734,68 @@ struct LibraryView: View {
         .searchable(text: $model.searchText, placement: .sidebar, prompt: "Search meetings")
         .toolbar {
             ToolbarItem {
+                Menu {
+                    Button("Import Recording…") { model.chooseFilesToImport(memo: false) }
+                    Button("Import Voice Memo…") { model.chooseFilesToImport(memo: true) }
+                } label: {
+                    Image(systemName: "square.and.arrow.down")
+                }
+                .help("Transcribe and summarize an audio or video file. You can also drop files on this window.")
+                .disabled(model.busyMessage != nil)
+            }
+            ToolbarItem {
                 Button { model.reload() } label: { Image(systemName: "arrow.clockwise") }
                     .help("Reload the meetings")
             }
         }
+        .onDrop(of: [.fileURL], isTargeted: nil) { providers in
+            let group = DispatchGroup()
+            let lock = NSLock()
+            var urls: [URL] = []
+            for provider in providers {
+                group.enter()
+                _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                    if let url, let type = UTType(filenameExtension: url.pathExtension),
+                       type.conforms(to: .audiovisualContent) {
+                        lock.lock()
+                        urls.append(url)
+                        lock.unlock()
+                    }
+                    group.leave()
+                }
+            }
+            group.notify(queue: .main) { model.importFiles(urls) }
+            return true
+        }
         .frame(minWidth: 860, minHeight: 520)
+    }
+
+    /// "All meetings ▾": show one project's meetings, here and on the Decisions, People and Topics pages.
+    private var projectBar: some View {
+        let projects = model.knownProjects
+        return Group {
+            if !projects.isEmpty {
+                HStack {
+                    Menu {
+                        Button("All Meetings") { model.projectFilter = nil }
+                        Divider()
+                        ForEach(projects, id: \.self) { name in
+                            Button(name) { model.projectFilter = name }
+                        }
+                        Divider()
+                        Button("No Project") { model.projectFilter = "" }
+                    } label: {
+                        Label(model.projectFilter.map { $0.isEmpty ? "No project" : $0 } ?? "All meetings",
+                              systemImage: "folder")
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    Spacer()
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 4)
+            }
+        }
     }
 
     private var monthGroups: [(String, [MeetingItem])] {
@@ -735,6 +888,8 @@ struct MeetingDetailView: View {
                     if audio.playing, audio.folder == meeting.folder {
                         Button { audio.toggle() } label: { Image(systemName: "pause.fill") }.help("Pause")
                     }
+                    ProjectPicker(model: model, insights: model.insights, meeting: meeting)
+                    ShareMenu(model: model, meeting: meeting, summary: summary, chapters: chapters)
                     Button { model.openNotes?(meeting.id) } label: { Image(systemName: "doc.text") }
                         .help("Open the notes file")
                     Button { NSWorkspace.shared.activateFileViewerSelecting([meeting.folder]) } label: {
