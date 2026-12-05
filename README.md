@@ -119,7 +119,7 @@ From Terminal, the equivalent is `brew update && brew upgrade teamswatcher && te
 - **Live now:** while a call is being recorded, the top of the sidebar shows it in red with a timer, and opens the live call page (see Live Captions).
 - **Ask All Meetings:** questions across all your transcripts (see Ask My Meetings).
 - **To Review:** meetings with voices to name or no summary yet, each with **Name Speakers…** or **Create Summary**.
-- **Today:** today's meetings from your calendar, each with what happened last time, and a link to the recording once there is one (see Calendar).
+- **Today** (with the calendar on): today's meetings from your calendar, each with what happened last time, and a link to the recording once there is one (see Calendar).
 - **Decisions, People, Topics and Weekly Digest:** pages across all your meetings (see below).
 - **Projects:** when you have projects, **All meetings ▾** above the list shows just one project's meetings, here and on the Decisions, People and Topics pages. A meeting's project is shown, and changed, next to its title (see Projects).
 - **Share** (the arrow next to a meeting's title): **Copy Summary** for pasting into Teams, Slack, Outlook or Word; **Save as PDF** or **Word Document**; **Add Action Items to Reminders** (each item once, with its due date and the meeting in the notes).
@@ -159,14 +159,14 @@ From Terminal: `ownscribe index`, `ownscribe brief --title "Weekly sync"`, `owns
 
 ## Calendar
 
-TeamsWatcher reads the Calendar app on your Mac (it asks once). For Outlook and Teams meetings to be there, add your work account in **System Settings → Internet Accounts**, or subscribe to your Outlook calendar in Calendar. Nothing leaves your Mac.
+Off by default. Turn on **Use my calendar** in **Settings → Recording → Before and after calls** and TeamsWatcher reads Apple's Calendar app on your Mac (macOS asks for full calendar access). For Outlook and Teams meetings to be there, add your work account in **System Settings → Internet Accounts**, or subscribe to your Outlook calendar in Calendar. Nothing leaves your Mac.
 
 - **Meeting names:** a recording is named after the calendar meeting going on, when the meeting window doesn't give a name.
 - **Who was invited:** saved with the recording; when you name voices, **Invited ▾** next to each name offers them.
 - **Today:** the sidebar's **Today** page lists today's meetings with who's coming, what happened last time (for a meeting you've had before), and the recording once it's made.
 - **Before a meeting:** about two minutes before a meeting you've had before, a notification says what happened last time; click it for the Today page.
 
-Turn any of it off in Settings → General → Calendar. Declined meetings and all-day events are left out.
+Turn it off again in the same place. Declined meetings and all-day events are left out.
 
 ## Importing recordings
 

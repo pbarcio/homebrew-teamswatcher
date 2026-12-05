@@ -50,7 +50,7 @@ final class SettingsModel: ObservableObject {
     @Published var quickAskShortcut = true
     @Published var briefAtCallStart = true
     @Published var weeklyDigest = true
-    @Published var useCalendar = true
+    @Published var useCalendar = false
     @Published var meetingReminders = true
     @Published var appearance = "system"
     @Published var liveCaptionsDark = true
@@ -417,8 +417,9 @@ struct RecordingTab: View {
             } header: {
                 Text("Before and after calls")
             } footer: {
-                footnote("Reads the Calendar app on this Mac for meeting names, who was invited and the Today page. "
-                         + "Nothing leaves your Mac.")
+                footnote("Off by default. Reads Apple's Calendar app on this Mac (it asks for full calendar access) "
+                         + "for meeting names, who was invited and the Today page. Outlook meetings only show there if "
+                         + "your work account is added in System Settings › Internet Accounts. Nothing leaves your Mac.")
             }
         }
         .formStyle(.grouped)
