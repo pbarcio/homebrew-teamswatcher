@@ -74,6 +74,15 @@ class Summarizer(abc.ABC):
     ) -> None:
         self._config = config
         self._templates = templates or {}
+        #: Names and terms to spell exactly so (Settings, "Spell these correctly").
+        self.vocabulary: list[str] = []
+
+    def _with_vocabulary(self, system: str) -> str:
+        terms = getattr(self, "vocabulary", None)
+        if not terms:
+            return system
+        return (f"{system}\n\nThe transcript comes from speech recognition, which may misspell these. "
+                f"Spell them exactly like this: {', '.join(terms[:80])}.")
 
     # -- context budgeting ---------------------------------------------------
 
@@ -108,6 +117,7 @@ class Summarizer(abc.ABC):
         *template* overrides the configured template (e.g. one picked from the title).
         """
         system, prompt = resolve_template(template or self._config.template, self._templates)
+        system = self._with_vocabulary(system)
         text = transcript_text.strip()
         budget = self._input_budget(system, prompt)
 

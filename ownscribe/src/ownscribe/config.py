@@ -128,6 +128,8 @@ class SpeakersConfig:
     remember_voices: bool = False
     cluster_threshold: float = 0.7  # higher = fewer voices
     match_threshold: float = 0.5  # how close a voice must be to a remembered one
+    # Name a speaker when the conversation shows it more than once ("hey Mike…" and Mike answers).
+    auto_name: bool = True
 
     @property
     def me_label(self) -> str:
@@ -207,6 +209,9 @@ class OutputConfig:
     audio_dir: str = ""
     format: str = "markdown"
     keep_recording: bool = True
+    # Calls under 2 minutes with almost nothing said (a Teams join that never became a call)
+    # go to the Trash instead of the meetings list.
+    skip_short_calls: bool = True
 
     @property
     def resolved_dir(self) -> Path:

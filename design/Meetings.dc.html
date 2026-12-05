@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>TeamsWatcher window redesign</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+.side{font-size:13px;display:flex;align-items:center;justify-content:space-between;height:28px;padding:0 10px;border-radius:6px}
+.cnt{font-size:12px;color:#5a5a5f;font-variant-numeric:tabular-nums}
+.mh{font-size:11px;font-weight:700;color:#5a5a5f;padding:12px 10px 4px}
+.mt{padding:6px 10px;border-radius:6px;display:flex;flex-direction:column;gap:2px}
+.sub{font-size:11px;color:#5a5a5f}
+.seg{font:inherit;font-size:12px;border:none;background:none;padding:4px 14px;border-radius:5px;color:#1d1d1f;cursor:pointer}
+.ib{font:inherit;background:#fff;border:1px solid rgba(0,0,0,.16);border-radius:6px;width:30px;height:26px;display:flex;align-items:center;justify-content:center;padding:0}
+.btn{font:inherit;font-size:13px;background:#fff;border:1px solid rgba(0,0,0,.18);border-radius:6px;padding:3px 10px}
+h3{margin:0 0 6px;font-size:14px}
+.p{font-size:14px;line-height:1.55;color:#2c2c2e;margin:0}
+.ai{display:flex;gap:10px;align-items:flex-start;padding:10px 0;border-top:1px solid rgba(0,0,0,.07);font-size:13px;line-height:1.4}
+input[type=checkbox]{accent-color:#0A64D6;width:15px;height:15px;margin:2px 0 0}
+a{color:#0A64D6}a:hover{color:#084ea8}
+</style>
+</helmet>
+<div style="width: 1440px; min-height: 900px; box-sizing: border-box; padding: 48px 80px; background: #ECECEF; font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', Inter, sans-serif; color: #1d1d1f">
+  <div style="width: 1280px; height: 800px; background: #fff; border-radius: 12px; border: 1px solid rgba(0,0,0,.14); box-shadow: 0 22px 60px rgba(0,0,0,.22); overflow: hidden; display: flex">
+    <div style="width: 290px; background: #F1F1F3; border-right: 1px solid rgba(0,0,0,.09); padding: 12px 10px; box-sizing: border-box; display: flex; flex-direction: column; gap: 2px">
+      <div style="display: flex; gap: 8px; padding: 2px 4px 12px">
+        <span style="width: 12px; height: 12px; border-radius: 50%; background: #c9c9cd"></span><span style="width: 12px; height: 12px; border-radius: 50%; background: #c9c9cd"></span><span style="width: 12px; height: 12px; border-radius: 50%; background: #c9c9cd"></span>
+      </div>
+      <label for="q" style="position: absolute; left: -9999px">Search meetings</label>
+      <input id="q" placeholder="Search meetings" style="font: inherit; font-size: 13px; border: 1px solid rgba(0,0,0,.12); border-radius: 7px; padding: 5px 10px; margin-bottom: 10px; background: #fff">
+      <div class="side" style="background: #FCE8E6; color: #A1251B; font-weight: 600"><span>● Live now · Weekly cutover sync</span><span class="cnt" style="color: #A1251B">12:34</span></div>
+      <div class="side"><span>Ask All Meetings</span></div>
+      <div class="side"><span>Action Items</span><span class="cnt">5</span></div>
+      <div class="side"><span>To Review</span><span class="cnt" style="background: #FFE7C2; color: #7a4a00; border-radius: 9px; padding: 0 7px; font-weight: 600">2</span></div>
+      <div class="mh">OCTOBER 2026</div>
+      <div class="mt" style="background: #0A64D6; color: #fff"><span style="font-size: 13px">Spec handoff</span><span class="sub" style="color: #dce8fb">Mon 19 · 2:05 PM · 2 voices to name</span></div>
+      <div class="mt"><span style="font-size: 13px">Go-live date and cutover plan</span><span class="sub">Mon 19 · 9:30 AM · 3 action items</span></div>
+      <div class="mt"><span style="font-size: 13px">Weekly cutover sync</span><span class="sub">Fri 16 · 4:00 PM</span></div>
+      <div class="mt"><span style="font-size: 13px">Vendor onboarding check-in</span><span class="sub">Fri 16 · 11:15 AM · no summary</span></div>
+      <div class="mh">SEPTEMBER 2026</div>
+      <div class="mt"><span style="font-size: 13px">Quarterly planning</span><span class="sub">Tue 29 · 1:00 PM</span></div>
+    </div>
+
+    <div style="flex: 1; min-width: 0; display: flex; flex-direction: column">
+      <div style="padding: 20px 28px 14px; display: flex; flex-direction: column; gap: 10px; border-bottom: 1px solid rgba(0,0,0,.08)">
+        <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 16px">
+          <div>
+            <h1 style="margin: 0; font-size: 22px; font-weight: 700">Spec handoff</h1>
+            <div style="font-size: 13px; color: #5a5a5f; margin-top: 3px">Monday, October 19 · 2:05 PM · 48 min · Teams</div>
+          </div>
+          <div style="display: flex; gap: 6px">
+            <button class="ib" aria-label="Play audio"><svg width="13" height="13" viewBox="0 0 24 24" fill="#1d1d1f" aria-hidden="true"><path d="M7 4l13 8-13 8z"></path></svg></button>
+            <button class="ib" aria-label="Open notes file"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#1d1d1f" stroke-width="2" aria-hidden="true"><path d="M6 3h9l4 4v14H6zM9 12h7M9 16h7"></path></svg></button>
+            <button class="ib" aria-label="Show in Finder"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#1d1d1f" stroke-width="2" aria-hidden="true"><path d="M3 6h7l2 2h9v11H3z"></path></svg></button>
+          </div>
+        </div>
+        <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; background: #FFF4E0; border-radius: 8px; padding: 8px 12px; font-size: 13px">
+          <span>2 voices in this call don’t have names yet. One sounds like Sarah.</span>
+          <button class="btn">Name Speakers…</button>
+        </div>
+        <div style="display: inline-flex; align-self: flex-start; background: #EDEDF0; border-radius: 7px; padding: 2px">
+          <sc-for list="{{tabs}}" as="t" hint-placeholder-count="3">
+            <button class="seg" style="{{t.style}}" onClick="{{t.pick}}">{{t.label}}</button>
+          </sc-for>
+        </div>
+      </div>
+
+      <div style="flex: 1; overflow: hidden; padding: 22px 28px; box-sizing: border-box">
+        <sc-if value="{{isSummary}}" hint-placeholder-val="{{ true }}">
+          <div style="display: flex; gap: 32px">
+            <div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 18px">
+              <div><h3>Key points</h3><p class="p">The spec moves from design to engineering this week. Two open questions remain on the import format and on who owns the migration scripts.</p></div>
+              <div><h3>Decisions</h3><p class="p">Ship the read-only view first. Keep the old export for one release.</p></div>
+              <div><h3>Bookmarks</h3><p class="p">★ 12:40 Import format: CSV or JSON, decide by Friday.</p></div>
+            </div>
+            <div style="width: 330px; display: flex; flex-direction: column">
+              <h3>Action items</h3>
+              <div class="ai"><input type="checkbox" aria-label="Done"><div><div>Send the final import format</div><div class="sub">Sarah · by Friday · <a href="#">at 12:40</a></div></div></div>
+              <div class="ai"><input type="checkbox" aria-label="Done"><div><div>Draft the migration scripts</div><div class="sub">You · next week · <a href="#">at 31:05</a></div></div></div>
+              <div class="ai"><input type="checkbox" aria-label="Done" defaultChecked="{{ true }}"><div><div style="color: #5a5a5f; text-decoration: line-through">Share the design file</div><div class="sub">Speaker 2 · today</div></div></div>
+            </div>
+          </div>
+        </sc-if>
+        <sc-if value="{{isTranscript}}" hint-placeholder-val="{{ false }}">
+          <div style="display: flex; flex-direction: column; gap: 14px; max-width: 760px">
+            <div><div style="font-size: 13px; font-weight: 600; color: #0A64D6">You <span class="sub">0:12</span></div><p class="p">Thanks for joining. Let’s go through what’s left on the spec.</p></div>
+            <div><div style="font-size: 13px; font-weight: 600; color: #B4500B">Speaker 1 <span class="sub">0:20 · sounds like Sarah</span></div><p class="p">The import format is the big one. I’d like to settle it this week.</p></div>
+            <div><div style="font-size: 13px; font-weight: 600; color: #6B4FBB">Speaker 2 <span class="sub">0:41</span></div><p class="p">Le compartiré el archivo de diseño hoy.</p><p class="p" style="color: #5a5a5f; font-style: italic">I’ll share the design file today.</p></div>
+            <div style="font-size: 13px; color: #8a5a00">★ Bookmark 12:40</div>
+          </div>
+        </sc-if>
+        <sc-if value="{{isAsk}}" hint-placeholder-val="{{ false }}">
+          <div style="display: flex; flex-direction: column; gap: 14px; max-width: 760px">
+            <label for="ask" style="font-size: 13px; color: #5a5a5f">Ask about this meeting</label>
+            <input id="ask" value="What did Sarah need from me?" style="font: inherit; font-size: 14px; border: 1px solid rgba(0,0,0,.18); border-radius: 8px; padding: 8px 12px">
+            <p class="p">She needs the migration scripts drafted by next week [1], and a decision from you on CSV or JSON by Friday [2].</p>
+            <div class="sub">[1] 31:05 · [2] 12:40</div>
+          </div>
+        </sc-if>
+      </div>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { tab: 'summary' };
+  }
+  renderVals() {
+    const defs = [
+      { id: 'summary', label: 'Summary' },
+      { id: 'transcript', label: 'Transcript' },
+      { id: 'ask', label: 'Ask' }
+    ];
+    const tab = this.state.tab;
+    return {
+      tabs: defs.map((d) => ({
+        ...d,
+        style: d.id === tab ? 'background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.15); font-weight: 600' : '',
+        pick: () => this.setState({ tab: d.id })
+      })),
+      isSummary: tab === 'summary',
+      isTranscript: tab === 'transcript',
+      isAsk: tab === 'ask'
+    };
+  }
+}
+</script>
+</body>
+</html>

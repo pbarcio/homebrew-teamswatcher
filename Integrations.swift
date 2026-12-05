@@ -175,16 +175,42 @@ enum RemindersAdded {
 
 // MARK: - Today
 
+/// The Today page: works without the calendar. What you recorded today, what happened on the
+/// last day with meetings (each meeting's summary), and every open action item with the meeting
+/// it came from. With the calendar on, today's calendar meetings come first.
 struct TodayView: View {
     @ObservedObject var model: LibraryModel
-    @State private var meetings: [CalendarMeeting] = []
+    @State private var calendarMeetings: [CalendarMeeting] = []
     @State private var allowed = CalendarLink.calendarStatus == .fullAccess
+    @State private var gists: [String: String] = [:]
 
     private static let time: DateFormatter = {
         let f = DateFormatter()
         f.timeStyle = .short
         return f
     }()
+
+    private static let day: DateFormatter = {
+        let f = DateFormatter()
+        f.setLocalizedDateFormatFromTemplate("EEEE MMM d")
+        return f
+    }()
+
+    private var calendar: Calendar { .current }
+    private var today: [MeetingItem] { model.meetings.filter { calendar.isDateInToday($0.started) } }
+
+    /// The meetings of the most recent day before today that has any.
+    private var lastDay: (Date, [MeetingItem])? {
+        guard let latest = model.meetings.first(where: { !calendar.isDateInToday($0.started) && $0.started < Date() })
+        else { return nil }
+        let day = calendar.startOfDay(for: latest.started)
+        let meetings = model.meetings.filter { calendar.isDate($0.started, inSameDayAs: day) }
+        return (day, meetings.sorted { $0.started < $1.started })
+    }
+
+    private var openActions: [ActionEntry] {
+        model.actions.filter { !$0.done }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -194,15 +220,180 @@ struct TodayView: View {
             }
             .padding(16)
             Divider()
-            if model.calendar == nil {
-                note("The calendar is turned off.", "Turn on “Use my calendar” in Settings to see today's meetings here.")
-            } else if !allowed {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("TeamsWatcher can read your calendar").font(.headline)
-                    Text("Then this page lists today's meetings with what happened last time, recordings get the "
-                         + "meeting's real name, and the people invited are offered when you name the voices. "
-                         + "Nothing leaves your Mac. Your work calendar needs to be in the Calendar app "
-                         + "(add your work account in System Settings → Internet Accounts).")
+            ScrollView {
+                VStack(alignment: .leading, spacing: 22) {
+                    if model.calendar != nil { calendarSection }
+                    if !today.isEmpty {
+                        section("Recorded today", "record.circle") {
+                            ForEach(today.sorted { $0.started < $1.started }) { meetingRow($0) }
+                        }
+                    }
+                    if let (day, meetings) = lastDay {
+                        section(lastDayTitle(day), "clock.arrow.circlepath") {
+                            ForEach(meetings) { meetingRow($0) }
+                        }
+                    }
+                    promisedSection
+                    actionsSection
+                    if model.toReview.count > 0 {
+                        Button {
+                            model.selection = LibraryModel.reviewID
+                        } label: {
+                            Label("\(model.toReview.count) meetings need a summary or voices named", systemImage: "tray")
+                        }
+                        .buttonStyle(.link)
+                    }
+                    if model.meetings.isEmpty {
+                        Text("Nothing recorded yet. Meetings you record show up here the next day with their "
+                             + "summaries and action items.")
+                            .foregroundColor(.secondary)
+                    }
+                }
+                .padding(18)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .onAppear(perform: load)
+        .onChange(of: model.revision) { _, _ in load() }
+        .onChange(of: model.meetings.count) { _, _ in load() }
+    }
+
+    private func lastDayTitle(_ day: Date) -> String {
+        if calendar.isDateInYesterday(day) { return "Yesterday" }
+        return "Last time: " + Self.day.string(from: day)
+    }
+
+    private func load() {
+        calendarMeetings = model.calendar?.meetings(on: Date()) ?? []
+        var wanted = today
+        if let (_, meetings) = lastDay { wanted += meetings }
+        DispatchQueue.global(qos: .userInitiated).async {
+            var found: [String: String] = [:]
+            for meeting in wanted {
+                if let url = MeetingFiles.summary(meeting.folder),
+                   let text = try? String(contentsOf: url, encoding: .utf8) {
+                    found[meeting.id] = Self.gist(of: text)
+                }
+            }
+            DispatchQueue.main.async { gists = found }
+        }
+    }
+
+    /// The summary's first paragraph (under "## Summary" when there is one).
+    static func gist(of markdown: String) -> String {
+        let lines = markdown.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }
+        var start = lines.firstIndex { $0.lowercased().hasPrefix("## summary") || $0.lowercased() == "## overview" }
+            .map { $0 + 1 } ?? 0
+        while start < lines.count, lines[start].isEmpty || lines[start].hasPrefix("#") { start += 1 }
+        var paragraph: [String] = []
+        for line in lines[min(start, lines.count)...] {
+            if line.isEmpty || line.hasPrefix("#") { if !paragraph.isEmpty { break } else { continue } }
+            paragraph.append(line.replacingOccurrences(of: "**", with: ""))
+        }
+        let text = paragraph.joined(separator: " ")
+        return text.count > 420 ? String(text.prefix(400)) + "…" : text
+    }
+
+    private func section<Content: View>(_ title: String, _ symbol: String,
+                                        @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label(title, systemImage: symbol).font(.headline)
+            content()
+        }
+    }
+
+    private func meetingRow(_ meeting: MeetingItem) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(Self.time.string(from: meeting.started))
+                    .monospacedDigit()
+                    .foregroundColor(.secondary)
+                    .frame(width: 70, alignment: .leading)
+                Button(meeting.title) { model.selection = meeting.id; model.tab = .summary }
+                    .buttonStyle(.link)
+                    .font(.body.weight(.medium))
+                if meeting.openActions > 0 {
+                    Text("\(meeting.openActions) open").font(.caption).foregroundColor(.orange)
+                }
+                Spacer()
+            }
+            Group {
+                if let gist = gists[meeting.id], !gist.isEmpty {
+                    Text(gist).foregroundColor(.secondary).textSelection(.enabled)
+                } else if !meeting.hasSummary {
+                    Text("No summary yet.").foregroundColor(.secondary).italic()
+                }
+            }
+            .font(.callout)
+            .padding(.leading, 80)
+        }
+    }
+
+    /// Your own open action items: what you said you'd do, oldest promise first.
+    @ViewBuilder private var promisedSection: some View {
+        let mine = openActions.filter { MyName.owns($0.owner) }
+            .sorted { ($0.dueDate ?? "9999", $0.started) < ($1.dueDate ?? "9999", $1.started) }
+        if !mine.isEmpty {
+            section("You promised (\(mine.count))", "hand.raised") {
+                group(nil, Array(mine.prefix(12)), color: .secondary)
+                if mine.count > 12 {
+                    Button("All \(mine.count) in Action Items, grouped by person") {
+                        UserDefaults.standard.set("person", forKey: "actionGrouping")
+                        model.selection = LibraryModel.actionsID
+                    }
+                    .buttonStyle(.link)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var actionsSection: some View {
+        let open = openActions.filter { !MyName.owns($0.owner) }
+        let todayString = DigestModel.dayString(Date())
+        let overdue = open.filter { ($0.dueDate ?? "9999") < todayString }
+        let soonLimit = DigestModel.dayString(Date().addingTimeInterval(7 * 86400))
+        let soon = open.filter { d in d.dueDate.map { $0 >= todayString && $0 <= soonLimit } ?? false }
+        let rest = open.filter { a in !overdue.contains(a) && !soon.contains(a) }
+        let label = MyName.value.isEmpty ? "Open action items" : "Everyone else's open items"
+        section(open.isEmpty ? "No other open action items" : "\(label) (\(open.count))", "checklist") {
+            if !overdue.isEmpty { group("Overdue", overdue, color: .red) }
+            if !soon.isEmpty { group("Due this week", soon, color: .orange) }
+            if !rest.isEmpty {
+                group(overdue.isEmpty && soon.isEmpty ? nil : "Everything else", Array(rest.prefix(25)), color: .secondary)
+                if rest.count > 25 {
+                    Button("All \(open.count) in Action Items") { model.selection = LibraryModel.actionsID }
+                        .buttonStyle(.link)
+                }
+            }
+        }
+    }
+
+    private func group(_ title: String?, _ items: [ActionEntry], color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let title { Text(title).font(.caption.bold()).foregroundColor(color) }
+            ForEach(items, id: \.self) { entry in
+                VStack(alignment: .leading, spacing: 2) {
+                    CompactActionRow(model: model, entry: entry)
+                    Button("from \(entry.meetingTitle) · \(Self.day.string(from: entry.started))") {
+                        if let at = entry.at { model.show(meetingID: entry.meetingID, at: at) }
+                        else { model.selection = entry.meetingID; model.tab = .summary }
+                    }
+                    .buttonStyle(.link)
+                    .font(.caption)
+                    .padding(.leading, 26)
+                }
+            }
+        }
+    }
+
+    // MARK: Calendar (when it's on)
+
+    @ViewBuilder private var calendarSection: some View {
+        section("Calendar", "calendar") {
+            if !allowed {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("TeamsWatcher can read your calendar to list today's meetings with what happened last time. "
+                         + "Your work calendar needs to be in the Calendar app (System Settings › Internet Accounts).")
                         .foregroundColor(.secondary)
                     Button("Allow Calendar Access") {
                         model.calendar?.requestCalendar { granted in
@@ -215,38 +406,15 @@ struct TodayView: View {
                         }
                     }
                 }
-                .padding(18)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            } else if meetings.isEmpty {
-                note("No meetings today.", "Meetings in your calendar appear here.")
+            } else if calendarMeetings.isEmpty {
+                Text("No meetings in your calendar today.").foregroundColor(.secondary)
             } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
-                        ForEach(meetings) { meeting in row(meeting) }
-                    }
-                    .padding(18)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
+                ForEach(calendarMeetings) { calendarRow($0) }
             }
         }
-        .onAppear(perform: load)
-        .onChange(of: model.revision) { _, _ in load() }
     }
 
-    private func load() {
-        meetings = model.calendar?.meetings(on: Date()) ?? []
-    }
-
-    private func note(_ title: String, _ detail: String) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(.headline)
-            Text(detail).foregroundColor(.secondary)
-        }
-        .padding(18)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    }
-
-    private func row(_ meeting: CalendarMeeting) -> some View {
+    private func calendarRow(_ meeting: CalendarMeeting) -> some View {
         let now = Date()
         let recorded = model.meetings.first {
             $0.started >= meeting.start.addingTimeInterval(-15 * 60) && $0.started <= meeting.end

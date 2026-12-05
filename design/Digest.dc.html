@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Weekly digest</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+.lab{font-size:11px;font-weight:700;letter-spacing:.06em;color:#5a5a5f;margin-bottom:6px}
+.row{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-top:1px solid rgba(0,0,0,.07);font-size:14px;line-height:1.4}
+.sub{font-size:12px;color:#5a5a5f;white-space:nowrap}
+.stat{background:#F5F5F7;border-radius:10px;padding:12px 14px;display:flex;flex-direction:column;gap:2px}
+.num{font-size:24px;font-weight:700;font-variant-numeric:tabular-nums}
+a{color:#0A64D6}a:hover{color:#084ea8}
+</style>
+</helmet>
+<div style="width: 880px; min-height: 940px; box-sizing: border-box; padding: 48px 60px; background: #ECECEF; font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', Inter, sans-serif; color: #1d1d1f; display: flex; flex-direction: column; gap: 20px">
+  <div>
+    <h1 style="margin: 0; font-size: 26px; font-weight: 700">Friday: your week in one page</h1>
+    <p style="margin: 6px 0 0; font-size: 14px; color: #3a3a3c; line-height: 1.5">Written by the local model on Friday afternoon, in the TeamsWatcher sidebar. Copy it into a status update as is.</p>
+  </div>
+  <div style="background: #fff; border-radius: 14px; border: 1px solid rgba(0,0,0,.1); padding: 26px 28px; display: flex; flex-direction: column; gap: 22px">
+    <div>
+      <div class="lab" style="color: #0A64D6">WEEK OF OCTOBER 12</div>
+      <h2 style="margin: 0; font-size: 22px">Cutover is on track; the import format is the risk</h2>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px">
+      <div class="stat"><span class="num">9</span><span class="sub">meetings, 6 h 40 min</span></div>
+      <div class="stat"><span class="num">6</span><span class="sub">decisions</span></div>
+      <div class="stat"><span class="num">4</span><span class="sub">items you owe</span></div>
+      <div class="stat"><span class="num">2</span><span class="sub">slipping</span></div>
+    </div>
+    <div>
+      <div class="lab">DECISIONS</div>
+      <div class="row"><span>Code freeze starts Monday the 19th</span><span class="sub">Go-live planning · Mon</span></div>
+      <div class="row"><span>Ship the read-only view first; keep old export one release</span><span class="sub">Spec handoff · Mon</span></div>
+      <div class="row"><span>Vendor gets sandbox access next sprint</span><span class="sub">Vendor check-in · Fri</span></div>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px">
+      <div>
+        <div class="lab">YOU OWE</div>
+        <div class="row"><span>Rollback plan to Sarah</span><span class="sub" style="color: #A1251B">due today</span></div>
+        <div class="row"><span>Draft migration scripts</span><span class="sub">next week</span></div>
+      </div>
+      <div>
+        <div class="lab">WAITING ON</div>
+        <div class="row"><span>Sarah: import format</span><span class="sub" style="color: #8a5a00">asked twice</span></div>
+        <div class="row"><span>Dev: data team sign-off</span><span class="sub">Thursday</span></div>
+      </div>
+    </div>
+    <div style="background: #FFF4E0; border-radius: 10px; padding: 12px 14px; font-size: 14px; line-height: 1.5">
+      <b>Slipping:</b> the import format has come up in 3 meetings without a decision. It blocks the migration scripts.
+    </div>
+    <div>
+      <div class="lab">STILL OPEN</div>
+      <div class="row"><span>Who owns the migration scripts?</span><span class="sub">since Oct 12</span></div>
+      <div class="row"><span>Is the vendor’s SSO in scope for go-live?</span><span class="sub">since Oct 16</span></div>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":880,"height":940}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

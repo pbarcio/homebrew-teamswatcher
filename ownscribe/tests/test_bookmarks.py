@@ -109,6 +109,33 @@ def test_runtime_options_carry_title_and_bookmarks(tmp_path, monkeypatch):
     assert extras.bookmarks == [1700000000.5]
 
 
+def test_runtime_options_discard(tmp_path, monkeypatch):
+    from ownscribe.config import Config
+    from ownscribe.pipeline import _apply_runtime_options
+
+    options = tmp_path / "options.json"
+    options.write_text(json.dumps({"discard": True}))
+    monkeypatch.setenv("OWNSCRIBE_OPTIONS_FILE", str(options))
+    assert _apply_runtime_options(Config()).discard is True
+    options.write_text(json.dumps({"discard": "yes"}))
+    assert _apply_runtime_options(Config()).discard is False
+
+
+def test_discard_recording_deletes_folders_and_reports(tmp_path, monkeypatch):
+    from ownscribe.pipeline import _discard_recording
+
+    out_dir = tmp_path / "2026-12-04 Fri 14.05"
+    audio_dir = tmp_path / "audio" / "2026-12-04 Fri 14.05"
+    for d in (out_dir, audio_dir):
+        d.mkdir(parents=True)
+        (d / "recording.wav").write_bytes(b"x")
+    result = tmp_path / "result.json"
+    monkeypatch.setenv("OWNSCRIBE_RESULT_FILE", str(result))
+    _discard_recording(out_dir, audio_dir)
+    assert not out_dir.exists() and not audio_dir.exists()
+    assert json.loads(result.read_text()) == {"discarded": "1"}
+
+
 def test_runtime_options_without_file(monkeypatch):
     from ownscribe.config import Config
     from ownscribe.pipeline import _apply_runtime_options
