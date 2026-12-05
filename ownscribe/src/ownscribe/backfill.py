@@ -14,13 +14,16 @@ from pathlib import Path
 
 from ownscribe.config import Config
 
-STEPS = ("summary", "actions", "chapters")
+STEPS = ("summary", "actions", "chapters", "topic")
+
+# Between a repeated title and the topic added to it: "Teams NRC · Label printing fix".
+TOPIC_SEPARATOR = " · "
 
 # Folder titles that are just the app's name: a summary may retitle these.
 _GENERIC_TITLE = re.compile(
     r"^(recording|meeting|call|untitled|"
     r"(microsoft )?teams( call| meeting)?|zoom( call| meeting)?|webex( call| meeting)?|"
-    r"in[- ]person meeting|voice memo)$",
+    r"in[- ]person meeting|voice memo|meeting join|join)$",
     re.IGNORECASE,
 )
 
@@ -43,8 +46,15 @@ def plan(config: Config, steps: tuple[str, ...] = STEPS) -> list[Job]:
     from ownscribe.chapters import CHAPTERS_FILE
     from ownscribe.output.naming import find_summary, find_transcript, recording_folders
 
+    folders = list(recording_folders(config.output.resolved_dir))
+    # Titles shared by three or more meetings ("Teams NRC") say nothing about the meeting.
+    seen: dict[str, int] = {}
+    for _, parsed in folders:
+        if parsed.title:  # counted without a topic already added
+            base = parsed.title.split(TOPIC_SEPARATOR)[0].casefold()
+            seen[base] = seen.get(base, 0) + 1
     jobs: list[Job] = []
-    for folder, parsed in recording_folders(config.output.resolved_dir):
+    for folder, parsed in folders:
         if find_transcript(folder, ("md",)) is None:
             continue
         missing = []
@@ -54,6 +64,10 @@ def plan(config: Config, steps: tuple[str, ...] = STEPS) -> list[Job]:
             missing.append("actions")
         if "chapters" in steps and not (folder / CHAPTERS_FILE).exists():
             missing.append("chapters")
+        title = parsed.title or ""
+        if ("topic" in steps and title and TOPIC_SEPARATOR not in title
+                and seen.get(title.casefold(), 0) >= 3 and not is_generic_title(title)):
+            missing.append("topic")
         if missing:
             started = f"{parsed.date} {parsed.hour}:{parsed.minute}"
             jobs.append(Job(folder, parsed.title or "Recording", started, missing))
@@ -94,6 +108,14 @@ def run(config: Config, jobs: list[Job], on_event: Callable[[dict], None], summa
                         parsed = parse_folder_name(folder.name)
                         job.title = (parsed.title if parsed else None) or job.title
                     else:
+                        if step == "topic":
+                            folder = add_topic(config, folder, summarizer)
+                            parsed = parse_folder_name(folder.name)
+                            job.title = (parsed.title if parsed else None) or job.title
+                            done += 1
+                            on_event({"event": "done", "step": step, "title": job.title, "folder": str(folder),
+                                      "position": position, "total": total})
+                            continue
                         result = parse_transcript(transcript.read_text(errors="replace"))
                         if result is None:
                             raise ValueError("the transcript couldn't be read")
@@ -117,3 +139,21 @@ def run(config: Config, jobs: list[Job], on_event: Callable[[dict], None], summa
         if owned:
             summarizer.close()
     return done, failed
+
+
+def add_topic(config: Config, folder: Path, summarizer) -> Path:
+    """Adds what a meeting was about to a title many meetings share: "Teams NRC" becomes
+    "Teams NRC · Label printing fix". Returns the renamed folder."""
+    from ownscribe.output.naming import find_summary, parse_folder_name
+    from ownscribe.pipeline import _clean_title
+    from ownscribe.rename import rename_recording
+
+    summary = find_summary(folder, ("md",))
+    parsed = parse_folder_name(folder.name)
+    if summary is None or parsed is None or not parsed.title:
+        raise ValueError("no summary to take the topic from")
+    topic = _clean_title(summarizer.generate_title(summary.read_text(errors="replace")))
+    if not topic or topic.casefold() == parsed.title.casefold():
+        raise ValueError("no topic found")
+    topic = topic[:50].rstrip(" ,.;:-")
+    return rename_recording(folder, f"{parsed.title}{TOPIC_SEPARATOR}{topic}", config)

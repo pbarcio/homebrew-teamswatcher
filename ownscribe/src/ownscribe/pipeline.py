@@ -659,6 +659,38 @@ def _discard_recording(out_dir: Path, audio_dir: Path) -> None:
     _write_result_file(discarded="1")
 
 
+SHORT_CALL_SECONDS = 120
+SHORT_CALL_WORDS = 30
+
+
+def is_too_short(result) -> bool:
+    """A call that never really happened: under 2 minutes with almost nothing said."""
+    duration = result.duration or max((seg.end for seg in result.segments), default=0.0)
+    words = sum(len(seg.text.split()) for seg in result.segments)
+    return duration < SHORT_CALL_SECONDS and words < SHORT_CALL_WORDS
+
+
+def _trash_recording(out_dir: Path, audio_dir: Path) -> None:
+    """Moves a too-short call to the Trash (it can be put back from there)."""
+    import shutil
+
+    from ownscribe.output.naming import unique_path
+
+    trash = Path.home() / ".Trash"
+    for directory in {out_dir, audio_dir}:
+        if not directory.exists():
+            continue
+        target = unique_path(trash / directory.name) if trash.is_dir() else None
+        try:
+            if target is None:
+                raise OSError("no Trash")
+            shutil.move(str(directory), str(target))
+        except OSError:
+            shutil.rmtree(directory, ignore_errors=True)
+    click.echo("\n\nUnder 2 minutes with almost nothing said: moved to the Trash.")
+    _write_result_file(discarded="short")
+
+
 def _system_audio_was_silent(audio_path: Path) -> bool:
     """True when the system-audio (them) track exists and is digital silence throughout.
 
@@ -816,7 +848,8 @@ def run_pipeline(config: Config) -> None:
 
         with contextlib.suppress(OSError):
             update_info(out_dir, attendees=extras.attendees)
-    _do_transcribe_and_summarize(config, audio_path, out_dir, meeting_title=extras.title, bookmarks=bookmarks)
+    _do_transcribe_and_summarize(config, audio_path, out_dir, meeting_title=extras.title, bookmarks=bookmarks,
+                                 skip_short=config.kind == "call" and config.output.skip_short_calls)
 
 
 def run_import(config: Config, media: str, title: str = "", started: datetime | None = None) -> Path:
@@ -1122,6 +1155,7 @@ def _do_transcribe_and_summarize(
     summarize: bool = True,
     meeting_title: str = "",
     bookmarks: list[float] | None = None,
+    skip_short: bool = False,
 ) -> None:
     """Shared logic for transcribe + optional summarize.
 
@@ -1158,6 +1192,9 @@ def _do_transcribe_and_summarize(
             raise SystemExit(1) from None
 
         result = _transcribe(config, transcriber, audio_path)
+        if skip_short and not bookmarks and is_too_short(result):
+            _trash_recording(out_dir, audio_path.parent)
+            return
         no_speech = not any(seg.text.strip() for seg in result.segments)
         speakers = [] if no_speech else _split_voices(config, result, audio_path)
         if not no_speech:

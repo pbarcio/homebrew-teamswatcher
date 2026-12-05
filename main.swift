@@ -1423,6 +1423,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             updateUI()
             return
         }
+        if results["discarded"] == "short" {
+            log("Short call with almost nothing said: moved to the Trash")
+            updateUI()
+            return
+        }
 
         // The recording's folder, with its notes file selected (or the next best file).
         let notes = results["notes"] ?? results["summary"] ?? results["transcript"] ?? results["output_dir"]

@@ -73,6 +73,7 @@ final class SettingsModel: ObservableObject {
     @Published var theirLabel = "Them"
     @Published var splitThem = true
     @Published var rememberVoices = false
+    @Published var autoName = true
     /// Set by the app: confirms, then forgets every remembered voice.
     var forgetAllVoices: (() -> Void)?
     @Published var english = true
@@ -141,6 +142,7 @@ final class SettingsModel: ObservableObject {
         theirLabel = values["speakers.them"] as? String ?? "Them"
         splitThem = values["speakers.split_them"] as? Bool ?? true
         rememberVoices = values["speakers.remember_voices"] as? Bool ?? false
+        autoName = values["speakers.auto_name"] as? Bool ?? true
 
         var languages = values["transcription.languages"] as? [String] ?? []
         if languages.isEmpty, let single = values["transcription.language"] as? String, !single.isEmpty {
@@ -239,6 +241,7 @@ final class SettingsModel: ObservableObject {
             "speakers.them": theirLabel.trimmingCharacters(in: .whitespaces).isEmpty ? "Them" : theirLabel,
             "speakers.split_them": splitThem,
             "speakers.remember_voices": rememberVoices,
+            "speakers.auto_name": autoName,
             "transcription.languages": codes,
             "transcription.translate_to": translateToEnglish ? "en" : "",
             // One language: fix it, so Whisper never guesses wrong. Several: detect per stretch.
@@ -528,6 +531,12 @@ struct PeopleLanguageTab: View {
                     Toggle(isOn: $model.rememberVoices) {
                         Text("Remember voices I name")
                         Text("Keeps a voiceprint on this Mac and labels them next time.")
+                    }
+                    .disabled(!model.splitThem)
+                    Toggle(isOn: $model.autoName) {
+                        Text("Name voices from the conversation")
+                        Text("When someone is called by name and answers, more than once (“hey Mike…”). "
+                             + "Once only, it's a suggestion. You can undo it in Name Speakers.")
                     }
                     .disabled(!model.splitThem)
                     TextField("Label for everyone else", text: $model.theirLabel, prompt: Text("Them"))
