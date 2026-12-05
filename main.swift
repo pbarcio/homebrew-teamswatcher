@@ -672,6 +672,8 @@ final class MenuHeaderModel: ObservableObject {
     @Published var dot: Color = .green
     @Published var title = "Starting…"
     @Published var detail = ""
+    /// A third line when idle: what's due, and the next meeting.
+    @Published var facts: [(symbol: String, text: String, color: Color)] = []
 }
 
 struct MenuHeaderView: View {
@@ -686,6 +688,18 @@ struct MenuHeaderView: View {
             if !model.detail.isEmpty {
                 Text(model.detail).font(.system(size: 12)).foregroundColor(.secondary).lineLimit(1)
                     .padding(.leading, 15)
+            }
+            if !model.facts.isEmpty {
+                HStack(spacing: 10) {
+                    ForEach(Array(model.facts.enumerated()), id: \.offset) { _, fact in
+                        Label(fact.text, systemImage: fact.symbol)
+                            .foregroundColor(fact.color)
+                            .lineLimit(1)
+                    }
+                }
+                .font(.system(size: 11))
+                .padding(.leading, 15)
+                .padding(.top, 2)
             }
         }
         .padding(.horizontal, 14)
@@ -723,6 +737,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     var clockTimer: Timer?
     /// For the menu: voices to name and open action items across all meetings, and the last call.
     var reviewCounts = (voices: 0, actions: 0)
+    /// Open action items due today or earlier.
+    var dueCounts = (overdue: 0, today: 0)
+    var headerView: NSView?
     var lastCall: MeetingItem?
     var hotKey: HotKey?
     var askHotKey: HotKey?
@@ -910,8 +927,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
         headerItem = NSMenuItem()
         let header = NSHostingView(rootView: MenuHeaderView(model: menuHeader))
-        header.frame = NSRect(x: 0, y: 0, width: 300, height: 44)
+        header.frame = NSRect(x: 0, y: 0, width: 300, height: menuHeader.facts.isEmpty ? 44 : 62)
         headerItem.view = header
+        headerView = header
         menu.addItem(headerItem)
         menu.addItem(.separator())
 
@@ -1061,6 +1079,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 menuHeader.detail = ""
             }
         }
+        var facts: [(symbol: String, text: String, color: Color)] = []
+        if current == nil && processing.isEmpty {
+            if dueCounts.overdue > 0 {
+                facts.append(("exclamationmark.circle", "\(dueCounts.overdue) overdue", .red))
+            }
+            if dueCounts.today > 0 {
+                facts.append(("calendar", "\(dueCounts.today) due today", .orange))
+            }
+            if config.useCalendar, let next = eventKit.meetings(from: Date(), to: Calendar.current.date(
+                bySettingHour: 23, minute: 59, second: 0, of: Date()) ?? Date()).first(where: { $0.start > Date() }) {
+                facts.append(("clock", "Next: \(next.title) \(clockFormatter.string(from: next.start))", .secondary))
+            }
+        }
+        if facts.map(\.text) != menuHeader.facts.map(\.text) {
+            menuHeader.facts = facts
+            headerView?.frame.size.height = facts.isEmpty ? 44 : 62
+        }
     }
 
     /// Recounts voices to name and open action items, for the line under Open TeamsWatcher.
@@ -1070,9 +1105,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             let meetings = LibraryModel.scan(root)
             let voices = meetings.reduce(0) { $0 + $1.unnamed }
             let actions = meetings.reduce(0) { $0 + $1.openActions }
+            let today = DigestModel.dayString(Date())
+            let open = LibraryModel.loadActions(meetings).filter { !$0.done }
+            let overdue = open.filter { ($0.dueDate ?? "9999") < today }.count
+            let dueToday = open.filter { $0.dueDate == today }.count
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.reviewCounts = (voices, actions)
+                self.dueCounts = (overdue, dueToday)
                 self.lastCall = meetings.first
                 self.updateUI()
             }
