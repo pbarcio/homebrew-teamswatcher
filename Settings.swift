@@ -547,6 +547,7 @@ struct PeopleLanguageTab: View {
 struct NotesTab: View {
     @ObservedObject var model: SettingsModel
     var tidy: () -> Void
+    var backfill: BackfillRunner?
 
     var body: some View {
         TranscriptionGate(model: model) {
@@ -575,6 +576,7 @@ struct NotesTab: View {
                     }
                 }
                 ProjectsSection(model: model)
+                if let backfill { BackfillSection(runner: backfill) }
                 Section("Older recordings") {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
@@ -693,6 +695,7 @@ struct SettingsView: View {
     var checkForUpdates: () -> Void = {}
     var openLogs: () -> Void = {}
     var logAudioProcesses: () -> Void = {}
+    var backfill: BackfillRunner? = nil
     @State private var page: SettingsPage = .recording
 
     var body: some View {
@@ -727,7 +730,7 @@ struct SettingsView: View {
                 switch page {
                 case .recording: RecordingTab(model: model)
                 case .people: PeopleLanguageTab(model: model)
-                case .notes: NotesTab(model: model, tidy: tidy)
+                case .notes: NotesTab(model: model, tidy: tidy, backfill: backfill)
                 case .about:
                     AboutTab(model: model, checkForUpdates: checkForUpdates, openLogs: openLogs,
                              logAudioProcesses: logAudioProcesses,
@@ -794,5 +797,272 @@ struct ProjectsSection: View {
                     .font(.caption)
                     .foregroundColor(.secondary)
             }
+    }
+}
+
+// MARK: - Catching up older meetings
+
+/// Runs `ownscribe backfill` in the background: writes the summaries, action items and
+/// chapters older meetings don't have yet, newest first. Pauses while a call is recorded
+/// or processed (both need the summary model), then carries on.
+final class BackfillRunner: ObservableObject {
+    struct Plan: Equatable {
+        var meetings = 0, summaries = 0, actions = 0, chapters = 0, steps = 0
+    }
+
+    @Published var plan: Plan?
+    @Published var running = false
+    /// Waiting for a call to finish before carrying on.
+    @Published var waitingForCall = false
+    @Published var position = 0
+    @Published var total = 0
+    @Published var current = ""
+    @Published var done = 0
+    @Published var failed = 0
+    @Published var message: String?
+
+    var ownscribePath = ""
+    /// Which steps to do (from Settings: summary, action items, chapters).
+    var steps: (summaries: Bool, actions: Bool, chapters: Bool) = (true, true, true)
+    /// Whether a call is being recorded or processed right now.
+    var callBusy: () -> Bool = { false }
+    /// Something was written: the window and menu should reload.
+    var onProgress: (() -> Void)?
+    var onFinished: ((_ done: Int, _ failed: Int) -> Void)?
+
+    private var process: Process?
+    private var buffer = Data()
+    private var stoppedByUser = false
+    private var lastReload = Date.distantPast
+
+    private var flags: [String] {
+        [steps.summaries ? "--summaries" : "--no-summaries",
+         steps.actions ? "--actions" : "--no-actions",
+         steps.chapters ? "--chapters" : "--no-chapters"]
+    }
+
+    /// Counts what's missing (quick; no model).
+    func refreshPlan() {
+        guard !running else { return }
+        let path = ownscribePath, args = ["backfill", "--plan", "--json"] + flags
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let output = Self.runQuietly(path, args)
+            let event = output.split(separator: "\n").lazy
+                .compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
+                .first { $0["event"] as? String == "plan" }
+            DispatchQueue.main.async {
+                guard let self, let event else { return }
+                self.plan = Self.plan(from: event)
+            }
+        }
+    }
+
+    func start() {
+        guard !running, FileManager.default.isExecutableFile(atPath: ownscribePath) else { return }
+        message = nil
+        if callBusy() {
+            waitingForCall = true
+            message = "Starts once the current call is processed."
+            return
+        }
+        waitingForCall = false
+        stoppedByUser = false
+        done = 0
+        failed = 0
+        position = 0
+        current = "Loading the summary model…"
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: ownscribePath)
+        process.arguments = ["backfill", "--json"] + flags
+        var env = ProcessInfo.processInfo.environment
+        env["PATH"] = shellPath
+        process.environment = env
+        let out = Pipe()
+        process.standardOutput = out
+        let err = Pipe()
+        process.standardError = err
+        process.standardInput = FileHandle.nullDevice
+        buffer = Data()
+        out.fileHandleForReading.readabilityHandler = { [weak self] handle in
+            let data = handle.availableData
+            guard !data.isEmpty else { return }
+            DispatchQueue.main.async { self?.consume(data) }
+        }
+        process.terminationHandler = { [weak self] proc in
+            let errorText = String(data: err.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+            DispatchQueue.main.async { self?.ended(status: proc.terminationStatus, errorText: errorText) }
+        }
+        do {
+            try process.run()
+        } catch {
+            message = "Couldn't start ownscribe: \(error.localizedDescription)"
+            return
+        }
+        self.process = process
+        running = true
+        log("Catching up older meetings")
+    }
+
+    /// Stops after asking ownscribe to; what's finished so far is kept.
+    func stop() {
+        stoppedByUser = true
+        waitingForCall = false
+        process?.interrupt()
+    }
+
+    /// A call started: stop for now and carry on once it's processed.
+    func pauseForCall() {
+        guard running else { return }
+        waitingForCall = true
+        process?.interrupt()
+        log("Catching up paused for a call")
+    }
+
+    /// The call is processed: carry on where it left off.
+    func resumeAfterCall() {
+        guard waitingForCall, !running, !callBusy() else { return }
+        start()
+    }
+
+    private func consume(_ data: Data) {
+        buffer.append(data)
+        while let newline = buffer.firstIndex(of: 0x0A) {
+            let line = buffer[buffer.startIndex..<newline]
+            buffer.removeSubrange(buffer.startIndex...newline)
+            guard let event = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any],
+                  let kind = event["event"] as? String else { continue }
+            switch kind {
+            case "plan":
+                plan = Self.plan(from: event)
+                total = plan?.steps ?? 0
+            case "step":
+                position = event["position"] as? Int ?? position
+                total = event["total"] as? Int ?? total
+                current = "\(Self.stepLabel(event["step"] as? String)) · \(event["title"] as? String ?? "")"
+            case "done":
+                done += 1
+                // Reload the window now and then, so new summaries show up as they're written.
+                if Date().timeIntervalSince(lastReload) > 20 {
+                    lastReload = Date()
+                    onProgress?()
+                }
+            case "failed":
+                failed += 1
+                log("Catching up: \(event["step"] as? String ?? "") failed for \(event["title"] as? String ?? ""): "
+                    + "\(event["error"] as? String ?? "")")
+            default:
+                break
+            }
+        }
+    }
+
+    private func ended(status: Int32, errorText: String) {
+        process?.standardOutput.flatMap { $0 as? Pipe }?.fileHandleForReading.readabilityHandler = nil
+        process = nil
+        running = false
+        current = ""
+        onProgress?()
+        if waitingForCall {
+            message = "Paused for your call. It carries on once the call is processed."
+        } else if stoppedByUser {
+            message = "Stopped. \(done) done; Review Older Meetings carries on from here."
+        } else if status == 0 || failed > 0 {
+            message = failed > 0 ? "Done, but \(failed) couldn't be written. Run it again to retry them."
+                                 : "All caught up."
+            onFinished?(done, failed)
+        } else {
+            let detail = errorText.trimmingCharacters(in: .whitespacesAndNewlines)
+            message = detail.isEmpty ? "ownscribe stopped (status \(status))." : detail.replacingOccurrences(of: "Error: ", with: "")
+            log("Catching up stopped: \(detail)")
+        }
+        refreshPlan()
+    }
+
+    private static func plan(from event: [String: Any]) -> Plan {
+        Plan(meetings: event["meetings"] as? Int ?? 0, summaries: event["summary"] as? Int ?? 0,
+             actions: event["actions"] as? Int ?? 0, chapters: event["chapters"] as? Int ?? 0,
+             steps: event["steps"] as? Int ?? 0)
+    }
+
+    static func stepLabel(_ step: String?) -> String {
+        switch step {
+        case "summary": return "Summary"
+        case "actions": return "Action items"
+        default: return "Chapters"
+        }
+    }
+
+    private static func runQuietly(_ path: String, _ args: [String]) -> String {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: path)
+        process.arguments = args
+        var env = ProcessInfo.processInfo.environment
+        env["PATH"] = shellPath
+        process.environment = env
+        let out = Pipe()
+        process.standardOutput = out
+        process.standardError = FileHandle.nullDevice
+        guard (try? process.run()) != nil else { return "" }
+        let data = out.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        return String(data: data, encoding: .utf8) ?? ""
+    }
+}
+
+/// Settings › Notes: what older meetings are missing, and the button that fills it in.
+struct BackfillSection: View {
+    @ObservedObject var runner: BackfillRunner
+
+    var body: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Review older meetings")
+                        footnote(summaryLine)
+                    }
+                    Spacer()
+                    if runner.running {
+                        Button("Stop") { runner.stop() }
+                    } else if runner.waitingForCall {
+                        Button("Cancel") { runner.stop(); runner.waitingForCall = false; runner.message = nil }
+                    } else {
+                        Button("Review Older Meetings") { runner.start() }
+                            .disabled((runner.plan?.steps ?? 1) == 0)
+                    }
+                }
+                if runner.running {
+                    ProgressView(value: Double(runner.position), total: Double(max(runner.total, 1)))
+                    HStack {
+                        Text(runner.current).lineLimit(1).truncationMode(.middle)
+                        Spacer()
+                        if runner.total > 0 { Text("\(runner.position) of \(runner.total)").monospacedDigit() }
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                }
+                if let message = runner.message {
+                    footnote(message)
+                }
+            }
+        } header: {
+            Text("Older meetings")
+        } footer: {
+            footnote("Writes what's missing with the local model, newest meetings first, so Decisions, People, "
+                     + "Topics, briefs and Ask can use them. It runs in the background (about a minute per meeting) "
+                     + "and pauses during calls. Stop any time; it carries on from there next time. Meetings that "
+                     + "only have a generic name, like \"Microsoft Teams call\", get a title from their summary.")
+        }
+        .onAppear { runner.refreshPlan() }
+    }
+
+    private var summaryLine: String {
+        guard let plan = runner.plan else { return "Checking your meetings…" }
+        guard plan.steps > 0 else { return "Every meeting has its summary, action items and chapters." }
+        var parts: [String] = []
+        if plan.summaries > 0 { parts.append("\(plan.summaries) without a summary") }
+        if plan.actions > 0 { parts.append("\(plan.actions) without action items") }
+        if plan.chapters > 0 { parts.append("\(plan.chapters) without chapters") }
+        return "\(plan.meetings) meetings to review: " + parts.joined(separator: ", ") + "."
     }
 }

@@ -295,6 +295,17 @@ With more than one language on, calls can switch between them at any moment, mid
 - Only turn on languages your calls actually use. Each extra language gives Whisper one more option to mistake speech for, especially on short replies.
 - Mixed-language calls need the default GPU (`mlx`) backend.
 
+## Reviewing older meetings
+
+Meetings recorded before summaries were on (or before the summary model was downloaded) have a transcript but nothing else, so Decisions, People, Topics, briefs and Ask can't use much of them. **Settings › Notes › Review Older Meetings** goes back through them and writes what's missing: the summary, the action items and the chapters (whichever are turned on in **Settings › Recording**). It shows how many meetings are missing each before you start.
+
+- Newest meetings first, so the ones you're most likely to need are done first.
+- It runs in the background with the local model, about a minute per meeting, and the menu shows how far it's got. The window fills in as it goes.
+- It pauses while a call is recorded and processed (both need the model), then carries on.
+- **Stop** keeps everything written so far; clicking the button again carries on from there. A meeting that fails is skipped and retried next time.
+- Meetings with a real name keep it; ones named only after the app, like "Microsoft Teams call", get a title from their new summary.
+- From Terminal: `ownscribe backfill --plan` to see what's missing, `ownscribe backfill` to write it (`--no-chapters` and so on to skip parts).
+
 ## Settings
 
 Everything is set in the app: choose **Settings…** from the menu (or press ⌘, while the menu is open). You never need to edit a file. Changes take effect when you click **Save**. Keep Audio and Create Summary also apply to a call that's already being recorded.
@@ -305,7 +316,7 @@ Everything is set in the app: choose **Settings…** from the menu (or press ⌘
 |---|---|
 | **Recording** | **For each call:** create a summary, its style (automatic from the meeting's name, or always general, one-on-one, stand-up, client, project or brief bullets), action items, chapters and a follow-up email draft; keep audio. **Which apps start a recording** (Teams, Zoom, Webex, browsers), and **Add App…** for others. **During a call:** show Live Captions when a recording starts, the ⌃⌥B bookmark shortcut, the call's time in the menu bar (off by default), the notification when a call is done, and under **More**, recording only the meeting app's audio, how long the mic must be in use before recording starts (10 s) and released before it stops (30 s), listening for questions for you, and recalling earlier meetings. **Before and after calls:** your calendar and the brief before meetings, what happened last time when a call starts, the Friday weekly digest, and the ⌃⌥A Ask My Meetings shortcut |
 | **People & Language** | Your name; telling the other voices apart, remembering voices and forgetting them; the label for everyone else when voices aren't told apart; the languages spoken in your calls and the English translation; names and terms to spell correctly; accuracy (the Whisper model) |
-| **Notes** | The recordings folder; naming recordings after the meeting's window title, or from what was said; the notes file, the transcript in it, and an extra copy in your work OneDrive or another folder; your projects and the words in meeting names that put a meeting under each; **Tidy…** for older recordings |
+| **Notes** | The recordings folder; naming recordings after the meeting's window title, or from what was said; the notes file, the transcript in it, and an extra copy in your work OneDrive or another folder; your projects and the words in meeting names that put a meeting under each; **Review Older Meetings** (see below); **Tidy…** for older recordings |
 | **About** | **Appearance:** System (follows your Mac's Light or Dark Mode), Light or Dark, and whether the Live Captions panel stays dark; the version, the weekly update check and **Check Now**; the logs and **Log Audio Processes**; the settings files, for support only |
 
 <details>

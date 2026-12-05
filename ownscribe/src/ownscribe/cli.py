@@ -551,6 +551,50 @@ def project_cmd(folder: str, name: str | None, no_project: bool, auto: bool) -> 
         raise click.UsageError("Give a project name, --none or --auto.")
 
 
+@cli.command("backfill")
+@click.option("--summaries/--no-summaries", default=True, help="Write missing summaries.")
+@click.option("--actions/--no-actions", "with_actions", default=True, help="List missing action items.")
+@click.option("--chapters/--no-chapters", default=True, help="Find missing chapters.")
+@click.option("--plan", "plan_only", is_flag=True, help="Only say what's missing; change nothing.")
+@click.option("--json", "as_json", is_flag=True, help="Print one JSON object per line (for apps).")
+@click.pass_context
+def backfill_cmd(ctx: click.Context, summaries: bool, with_actions: bool, chapters: bool,
+                 plan_only: bool, as_json: bool) -> None:
+    """Catch older recordings up: missing summaries, action items and chapters (newest first,
+    with the local summary model). Stop any time; running it again carries on."""
+    import sys
+
+    from ownscribe.backfill import plan, run
+    from ownscribe.summarization import model_is_cached
+
+    config = ctx.obj["config"]
+    steps = tuple(s for s, on in (("summary", summaries), ("actions", with_actions), ("chapters", chapters)) if on)
+    jobs = plan(config, steps)
+    counts = {step: sum(step in j.steps for j in jobs) for step in ("summary", "actions", "chapters")}
+
+    def emit(event: dict) -> None:
+        if as_json:
+            click.echo(json.dumps(event), nl=True)
+            sys.stdout.flush()
+        elif event["event"] == "step":
+            click.echo(f"[{event['position']}/{event['total']}] {event['step']}: {event['title']}")
+        elif event["event"] == "failed":
+            click.echo(f"  failed: {event['error']}", err=True)
+
+    emit({"event": "plan", "meetings": len(jobs), "steps": sum(len(j.steps) for j in jobs), **counts})
+    if not as_json:
+        click.echo(f"{len(jobs)} meeting(s): {counts['summary']} summaries, {counts['actions']} action item "
+                   f"lists, {counts['chapters']} chapter lists to write.")
+    if plan_only or not jobs:
+        return
+    if config.summarization.backend == "local" and not model_is_cached(config.summarization.model):
+        raise click.ClickException("The summary model isn't downloaded yet. Run: ownscribe warmup --summary-model")
+    done, failed = run(config, jobs, emit)
+    emit({"event": "finished", "done": done, "failed": failed})
+    if failed:
+        raise SystemExit(1)
+
+
 @cli.command("rename")
 @click.argument("folder", type=click.Path(exists=True, file_okay=False))
 @click.argument("title")
