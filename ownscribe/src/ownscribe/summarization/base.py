@@ -78,10 +78,11 @@ class Summarizer(abc.ABC):
         self.vocabulary: list[str] = []
 
     def _with_vocabulary(self, system: str) -> str:
-        if not self.vocabulary:
+        terms = getattr(self, "vocabulary", None)
+        if not terms:
             return system
         return (f"{system}\n\nThe transcript comes from speech recognition, which may misspell these. "
-                f"Spell them exactly like this: {', '.join(self.vocabulary[:80])}.")
+                f"Spell them exactly like this: {', '.join(terms[:80])}.")
 
     # -- context budgeting ---------------------------------------------------
 
