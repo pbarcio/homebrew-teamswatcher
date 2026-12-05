@@ -1,5 +1,7 @@
 // Dictation (hold ⌃⌥D): hold the shortcut, speak, let go, and the words are typed where your
-// cursor is, in any app. A quick tap keeps it listening until the next tap.
+// cursor is, in any app. A quick tap keeps it listening until the next tap. ⌃⌥⇧D does the same
+// and then has the local model tidy it up (filler words, punctuation, paragraphs) first.
+// Spoken commands work in both: "new line", "new paragraph", "period", "comma", "question mark".
 //
 // The mic goes to macOS's on-device speech model (SpeechTranscriber, macOS 26), the same one
 // Live Captions use; nothing leaves the Mac and no model needs loading in ownscribe. Typing goes
@@ -7,6 +9,7 @@
 // the clipboard.
 
 import AppKit
+import Combine
 import AVFAudio
 import AVFoundation
 import Speech
@@ -14,13 +17,15 @@ import SwiftUI
 
 @available(macOS 26.0, *)
 final class DictationModel: ObservableObject {
-    enum Phase { case idle, starting, listening, finishing, done(String), failed(String) }
+    enum Phase { case idle, starting, listening, finishing, polishing, done(String), failed(String) }
     @Published var phase: Phase = .idle
     @Published var committed = ""
     @Published var partial = ""
     @Published var level: Float = 0
     /// A tap started it: it keeps listening until the next tap.
     @Published var latched = false
+    /// Tidy it up with the local model before typing it.
+    @Published var polish = false
 
     var text: String {
         [committed, partial].map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
@@ -32,6 +37,7 @@ final class DictationModel: ObservableObject {
 final class DictationController {
     let model = DictationModel()
     var language = "en-US"
+    var ownscribePath = ""
     private var panel: NSPanel?
     private var engine: AVAudioEngine?
     private var transcriber: LiveTranscriber?
@@ -47,12 +53,13 @@ final class DictationController {
 
     // MARK: Shortcut
 
-    func keyDown() {
+    func keyDown(polish: Bool) {
         if listening {
             if model.latched { finish() }  // the tap that ends a tapped dictation
             return
         }
         pressedAt = Date()
+        model.polish = polish
         start()
     }
 
@@ -234,11 +241,37 @@ final class DictationController {
     }
 
     private func deliver(_ raw: String) {
-        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = SpokenCommands.apply(raw).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else {
             show(.failed("Didn't catch anything."))
             return
         }
+        guard model.polish, FileManager.default.isExecutableFile(atPath: ownscribePath) else {
+            type(text)
+            return
+        }
+        show(.polishing)
+        let draft = DraftModel()
+        draft.ownscribePath = ownscribePath
+        draft.mode = .polish
+        draft.source = text
+        polisher = draft
+        polishWatch = draft.$busy.dropFirst().filter { !$0 }.first().sink { [weak self, weak draft] _ in
+            DispatchQueue.main.async {
+                guard let self, let draft else { return }
+                let polished = draft.output.trimmingCharacters(in: .whitespacesAndNewlines)
+                if let error = draft.error { log("Polish failed, typing it as spoken: \(error)") }
+                self.type(polished.isEmpty ? text : polished)
+                self.polisher = nil
+            }
+        }
+        draft.run()
+    }
+
+    private var polisher: DraftModel?
+    private var polishWatch: AnyCancellable?
+
+    private func type(_ text: String) {
         let typed = Selection.paste(text)
         show(.done(typed ? text : "Copied: press ⌘V to paste."))
         log("Dictation: \(text.count) characters\(typed ? "" : ", left on the clipboard")")
@@ -307,7 +340,7 @@ struct DictationHUD: View {
         switch model.phase {
         case .done: Image(systemName: "checkmark.circle.fill").font(.title2).foregroundColor(.green)
         case .failed: Image(systemName: "exclamationmark.circle.fill").font(.title2).foregroundColor(.orange)
-        case .finishing: ProgressView().controlSize(.small).frame(width: 26)
+        case .finishing, .polishing: ProgressView().controlSize(.small).frame(width: 26)
         default:
             ZStack {
                 Circle().fill(Color.red.opacity(0.25)).frame(width: 18 + CGFloat(model.level) * 16)
@@ -321,9 +354,11 @@ struct DictationHUD: View {
     private var title: String {
         switch model.phase {
         case .idle: return "Getting ready…"
-        case .starting, .listening: return model.latched ? "Listening · tap \(dictationShortcutLabel) to finish"
-            : "Listening · let go to type it"
+        case .starting, .listening:
+            let what = model.polish ? "polish and type it" : "type it"
+            return model.latched ? "Listening · tap again to \(what)" : "Listening · let go to \(what)"
         case .finishing: return "Typing…"
+        case .polishing: return "Polishing…"
         case .done: return "Done"
         case .failed: return "Dictation"
         }
@@ -338,3 +373,43 @@ struct DictationHUD: View {
         }
     }
 }
+
+/// Words said while dictating that mean punctuation or layout.
+enum SpokenCommands {
+    private static let rules: [(String, String)] = [
+        (#"\s*\bnew paragraph\b[.,]?\s*"#, "\n\n"),
+        (#"\s*\b(new line|next line)\b[.,]?\s*"#, "\n"),
+        // Not "the period", "a trial period"…
+        (#"(?<!\b(?:the|a|an|this|that|each|per|trial|grace|same|test|time|pay|notice))\s+(?:full stop|period)\b[.,]?"#,
+         "."),
+        (#"\s*\bcomma\b[.,]?"#, ","),
+        (#"\s*\bquestion mark\b[.,]?"#, "?"),
+        (#"\s*\bexclamation (mark|point)\b[.,]?"#, "!"),
+        (#"\s*\bcolon\b[.,]?"#, ":"),
+        (#"\s*\b(bullet point|bullet)\b[.,]?\s*"#, "\n• "),
+    ]
+
+    static func apply(_ text: String) -> String {
+        var out = text
+        for (pattern, replacement) in rules {
+            out = out.replacingOccurrences(of: pattern, with: replacement, options: [.regularExpression, .caseInsensitive])
+        }
+        // A capital after a sentence ends or a line starts.
+        var result = ""
+        var capitalize = true
+        for ch in out {
+            if capitalize, ch.isLetter {
+                result.append(contentsOf: ch.uppercased())
+                capitalize = false
+            } else {
+                result.append(ch)
+                if ".?!\n".contains(ch) { capitalize = true } else if !ch.isWhitespace && ch != "•" { capitalize = false }
+            }
+        }
+        // ".." from "period." and doubled spaces.
+        return result.replacingOccurrences(of: #"([.?!,:])\1+"#, with: "$1", options: .regularExpression)
+            .replacingOccurrences(of: #"[ \t]{2,}"#, with: " ", options: .regularExpression)
+            .replacingOccurrences(of: #"[ \t]+\n"#, with: "\n", options: .regularExpression)
+    }
+}
+
