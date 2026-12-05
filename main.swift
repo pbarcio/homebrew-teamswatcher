@@ -1749,6 +1749,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         model.rootPath = expand(config.transcriptsDir)
         model.ownscribePath = expand(config.ownscribePath)
         model.openNotes = { [weak self] folder in self?.openNotes(in: folder) }
+        model.openSettings = { [weak self] in
+            UserDefaults.standard.set(SettingsPage.notes.rawValue, forKey: "settingsPage")
+            self?.openSettings()
+        }
         if #available(macOS 26, *), model.liveView == nil {
             model.liveView = { [weak self] in
                 guard let self else { return AnyView(EmptyView()) }

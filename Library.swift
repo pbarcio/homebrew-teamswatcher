@@ -23,6 +23,8 @@ struct MeetingItem: Identifiable, Hashable {
     var unnamed: Int
     /// "call", "room" (in person) or "memo", from meeting.json.
     var kind = "call"
+    /// Taken off To Review by hand (meeting.json "review_dismissed").
+    var dismissed = false
 
     var kindLabel: String { kind == "room" ? "In person" : kind == "memo" ? "Memo" : "Call" }
     var kindSymbol: String { kind == "room" ? "person.2" : kind == "memo" ? "waveform" : "video" }
@@ -383,6 +385,8 @@ final class LibraryModel: ObservableObject {
     var rootPath = ""
     var ownscribePath = ""
     var openNotes: ((String) -> Void)?
+    /// Opens the Settings window (on Notes, for Review Older Meetings).
+    var openSettings: (() -> Void)?
     private var index: [String: String] = [:]  // folder → lowercased transcript + summary
     private var askModels: [String: AskModel] = [:]
     private var speakersModels: [String: SpeakersModel] = [:]
@@ -443,15 +447,16 @@ final class LibraryModel: ObservableObject {
                 }.count
             }
             var kind = "call"
+            var dismissed = false
             if let data = try? Data(contentsOf: folder.appendingPathComponent("meeting.json")),
-               let info = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               let value = info["kind"] as? String, ["room", "memo"].contains(value) {
-                kind = value
+               let info = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                if let value = info["kind"] as? String, ["room", "memo"].contains(value) { kind = value }
+                dismissed = info["review_dismissed"] as? Bool ?? false
             }
             items.append(MeetingItem(id: folder.path, folder: folder, title: title ?? "Recording", started: date,
                                      hasSummary: summary != nil, hasSpeakers: hasSpeakers,
                                      openActions: actions.filter { !($0["done"] as? Bool ?? false) }.count,
-                                     unnamed: unnamed, kind: kind))
+                                     unnamed: unnamed, kind: kind, dismissed: dismissed))
         }
         return items.sorted { $0.started > $1.started }
     }
@@ -516,7 +521,55 @@ final class LibraryModel: ObservableObject {
     }
 
     /// Meetings that need something from you: voices to name, or no summary yet.
-    var toReview: [MeetingItem] { meetings.filter { $0.unnamed > 0 || !$0.hasSummary } }
+    var toReview: [MeetingItem] { meetings.filter { !$0.dismissed && ($0.unnamed > 0 || !$0.hasSummary) } }
+
+    /// Takes meetings off To Review (they stay in the list); saved in each meeting.json.
+    func dismissReview(_ items: [MeetingItem]) {
+        for item in items {
+            let url = item.folder.appendingPathComponent("meeting.json")
+            var info = (try? Data(contentsOf: url)).flatMap {
+                try? JSONSerialization.jsonObject(with: $0) as? [String: Any]
+            } ?? [:]
+            info["review_dismissed"] = true
+            if let data = try? JSONSerialization.data(withJSONObject: info, options: [.prettyPrinted, .sortedKeys]) {
+                try? data.write(to: url)
+            }
+            if let i = meetings.firstIndex(where: { $0.id == item.id }) { meetings[i].dismissed = true }
+        }
+    }
+
+    /// Back-to-back recordings that look like one call cut in two: the second started within
+    /// 10 minutes of the first ending, and they share a title or one is just a join.
+    var splitCalls: [(first: MeetingItem, second: MeetingItem)] {
+        let calls = meetings.filter { $0.kind == "call" && !$0.dismissed }.sorted { $0.started < $1.started }
+        var pairs: [(MeetingItem, MeetingItem)] = []
+        for (a, b) in zip(calls, calls.dropFirst()) {
+            let length = entry(a.id)?.duration ?? 0
+            let gap = b.started.timeIntervalSince(a.started) - length
+            guard gap < 10 * 60, b.started.timeIntervalSince(a.started) < 4 * 3600 else { continue }
+            let base = { (t: String) in t.components(separatedBy: " · ")[0].lowercased() }
+            let joinish = { (t: String) in ["meeting join", "join", "recording", "microsoft teams"].contains(t.lowercased()) }
+            if base(a.title) == base(b.title) || joinish(a.title) || joinish(b.title) {
+                pairs.append((a, b))
+            }
+        }
+        return pairs.reversed()
+    }
+
+    /// Joins two recordings of one call; the summary is written again for the whole call.
+    func merge(_ first: MeetingItem, _ second: MeetingItem) {
+        let alert = NSAlert()
+        alert.messageText = "Join these into one meeting?"
+        alert.informativeText = "“\(second.title)” is added after “\(first.title)”, and its folder goes to the Trash. "
+            + "The summary is written again for the whole call."
+        alert.addButton(withTitle: "Join")
+        alert.addButton(withTitle: "Cancel")
+        NSApp.activate()
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        releaseAudio?()
+        run(["merge", first.folder.path, second.folder.path, "--summarize"], message: "Joining the recordings…",
+            follow: first)
+    }
     var unnamedVoiceCount: Int { meetings.reduce(0) { $0 + $1.unnamed } }
 
     /// Called before a meeting's files go away or move, so its audio isn't held open.
@@ -1098,7 +1151,7 @@ struct LibraryView: View {
                     AskView(model: model.askAll)
                 }
             } else if model.selection == LibraryModel.reviewID {
-                ToReviewView(model: model)
+                ToReviewView(model: model, openSettings: model.openSettings)
             } else if model.selection == LibraryModel.decisionsID {
                 DecisionsView(model: model, insights: model.insights)
             } else if model.selection == LibraryModel.peopleID {
@@ -1415,6 +1468,10 @@ struct MeetingContextMenu: View {
         Button("Copy Title") {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(meeting.title, forType: .string)
+        }
+        if let previous = model.meetings.filter({ $0.started < meeting.started }).max(by: { $0.started < $1.started }) {
+            Button("Join with Previous Meeting (\(previous.title))…") { model.merge(previous, meeting) }
+                .disabled(model.busyMessage != nil)
         }
         Divider()
         Button("Move to Trash…", role: .destructive) { model.moveToTrash(meeting) }
@@ -2510,18 +2567,65 @@ struct CompactActionRow: View {
 /// Meetings that need something from you: voices to name, summaries not written yet.
 struct ToReviewView: View {
     @ObservedObject var model: LibraryModel
+    var openSettings: (() -> Void)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("To Review").font(.title2.bold()).padding(16)
+            HStack {
+                Text("To Review").font(.title2.bold())
+                Spacer()
+                Menu("Dismiss…") {
+                    Button("Everything Older Than a Week") { dismissOlder(than: 7) }
+                    Button("Everything Older Than a Month") { dismissOlder(than: 30) }
+                    Divider()
+                    Button("All of It") { model.dismissReview(model.toReview) }
+                }
+                .fixedSize()
+                .help("Take meetings off this list. They stay in your meetings.")
+            }
+            .padding(16)
             Divider()
-            let unnamed = model.meetings.filter { $0.unnamed > 0 }
-            let unsummarized = model.meetings.filter { !$0.hasSummary && MeetingFiles.transcript($0.folder) != nil }
-            if unnamed.isEmpty && unsummarized.isEmpty {
+            let pending = model.toReview
+            let unnamed = pending.filter { $0.unnamed > 0 }
+            let unsummarized = pending.filter { !$0.hasSummary && MeetingFiles.transcript($0.folder) != nil }
+            let splits = model.splitCalls
+            if unnamed.isEmpty && unsummarized.isEmpty && splits.isEmpty {
                 EmptyState(symbol: "checkmark.seal", title: "Nothing to review",
                            detail: "Every voice has a name and every meeting has a summary.")
             } else {
                 List {
+                    if unsummarized.count > 3 {
+                        HStack(spacing: 10) {
+                            Image(systemName: "sparkles").foregroundColor(.accentColor)
+                            Text("\(unsummarized.count) meetings have no summary. Review Older Meetings writes them "
+                                 + "in the background, newest first.")
+                                .font(.callout)
+                            Spacer()
+                            if let openSettings { Button("Open Settings…", action: openSettings) }
+                        }
+                        .padding(.vertical, 4)
+                    }
+                    if !splits.isEmpty {
+                        Section("Looks like one call") {
+                            ForEach(splits, id: \.second.id) { pair in
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("\(pair.first.title)  +  \(pair.second.title)")
+                                        Text(MeetingRow.subtitle(pair.first) + " and "
+                                             + DateFormatter.localizedString(from: pair.second.started, dateStyle: .none,
+                                                                            timeStyle: .short))
+                                            .font(.caption).foregroundColor(.secondary)
+                                    }
+                                    Spacer()
+                                    Button("Join") { model.merge(pair.first, pair.second) }
+                                        .disabled(model.busyMessage != nil)
+                                    Button("Not the Same") { model.dismissReview([pair.second]) }
+                                        .buttonStyle(.borderless)
+                                }
+                                .padding(.vertical, 2)
+                            }
+                        }
+                    }
                     if !unnamed.isEmpty {
                         Section("Voices to name") {
                             ForEach(unnamed) { meeting in
@@ -2549,6 +2653,11 @@ struct ToReviewView: View {
         }
     }
 
+    private func dismissOlder(than days: Double) {
+        let cutoff = Date().addingTimeInterval(-days * 86400)
+        model.dismissReview(model.toReview.filter { $0.started < cutoff })
+    }
+
     private func row(_ meeting: MeetingItem, @ViewBuilder action: () -> some View) -> some View {
         HStack {
             Button {
@@ -2563,6 +2672,9 @@ struct ToReviewView: View {
             .buttonStyle(.plain)
             Spacer()
             action()
+            Button { model.dismissReview([meeting]) } label: { Image(systemName: "xmark") }
+                .buttonStyle(.borderless)
+                .help("Take it off this list")
         }
         .padding(.vertical, 2)
     }
