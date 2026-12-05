@@ -47,6 +47,9 @@ final class SettingsModel: ObservableObject {
     @Published var liveTranslateTo = ""
     @Published var liveListenAllCall = true
     @Published var liveRecall = true
+    @Published var quickAskShortcut = true
+    @Published var briefAtCallStart = true
+    @Published var weeklyDigest = true
     @Published var startDebounceSeconds = 10.0
     @Published var stopGraceSeconds = 30.0
     @Published var meetingApps: [EditableApp] = []
@@ -101,6 +104,9 @@ final class SettingsModel: ObservableObject {
         liveTranslateTo = config.liveTranslateTo
         liveListenAllCall = config.liveListenAllCall
         liveRecall = config.liveRecall
+        quickAskShortcut = config.quickAskShortcut
+        briefAtCallStart = config.briefAtCallStart
+        weeklyDigest = config.weeklyDigest
         startDebounceSeconds = config.startDebounceSeconds
         stopGraceSeconds = config.stopGraceSeconds
         let builtInNames = Set(MeetingApp.defaults.map { $0.name })
@@ -340,6 +346,7 @@ struct GeneralTab: View {
             Section {
                 Toggle("Name recordings after the meeting's window title", isOn: $model.useWindowTitles)
                 Toggle("Bookmark shortcut: \(bookmarkShortcutLabel)", isOn: $model.bookmarkShortcut)
+                Toggle("Show what happened last time in a meeting with the same name", isOn: $model.briefAtCallStart)
                 if #available(macOS 26, *) {
                     Toggle("Show the caption strip when a recording starts", isOn: $model.liveCaptions)
                     Picker("Live captions language", selection: $model.liveLanguage) {
@@ -358,7 +365,20 @@ struct GeneralTab: View {
                 Text("Teams names its meeting window after the meeting, so notes get the real meeting name. "
                      + "The shortcut marks the moment as important; it works in any app while a call is recorded. "
                      + "Listening all through the call captions it on this Mac even when the live page is closed, "
-                     + "so questions for you are pinned (with a notification) and you can catch up on time away.")
+                     + "so questions for you are pinned (with a notification) and you can catch up on time away. "
+                     + "Last time's decisions, open questions and to-dos come from the previous meeting of that name.")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+            Section {
+                Toggle("Ask My Meetings shortcut: \(quickAskShortcutLabel)", isOn: $model.quickAskShortcut)
+                Toggle("Weekly digest on Friday afternoon", isOn: $model.weeklyDigest)
+            } header: {
+                Text("Across meetings")
+            } footer: {
+                Text("The shortcut opens Ask My Meetings from any app. The digest sums up the week: meetings, "
+                     + "decisions, open questions and action items. It's saved in the Digests folder next to your "
+                     + "meetings, with highlights from the local model when summaries are on.")
                     .font(.caption)
                     .foregroundColor(.secondary)
             }

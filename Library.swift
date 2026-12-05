@@ -291,6 +291,10 @@ final class LibraryModel: ObservableObject {
 
     static let actionsID = "__actions__"
     static let liveID = "__live__"
+    static let decisionsID = "__decisions__"
+    static let peopleID = "__people__"
+    static let topicsID = "__topics__"
+    static let digestID = "__digest__"
 
     @Published var meetings: [MeetingItem] = []
     @Published var selection: String?
@@ -309,6 +313,11 @@ final class LibraryModel: ObservableObject {
     @Published var liveTitle: String?
     /// The live call page (macOS 26 and later), supplied by the app.
     var liveView: (() -> AnyView)?
+    /// When the call being recorded started (for "last time in this meeting").
+    var liveStarted: Date?
+    /// Decisions, people and topics across meetings, and the weekly digest.
+    let insights = InsightsModel()
+    let digest = DigestModel()
 
     var rootPath = ""
     var ownscribePath = ""
@@ -569,6 +578,10 @@ struct LibraryView: View {
                         Image(systemName: "checklist")
                     }
                     .tag(LibraryModel.actionsID)
+                    Label("Decisions", systemImage: "checkmark.seal").tag(LibraryModel.decisionsID)
+                    Label("People", systemImage: "person.2").tag(LibraryModel.peopleID)
+                    Label("Topics", systemImage: "number").tag(LibraryModel.topicsID)
+                    Label("Weekly Digest", systemImage: "calendar").tag(LibraryModel.digestID)
                 }
                 ForEach(monthGroups, id: \.0) { month, items in
                     Section(month) {
@@ -586,7 +599,17 @@ struct LibraryView: View {
         } detail: {
             if model.selection == LibraryModel.liveID {
                 if model.liveActive, let liveView = model.liveView {
-                    liveView()
+                    VStack(spacing: 0) {
+                        if let title = model.liveTitle {
+                            BriefCard(ownscribePath: model.ownscribePath, title: title,
+                                      before: model.liveStarted ?? Date()) { folder, at in
+                                if let at { model.show(meetingID: folder, at: at) } else { model.selection = folder }
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.top, 10)
+                        }
+                        liveView()
+                    }
                 } else {
                     VStack(spacing: 8) {
                         Text("The call has ended.").font(.headline)
@@ -596,6 +619,14 @@ struct LibraryView: View {
                 }
             } else if model.selection == LibraryModel.actionsID {
                 ActionItemsView(model: model)
+            } else if model.selection == LibraryModel.decisionsID {
+                DecisionsView(model: model, insights: model.insights)
+            } else if model.selection == LibraryModel.peopleID {
+                PeopleView(model: model, insights: model.insights)
+            } else if model.selection == LibraryModel.topicsID {
+                TopicsView(model: model, insights: model.insights)
+            } else if model.selection == LibraryModel.digestID {
+                DigestView(model: model, digestModel: model.digest)
             } else if let meeting = model.selectedMeeting {
                 MeetingDetailView(model: model, audio: audio, meeting: meeting)
                     .id(meeting.id)
@@ -785,6 +816,12 @@ struct MeetingDetailView: View {
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 8)
+                BriefCard(ownscribePath: model.ownscribePath, title: meeting.title, before: meeting.started,
+                          startExpanded: false) { folder, at in
+                    if let at { model.show(meetingID: folder, at: at) } else { model.selection = folder }
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 6)
                 DocumentText(text: text, contentKey: "summary|\(meeting.id)|\(summary.count)|\(chapters.count)|\(query)",
                              onLink: { url in
                                  guard url.scheme == "tw-chapter",

@@ -57,12 +57,14 @@ The title is the meeting's name from the Teams window. Otherwise the local model
 | Item | What it does |
 |---|---|
 | Start Recording Now / Stop Recording | Record manually. With no meeting app on the mic, this records all sound the Mac plays, plus your mic. Stopping during a call keeps what was recorded and doesn't start again until that call ends; Start Recording Now picks it back up, and that recording stops by itself when the call ends. |
+| Record In-Person Meeting | Record a meeting in the room on the Mac's mic, until you stop it. The voices are told apart afterwards, just like the other side of a call. |
+| Record Voice Memo | Talk through an idea or a to-do list, until you stop it. It's written up as notes: a summary, key points and to-dos (no follow-up email). |
 | Bookmark This Moment (⌃⌥B) | Mark the current moment as important. The shortcut works in any app while a call is recorded. |
 | Skip This Call | Stop, and don't record again until the current call ends. |
 | Pause Auto-Start | Stop recording calls automatically until you turn it back on. |
 | Save Recording / Create Summary | The two options above. |
 | Open TeamsWatcher (⌘O) | The meetings window (see below). |
-| Ask My Meetings… | Ask questions across your transcripts (see below). |
+| Ask My Meetings… (⌃⌥A) | Ask questions across your transcripts (see below). The shortcut works in any app. |
 | Open Latest Notes | Show the most recent recording's folder in Finder. |
 | Open Transcripts Folder | Open `~/ownscribe`. |
 | Tidy Transcripts Folder… | Convert older recordings to one folder each (see above). |
@@ -108,6 +110,8 @@ From Terminal, the equivalent is `brew update && brew upgrade teamswatcher && te
 
 - **Sidebar:** meetings by month, newest first, with icons for a summary, open action items and voices still to name. The search box matches titles straight away, and everything said or summarized once the transcripts are read (a second or two).
 - **Live now:** while a call is being recorded, the top of the sidebar opens the live call page (see Live Captions).
+- **Decisions, People, Topics and Weekly Digest:** pages across all your meetings (see below).
+- **Last time:** above a summary, a meeting you have every week shows what was decided, still open and still to do the time before. Click to expand it.
 - **Summary:** the meeting summary, including **Open Questions** (things raised but not settled). If there isn't one, **Create Summary** makes it with the local model. The summary is written for the kind of meeting, picked from its title: one-on-one ("1:1", "one-on-one"), stand-up, client or vendor call ("client", "vendor", "kickoff", "demo"…), project check-in ("check-in", "status", "go-live", "planning"…), or a general meeting. **Template** above the summary rewrites it as another kind; the folder keeps its name.
 - **Summary** also lists the meeting's **Chapters** at the bottom: each topic, with a line on what was said. Click a chapter's time to jump to it in the transcript.
 - **Transcript:** who said what, with translations under other-language lines and search matches highlighted. If the recording was saved, click a time to play from there. A bar across the top shows the meeting's chapters, sized by how long each ran, with a star for each bookmark; hover for what was said, click to jump there. Each chapter also gets a heading in the transcript. Chapters are found after each call when the summary model is downloaded; for older meetings, click **Find Chapters**.
@@ -124,6 +128,28 @@ From Terminal, the equivalent is `brew update && brew upgrade teamswatcher && te
 ![The transcript with its chapters bar, and the menu for selected lines](docs/images/transcript.png)
 
 ![A follow-up email draft](docs/images/followup.png)
+
+## Across meetings
+
+The rows under **Action Items** in the sidebar look across every meeting. They're built from what's already saved (summaries, chapters, action items and named speakers), so they open in a moment and need no AI model.
+
+- **Decisions:** what was decided in each meeting, newest first, with a filter box. Switch to **Open Questions** for the things meetings left unanswered. Click a time to see where it was said.
+- **People:** everyone you've named in a meeting, most met first. Pick someone to see what's open with them (action items they own), what you've talked about lately, what you decided together and every meeting with them.
+- **Topics:** the chapters of every meeting, with the ones that come up again and again at the top. Click a meeting to jump to that chapter.
+- **Weekly Digest:** a week on one page: how many meetings and hours, who you spent most time with, decisions, open questions, action items still open and done, and each meeting's topics. Step through weeks with the arrows. **Write Highlights** adds the week's most important points, written by the local model. **Save as File** saves it as `Digests/2026-W49.md` in your recordings folder. On Friday afternoons TeamsWatcher saves the week's digest (with highlights when summaries are on) and sends a notification; turn it off in Settings.
+- **Last time in this meeting:** when a call starts and the meeting's name matches an earlier one (dates and numbers in the name are ignored, so "Weekly sync 3 Dec" matches "Weekly sync 26 Nov"), a notification says what happened last time, and the live page shows the decisions, open questions and to-dos from then.
+
+People appear once their voices are named (or an action item is given to them), and decisions and open questions come from the summary, so meetings without a summary don't add any.
+
+From Terminal: `ownscribe index`, `ownscribe brief --title "Weekly sync"`, `ownscribe digest --week 2026-W49 --highlights --save`.
+
+## In-person meetings and voice memos
+
+**Record In-Person Meeting** records a meeting in the room with you on the Mac's microphone, until you choose **Stop Recording**. Everyone is on the same mic, so all of it is transcribed and the voices are told apart afterwards: name them in the Speakers tab, as you would for a call. Put the Mac in the middle of the table for the best results.
+
+**Record Voice Memo** is for talking through an idea, a plan or a to-do list on your own. It's transcribed as you, and summarized as notes: what it's about, key points and to-dos. No follow-up email is drafted.
+
+Both are saved, searched and summarized like calls. From Terminal: `ownscribe --kind room` or `ownscribe --kind memo`.
 
 ## Ask My Meetings
 
@@ -234,7 +260,7 @@ Everything is set in the app: choose **Settings…** from the menu (or press ⌘
 
 | Tab | What you can change |
 |---|---|
-| **General** | **After each call:** write a summary, its style (automatic from the meeting's name, or always general, one-on-one, stand-up, client, project or brief bullets), action items, chapters, and a follow-up email draft. Save the recording. Naming recordings after the meeting's window title; the ⌃⌥B bookmark shortcut; the caption strip, live captions language and translation; record only the meeting app's audio or everything the Mac plays; how long the mic must be in use before recording starts (10 s) and released before it stops (30 s); notifications |
+| **General** | **After each call:** write a summary, its style (automatic from the meeting's name, or always general, one-on-one, stand-up, client, project or brief bullets), action items, chapters, and a follow-up email draft. Save the recording. Naming recordings after the meeting's window title; the ⌃⌥B bookmark shortcut; what happened last time when a call starts; the ⌃⌥A Ask My Meetings shortcut; the Friday weekly digest; the caption strip, live captions language and translation; record only the meeting app's audio or everything the Mac plays; how long the mic must be in use before recording starts (10 s) and released before it stops (30 s); notifications |
 | **Meeting Apps** | Which apps start a recording; add or remove other apps |
 | **Transcription** | Your name and the label for everyone else; telling the other people apart by voice, remembering voices and forgetting them; the languages spoken in your calls; the Whisper model; vocabulary hints such as product, system and client names |
 | **Notes** | The recordings folder; titles written from the transcript; whether to write a notes file and include the transcript in it; an extra copy of each notes file in your work OneDrive or another folder |
@@ -292,7 +318,7 @@ Tell people when you're transcribing a call, especially clients. Some places and
 
 | Path | What it is |
 |---|---|
-| `main.swift`, `Settings.swift`, `Ask.swift`, `Speakers.swift`, `LiveCaptions.swift`, `Info.plist`, `build.sh` | The TeamsWatcher menu bar app, its Settings window, the Ask My Meetings, Name Speakers and Live Captions windows |
+| `main.swift`, `Settings.swift`, `Ask.swift`, `Speakers.swift`, `LiveCaptions.swift`, `Library.swift`, `Insights.swift`, `Info.plist`, `build.sh` | The TeamsWatcher menu bar app, its Settings window, the meetings window (Library, and the Decisions, People, Topics and Weekly Digest pages in Insights), and the Ask My Meetings, Name Speakers and Live Captions windows |
 | `tools/screenshots/` | The README pictures: drawings of the windows in `screens.html`, rendered to `docs/images/` with `node tools/screenshots/render.js` (needs Playwright) |
 | `AppIcon.png`, `tools/make_icon.py` | The app icon and the script that draws it (`python3 tools/make_icon.py AppIcon.png`, needs Pillow) |
 | `ownscribe/` | The ownscribe fork: transcription, labels, speakers by voice, notes, bookmarks, `ask`, `tidy`. See `ownscribe/FORK.md` for how it differs from upstream. |
