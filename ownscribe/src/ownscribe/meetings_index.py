@@ -15,7 +15,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-CACHE_VERSION = 2
+CACHE_VERSION = 3
 _GENERIC_SPEAKER = re.compile(r"^(speaker \d+|unknown|them|me|you|speaker)$", re.IGNORECASE)
 _DECISION_HEADINGS = ("decisions", "key decisions", "decisions made", "what we committed to")
 _QUESTION_HEADINGS = ("open questions", "questions", "unresolved questions")
@@ -41,6 +41,9 @@ class MeetingEntry:
     actions: list[dict] = field(default_factory=list)
     people: list[str] = field(default_factory=list)
     duration: float = 0.0
+    attendees: list[str] = field(default_factory=list)  # invited, from the calendar
+    manual_project: str | None = None  # set by hand ("" = none); None = automatic
+    project: str = ""  # see projects.py
 
     @property
     def started_at(self) -> datetime:
@@ -127,6 +130,9 @@ def read_meeting(folder: Path, title: str, started: datetime, me: str, them: str
     record = read_record(folder) or {}
     names = [str(s.get("label")) for s in record.get("speakers", []) if isinstance(s, dict) and s.get("named")]
     entry.people = people_in(segments, names, me, them)
+    entry.attendees = [str(a).strip() for a in info.get("attendees", []) if str(a).strip()]
+    if isinstance(info.get("project"), str):
+        entry.manual_project = info["project"].strip()
     for action in entry.actions:
         owner = (action.get("owner") or "").strip()
         if owner and owner.lower() not in {me.lower(), them.lower()} and owner not in entry.people \
@@ -194,6 +200,9 @@ def build_index(output_dir: Path, me: str = "Me", them: str = "Them", cache: Pat
     except OSError:
         pass
     entries.sort(key=lambda e: e.started, reverse=True)
+    from ownscribe.projects import assign_projects
+
+    assign_projects(entries)
     return entries
 
 
