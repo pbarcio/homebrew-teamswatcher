@@ -169,6 +169,8 @@ struct Config: Codable {
     /// Show how long the call has been recording beside the menu bar icon (off: it shows
     /// up in screen sharing).
     var menuBarTimer = false
+    /// While recording, keep the ordinary microphone icon instead of the red one (for screen sharing).
+    var quietMenuIcon = false
     /// "system" follows macOS; "light" or "dark" keeps TeamsWatcher that way.
     var appearance = "system"
     /// The Live Captions panel stays dark (readable over a meeting) whatever the appearance.
@@ -213,6 +215,7 @@ struct Config: Codable {
         if let v = try c.decodeIfPresent(String.self, forKey: .logDir) { logDir = v }
         if let v = try c.decodeIfPresent(String.self, forKey: .appearance) { appearance = v }
         if let v = try c.decodeIfPresent(Bool.self, forKey: .menuBarTimer) { menuBarTimer = v }
+        if let v = try c.decodeIfPresent(Bool.self, forKey: .quietMenuIcon) { quietMenuIcon = v }
         if let v = try c.decodeIfPresent(Bool.self, forKey: .liveCaptionsDark) { liveCaptionsDark = v }
         // Settings from the Teams-only version.
         let legacy = try decoder.container(keyedBy: LegacyKeys.self)
@@ -845,6 +848,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     func setUpNotifications() {
         let center = UNUserNotificationCenter.current()
         center.delegate = self
+        let open = UNNotificationAction(identifier: "openNotes", title: "Open Notes", options: [.foreground])
+        let followUp = UNNotificationAction(identifier: "followUp", title: "Open Follow-up Email", options: [.foreground])
+        let name = UNNotificationAction(identifier: "nameSpeakers", title: "Name Speakers", options: [.foreground])
+        center.setNotificationCategories([
+            UNNotificationCategory(identifier: "meetingReady", actions: [open, followUp], intentIdentifiers: []),
+            UNNotificationCategory(identifier: "meetingReadyVoices", actions: [name, followUp, open], intentIdentifiers: []),
+        ])
         center.requestAuthorization(options: [.alert, .sound]) { granted, error in
             DispatchQueue.main.async {
                 self.clickableNotifications = granted
@@ -861,7 +871,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     /// with `reveal`, it shows the file selected in its Finder folder instead.
     func notify(_ title: String, _ body: String, open path: String? = nil, reveal: Bool = false,
                 nameSpeakersIn speakersFolder: String? = nil, openLive: Bool = false, openDigest: Bool = false,
-                openToday: Bool = false) {
+                openToday: Bool = false, meeting: String? = nil) {
         guard config.notifications else { return }
         guard clickableNotifications else {
             notifyViaAppleScript(title, body)
@@ -875,6 +885,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         if openLive { content.userInfo["live"] = true }
         if openDigest { content.userInfo["digest"] = true }
         if openToday { content.userInfo["today"] = true }
+        if let meeting {
+            // Buttons on the notification: Open Follow-up Email, and Name Speakers when voices are left.
+            content.userInfo["meeting"] = meeting
+            content.categoryIdentifier = speakersFolder == nil ? "meetingReady" : "meetingReadyVoices"
+        }
         let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
         UNUserNotificationCenter.current().add(request) { error in
             guard let error else { return }
@@ -895,6 +910,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                                 didReceive response: UNNotificationResponse,
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
         let info = response.notification.request.content.userInfo
+        if let meeting = info["meeting"] as? String,
+           ["openNotes", "followUp", "nameSpeakers"].contains(response.actionIdentifier) {
+            let action = response.actionIdentifier
+            DispatchQueue.main.async {
+                self.openLibrary()
+                guard let model = self.libraryModel else { return }
+                model.reload { [weak model] in
+                    guard let model else { return }
+                    switch action {
+                    case "nameSpeakers": model.nameSpeakers(meetingID: info["speakers"] as? String ?? meeting)
+                    case "followUp":
+                        model.selection = meeting
+                        model.tab = .followup
+                    default:
+                        model.selection = meeting
+                        model.tab = .summary
+                    }
+                }
+            }
+            completionHandler()
+            return
+        }
         if info["live"] as? Bool == true {
             DispatchQueue.main.async { self.openLiveInLibrary() }
         } else if info["digest"] as? Bool == true {
@@ -1130,8 +1167,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             symbol = "bookmark.fill"
             tint = .systemOrange
         } else if current != nil {
-            symbol = "mic.fill"
-            tint = .systemRed
+            symbol = config.quietMenuIcon ? "mic" : "mic.fill"
+            tint = config.quietMenuIcon ? nil : .systemRed
         } else if !processing.isEmpty {
             symbol = "hourglass"
         } else if paused || skipCurrentCall {
@@ -1442,7 +1479,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             notify("No speech was detected", "Nothing was transcribed. Click to see the log.", open: session.logURL.path)
         } else if status == 0, let notes {
             // The folder carries the date, time and title; the file is just Notes.md.
-            let name = ((notes as NSString).deletingLastPathComponent as NSString).lastPathComponent
+            let folder = (notes as NSString).deletingLastPathComponent
+            let name = (folder as NSString).lastPathComponent
             let speakersFolder = results["speakers"].map { ($0 as NSString).deletingLastPathComponent }
             if let speakersFolder { latestSpeakersFolder = speakersFolder }
             let unnamed = Int(results["unnamed_speakers"] ?? "") ?? 0
@@ -1453,9 +1491,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             } else if unnamed > 0, let speakersFolder {
                 let voices = unnamed == 1 ? "1 voice" : "\(unnamed) voices"
                 notify("Meeting notes ready", "\(name): \(voices) to name. Click to name them.",
-                       open: notes, reveal: true, nameSpeakersIn: speakersFolder)
+                       open: notes, reveal: true, nameSpeakersIn: speakersFolder, meeting: folder)
             } else {
-                notify("Meeting notes ready", "Click to show \(name) in Finder", open: notes, reveal: true)
+                notify("Meeting notes ready", "Click to show \(name) in Finder", open: notes, reveal: true,
+                       meeting: folder)
             }
         } else if status == 0 {
             notify("Meeting notes ready", "Saved in \(config.transcriptsDir)", open: expand(config.transcriptsDir))
@@ -2318,6 +2357,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         config.meetingReminders = model.meetingReminders
         config.appearance = model.appearance
         config.menuBarTimer = model.menuBarTimer
+        config.quietMenuIcon = model.quietMenuIcon
         config.liveCaptionsDark = model.liveCaptionsDark
         libraryModel?.calendarEnabled = model.useCalendar
         ProjectsFile.save(model.projects)

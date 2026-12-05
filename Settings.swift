@@ -57,6 +57,7 @@ final class SettingsModel: ObservableObject {
     @Published var meetingReminders = true
     @Published var appearance = "system"
     @Published var menuBarTimer = false
+    @Published var quietMenuIcon = false
     @Published var liveCaptionsDark = true
     @Published var projects: [ProjectRule] = []
     @Published var startDebounceSeconds = 10.0
@@ -125,6 +126,7 @@ final class SettingsModel: ObservableObject {
         meetingReminders = config.meetingReminders
         appearance = config.appearance
         menuBarTimer = config.menuBarTimer
+        quietMenuIcon = config.quietMenuIcon
         liveCaptionsDark = config.liveCaptionsDark
         projects = ProjectsFile.load()
         startDebounceSeconds = config.startDebounceSeconds
@@ -400,6 +402,11 @@ struct RecordingTab: View {
                 Toggle(isOn: $model.menuBarTimer) {
                     Text("Show the call's time in the menu bar")
                     Text("Off, the menu bar shows only the red microphone. The menu bar appears when you share your whole screen.")
+                }
+                Toggle(isOn: $model.quietMenuIcon) {
+                    Text("Keep the menu bar icon plain while recording")
+                    Text("A quieter menu bar: the usual microphone instead of the red one. macOS still shows "
+                         + "its own microphone indicator while the mic is in use.")
                 }
                 Toggle("Show a notification when a call is done", isOn: $model.notifications)
                 DisclosureGroup("More: record only the app's audio, start and stop delays", isExpanded: $showMore) {
