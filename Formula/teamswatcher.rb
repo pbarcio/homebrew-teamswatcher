@@ -1,8 +1,8 @@
 class Teamswatcher < Formula
   desc "Auto-records Teams, Zoom and Webex calls and transcribes them locally"
   homepage "https://github.com/pbarcio/homebrew-teamswatcher"
-  url "https://github.com/pbarcio/homebrew-teamswatcher/archive/refs/tags/v0.8.3.tar.gz"
-  sha256 "020f553780da55f871d815fda999d853517802b99db53e55a7a441e1e9adeed1"
+  url "https://github.com/pbarcio/homebrew-teamswatcher/archive/refs/tags/v0.9.0.tar.gz"
+  sha256 "4fa3f3ba510d32a3dc5db00befcfe854818343e5629cccec1ff41acb7eca4de7"
   license "MIT"
   head "https://github.com/pbarcio/homebrew-teamswatcher.git", branch: "main"
 
