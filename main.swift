@@ -591,6 +591,7 @@ let quickAskShortcutLabel = "⌃⌥A"
 let quickSearchShortcutLabel = "⌃⇧Space"
 let draftShortcutLabel = "⌃⇧W"
 let dictationShortcutLabel = "⌃⌥D"
+let polishShortcutLabel = "⌃⌥⇧D"
 
 // MARK: - Recording session
 
@@ -746,6 +747,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     var searchHotKey: HotKey?
     var draftHotKey: HotKey?
     var dictationHotKey: HotKey?
+    var polishHotKey: HotKey?
     lazy var quickSearch = QuickSearchController()
     lazy var drafter = DraftController()
     /// DictationController (macOS 26+), kept untyped so the app still runs on macOS 14.
@@ -1610,6 +1612,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         searchHotKey = nil
         draftHotKey = nil
         dictationHotKey = nil
+        polishHotKey = nil
         if config.quickSearchShortcut {
             searchHotKey = HotKey(keyCode: kVK_Space, modifiers: controlKey | shiftKey, id: 3) { [weak self] in
                 self?.toggleQuickSearch()
@@ -1625,9 +1628,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         if #available(macOS 26, *), config.dictationShortcut {
             dictationHotKey = HotKey(keyCode: kVK_ANSI_D, modifiers: controlKey | optionKey, id: 5,
                                      released: { [weak self] in self?.dictation.keyUp() }) { [weak self] in
-                self?.dictation.keyDown()
+                self?.dictation.keyDown(polish: false)
             }
             if dictationHotKey == nil { log("Couldn't register the \(dictationShortcutLabel) dictation shortcut (another app may use it)") }
+            polishHotKey = HotKey(keyCode: kVK_ANSI_D, modifiers: controlKey | optionKey | shiftKey, id: 6,
+                                  released: { [weak self] in self?.dictation.keyUp() }) { [weak self] in
+                self?.dictation.keyDown(polish: true)
+            }
+            if polishHotKey == nil { log("Couldn't register the \(polishShortcutLabel) dictate-and-polish shortcut") }
         }
     }
 
@@ -1635,10 +1643,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     var dictation: DictationController {
         if let existing = dictationController as? DictationController {
             existing.language = config.liveLanguage
+            existing.ownscribePath = expand(config.ownscribePath)
             return existing
         }
         let controller = DictationController()
         controller.language = config.liveLanguage
+        controller.ownscribePath = expand(config.ownscribePath)
         dictationController = controller
         return controller
     }

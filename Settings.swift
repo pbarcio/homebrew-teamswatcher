@@ -452,7 +452,9 @@ struct RecordingTab: View {
                 if #available(macOS 26, *) {
                     Toggle(isOn: $model.dictationShortcut) {
                         LabeledContent("Dictation", value: "hold " + dictationShortcutLabel)
-                        Text("Hold, speak, let go: the words are typed where your cursor is. Tap once to keep listening.")
+                        Text("Hold, speak, let go: the words are typed where your cursor is. Tap once to keep listening. "
+                             + "Hold \(polishShortcutLabel) instead to have it tidied up first (filler words, "
+                             + "punctuation, paragraphs). Say “new line”, “new paragraph”, “comma” or “period” as you go.")
                     }
                 }
                 PastePermissionRow()

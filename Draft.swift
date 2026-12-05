@@ -12,7 +12,7 @@ import Carbon.HIToolbox
 import SwiftUI
 
 enum DraftMode: String, CaseIterable, Identifiable {
-    case reply, rewrite, shorten, fix
+    case reply, rewrite, shorten, fix, polish
     var id: String { rawValue }
     var label: String {
         switch self {
@@ -20,6 +20,7 @@ enum DraftMode: String, CaseIterable, Identifiable {
         case .rewrite: return "Rewrite"
         case .shorten: return "Shorten"
         case .fix: return "Fix spelling"
+        case .polish: return "Clean up rough notes"
         }
     }
 }
