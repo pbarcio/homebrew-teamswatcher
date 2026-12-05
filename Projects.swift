@@ -310,7 +310,7 @@ struct ProjectStatusView: View {
                                 ForEach(Array((byMeeting[entry.folder] ?? []).enumerated()), id: \.offset) { _, pair in
                                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                                         Text("•").foregroundColor(.secondary)
-                                        styled(pair.1.text).fixedSize(horizontal: false, vertical: true)
+                                        styled(pair.1.text).fixedSize(horizontal: false, vertical: true).layoutPriority(1)
                                         Spacer(minLength: 0)
                                         if let at = pair.1.at {
                                             Button(clockString(at)) { model.show(meetingID: entry.folder, at: at) }
@@ -458,12 +458,15 @@ struct ProjectUpdatePanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                // Two lines at most, and it gets the width first: a wrapping text told to take whatever
+                // height it needs can be squeezed to one word per line and push the page out of the window.
                 Text("A status email for the client from this project's meetings: what happened, decisions, "
                      + "next steps and open questions. Edit it before you send it.")
                     .foregroundColor(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer()
+                    .lineLimit(2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .layoutPriority(1)
                 Picker("", selection: $days) {
                     Text("This week").tag(7)
                     Text("Two weeks").tag(14)
