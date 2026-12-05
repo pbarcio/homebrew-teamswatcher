@@ -126,12 +126,14 @@ final class DraftModel: ObservableObject {
     @Published var folders: [Int: (String, String)] = [:]  // ref → (folder, at)
     @Published var busy = false
     var ownscribePath = ""
+    /// Runs this ownscribe command instead of `draft` (for the weekly project update).
+    var customArgs: [String]?
     private var process: Process?
 
     func run() {
         stop()
         let text = source.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else {
+        guard !text.isEmpty || customArgs != nil else {
             error = "Select a message (or copy it) and press \(draftShortcutLabel), or paste it above."
             return
         }
@@ -143,7 +145,7 @@ final class DraftModel: ObservableObject {
         error = nil
         sources = []
         folders = [:]
-        status = mode == .reply ? "Looking through your meetings…" : "Writing…"
+        status = mode == .reply || customArgs != nil ? "Looking through your meetings…" : "Writing…"
         busy = true
 
         let dir = FileManager.default.temporaryDirectory
@@ -157,7 +159,7 @@ final class DraftModel: ObservableObject {
         var args = ["draft", "--json", "--mode", mode.rawValue, "--text-file", input.path]
         let n = note.trimmingCharacters(in: .whitespacesAndNewlines)
         if !n.isEmpty { args += ["--note", n] }
-        process.arguments = args
+        process.arguments = customArgs ?? args
         var env = ProcessInfo.processInfo.environment
         env["PATH"] = shellPath
         env["PYTHONUNBUFFERED"] = "1"

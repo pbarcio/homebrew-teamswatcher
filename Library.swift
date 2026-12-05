@@ -338,6 +338,7 @@ final class LibraryModel: ObservableObject {
     static let todayID = "__today__"
     static let askAllID = "__ask__"
     static let reviewID = "__review__"
+    static let projectID = "__project__"
 
     @Published var meetings: [MeetingItem] = []
     @Published var selection: String?
@@ -1089,6 +1090,9 @@ struct LibraryView: View {
                     Label("People", systemImage: "person.2").tag(LibraryModel.peopleID)
                     Label("Topics", systemImage: "number").tag(LibraryModel.topicsID)
                     Label("Weekly Digest", systemImage: "calendar").tag(LibraryModel.digestID)
+                    if !model.knownProjects.isEmpty {
+                        Label("Project Status", systemImage: "folder.badge.gearshape").tag(LibraryModel.projectID)
+                    }
                 }
                 ForEach(groups, id: \.0) { name, items in
                     Section(isExpanded: Binding(
@@ -1160,6 +1164,8 @@ struct LibraryView: View {
                 TopicsView(model: model, insights: model.insights)
             } else if model.selection == LibraryModel.todayID {
                 TodayView(model: model)
+            } else if model.selection == LibraryModel.projectID {
+                ProjectStatusView(model: model, insights: model.insights)
             } else if model.selection == LibraryModel.digestID {
                 DigestView(model: model, digestModel: model.digest)
             } else if let meeting = model.selectedMeeting {
