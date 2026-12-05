@@ -551,6 +551,20 @@ def project_cmd(folder: str, name: str | None, no_project: bool, auto: bool) -> 
         raise click.UsageError("Give a project name, --none or --auto.")
 
 
+@cli.command("rename")
+@click.argument("folder", type=click.Path(exists=True, file_okay=False))
+@click.argument("title")
+@click.pass_context
+def rename_cmd(ctx: click.Context, folder: str, title: str) -> None:
+    """Give a recording a new title; prints its folder's new path."""
+    from ownscribe.rename import rename_recording
+
+    try:
+        click.echo(rename_recording(Path(folder), title, ctx.obj["config"]))
+    except (ValueError, OSError) as exc:
+        raise click.ClickException(str(exc)) from exc
+
+
 @cli.command("cut")
 @click.argument("folder", type=click.Path(exists=True, file_okay=False))
 @click.argument("start")

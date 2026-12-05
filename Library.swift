@@ -21,6 +21,11 @@ struct MeetingItem: Identifiable, Hashable {
     var hasSpeakers: Bool
     var openActions: Int
     var unnamed: Int
+    /// "call", "room" (in person) or "memo", from meeting.json.
+    var kind = "call"
+
+    var kindLabel: String { kind == "room" ? "In person" : kind == "memo" ? "Memo" : "Call" }
+    var kindSymbol: String { kind == "room" ? "person.2" : kind == "memo" ? "waveform" : "video" }
 }
 
 struct TranscriptLine: Identifiable {
@@ -405,10 +410,16 @@ final class LibraryModel: ObservableObject {
                     !($0["named"] as? Bool ?? false) && (($0["label"] as? String) ?? "").hasPrefix("Speaker ")
                 }.count
             }
+            var kind = "call"
+            if let data = try? Data(contentsOf: folder.appendingPathComponent("meeting.json")),
+               let info = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let value = info["kind"] as? String, ["room", "memo"].contains(value) {
+                kind = value
+            }
             items.append(MeetingItem(id: folder.path, folder: folder, title: title ?? "Recording", started: date,
                                      hasSummary: summary != nil, hasSpeakers: hasSpeakers,
                                      openActions: actions.filter { !($0["done"] as? Bool ?? false) }.count,
-                                     unnamed: unnamed))
+                                     unnamed: unnamed, kind: kind))
         }
         return items.sorted { $0.started > $1.started }
     }
@@ -465,6 +476,61 @@ final class LibraryModel: ObservableObject {
     /// Meetings that need something from you: voices to name, or no summary yet.
     var toReview: [MeetingItem] { meetings.filter { $0.unnamed > 0 || !$0.hasSummary } }
     var unnamedVoiceCount: Int { meetings.reduce(0) { $0 + $1.unnamed } }
+
+    /// Called before a meeting's files go away or move, so its audio isn't held open.
+    var releaseAudio: (() -> Void)?
+
+    /// Moves a meeting's folder to the Trash, after asking. It can be put back from there.
+    func moveToTrash(_ meeting: MeetingItem) {
+        let alert = NSAlert()
+        alert.messageText = "Move “\(meeting.title)” to the Trash?"
+        alert.informativeText = "Its transcript, summary, notes, action items and audio go to the Trash. "
+            + "You can put it back from there until the Trash is emptied."
+        alert.addButton(withTitle: "Move to Trash")
+        alert.addButton(withTitle: "Cancel")
+        alert.buttons.first?.hasDestructiveAction = true
+        NSApp.activate()
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        releaseAudio?()
+        do {
+            try FileManager.default.trashItem(at: meeting.folder, resultingItemURL: nil)
+        } catch {
+            let failed = NSAlert()
+            failed.messageText = "Couldn't move it to the Trash"
+            failed.informativeText = error.localizedDescription
+            failed.runModal()
+            return
+        }
+        if selection == meeting.id {
+            let visible = filtered
+            let index = visible.firstIndex { $0.id == meeting.id } ?? 0
+            let next = visible.indices.contains(index + 1) ? visible[index + 1]
+                : index > 0 ? visible[index - 1] : nil
+            selection = next?.id
+        }
+        meetings.removeAll { $0.id == meeting.id }
+        actions.removeAll { $0.meetingID == meeting.id }
+        reload()
+    }
+
+    /// Asks for a new title, then renames the recording (its folder and notes).
+    func rename(_ meeting: MeetingItem) {
+        let alert = NSAlert()
+        alert.messageText = "Rename Meeting"
+        alert.informativeText = "The folder and notes get the new name. The date and time stay."
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
+        field.stringValue = meeting.title
+        alert.accessoryView = field
+        alert.addButton(withTitle: "Rename")
+        alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = field
+        NSApp.activate()
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let title = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty, title != meeting.title else { return }
+        releaseAudio?()
+        run(["rename", meeting.folder.path, title], message: "Renaming…", follow: meeting)
+    }
 
     /// Opens a meeting with its Name Speakers sheet.
     func nameSpeakers(meetingID: String) {
@@ -872,10 +938,24 @@ struct LibraryView: View {
                     Label("Topics", systemImage: "number").tag(LibraryModel.topicsID)
                     Label("Weekly Digest", systemImage: "calendar").tag(LibraryModel.digestID)
                 }
-                ForEach(monthGroups, id: \.0) { month, items in
-                    Section(month) {
+                ForEach(groups, id: \.0) { name, items in
+                    Section(isExpanded: Binding(
+                        get: { !collapsed.contains(name) },
+                        set: { open in
+                            var set = collapsed
+                            if open { set.remove(name) } else { set.insert(name) }
+                            collapsedGroups = set.sorted().joined(separator: "\n")
+                        })) {
                         ForEach(items) { meeting in
-                            MeetingRow(meeting: meeting).tag(meeting.id)
+                            MeetingRow(meeting: meeting)
+                                .tag(meeting.id)
+                                .contextMenu { MeetingContextMenu(model: model, meeting: meeting) }
+                        }
+                    } header: {
+                        HStack {
+                            Text(name)
+                            Spacer()
+                            Text("\(items.count)").monospacedDigit()
                         }
                     }
                 }
@@ -884,6 +964,9 @@ struct LibraryView: View {
                 }
             }
             .listStyle(.sidebar)
+            .onDeleteCommand {
+                if let meeting = model.selectedMeeting { model.moveToTrash(meeting) }
+            }
             .safeAreaInset(edge: .top) { projectBar }
             .navigationSplitViewColumnWidth(min: 240, ideal: 290, max: 420)
         } detail: {
@@ -952,6 +1035,7 @@ struct LibraryView: View {
                     .help("Reload the meetings")
             }
         }
+        .onAppear { model.releaseAudio = { [weak audio] in audio?.release() } }
         .onDrop(of: [.fileURL], isTargeted: nil) { providers in
             let group = DispatchGroup()
             let lock = NSLock()
@@ -977,9 +1061,8 @@ struct LibraryView: View {
     /// "All meetings ▾": show one project's meetings, here and on the Decisions, People and Topics pages.
     private var projectBar: some View {
         let projects = model.knownProjects
-        return Group {
+        return HStack(spacing: 10) {
             if !projects.isEmpty {
-                HStack {
                     Menu {
                         Button("All Meetings") { model.projectFilter = nil }
                         Divider()
@@ -994,23 +1077,90 @@ struct LibraryView: View {
                     }
                     .menuStyle(.borderlessButton)
                     .fixedSize()
-                    Spacer()
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 4)
             }
+            Spacer()
+            Menu {
+                Picker("Group By", selection: $grouping) {
+                    Text("Date").tag("date")
+                    Text("Project").tag("project")
+                    Text("Type").tag("type")
+                }
+                .pickerStyle(.inline)
+                Divider()
+                Picker("Show", selection: $kindFilter) {
+                    Text("All Meetings").tag("all")
+                    Text("Calls").tag("call")
+                    Text("In Person").tag("room")
+                    Text("Voice Memos").tag("memo")
+                }
+                .pickerStyle(.inline)
+                Divider()
+                Button("Expand All") { collapsedGroups = "" }
+                Button("Collapse All") { collapsedGroups = groups.map(\.0).joined(separator: "\n") }
+            } label: {
+                Image(systemName: kindFilter == "all" ? "line.3.horizontal.decrease.circle"
+                                                      : "line.3.horizontal.decrease.circle.fill")
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("Group and filter the meetings")
         }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 4)
     }
 
-    private var monthGroups: [(String, [MeetingItem])] {
-        var order: [String] = []
-        var groups: [String: [MeetingItem]] = [:]
-        for meeting in model.filtered {
-            let key = Self.monthFormat.string(from: meeting.started)
-            if groups[key] == nil { order.append(key) }
-            groups[key, default: []].append(meeting)
+    /// Sidebar sections the user collapsed, one name per line.
+    @AppStorage("sidebarCollapsed") private var collapsedGroups = ""
+    /// How meetings are grouped: "date", "project" or "type".
+    @AppStorage("sidebarGrouping") private var grouping = "date"
+    /// Which meetings are listed: "all", "call", "room" or "memo".
+    @AppStorage("sidebarKind") private var kindFilter = "all"
+
+    private var collapsed: Set<String> { Set(collapsedGroups.split(separator: "\n").map(String.init)) }
+
+    private var groups: [(String, [MeetingItem])] {
+        var meetings = model.filtered
+        if kindFilter != "all" { meetings = meetings.filter { $0.kind == kindFilter } }
+        let key: (MeetingItem) -> String
+        switch grouping {
+        case "project":
+            let projects = Dictionary(model.insights.entries.map { ($0.folder, $0.project ?? "") },
+                                      uniquingKeysWith: { a, _ in a })
+            key = { (projects[$0.id] ?? "").isEmpty ? "No Project" : projects[$0.id]! }
+        case "type":
+            key = { $0.kind == "room" ? "In Person" : $0.kind == "memo" ? "Voice Memos" : "Calls" }
+        default:
+            key = { Self.dateGroup($0.started) }
         }
-        return order.map { ($0, groups[$0] ?? []) }
+        var order: [String] = []
+        var map: [String: [MeetingItem]] = [:]
+        for meeting in meetings {
+            let k = key(meeting)
+            if map[k] == nil { order.append(k) }
+            map[k, default: []].append(meeting)
+        }
+        if grouping == "project" {
+            order.sort { a, b in
+                if a == "No Project" { return false }
+                if b == "No Project" { return true }
+                return a.localizedCaseInsensitiveCompare(b) == .orderedAscending
+            }
+        }
+        return order.map { ($0, map[$0] ?? []) }
+    }
+
+    /// Today, Yesterday, This Week, Last Week, then the month ("October 2026").
+    static func dateGroup(_ date: Date, now: Date = Date()) -> String {
+        let calendar = Calendar.current
+        if calendar.isDateInToday(date) { return "Today" }
+        if calendar.isDateInYesterday(date) { return "Yesterday" }
+        if let week = calendar.dateInterval(of: .weekOfYear, for: now) {
+            if week.contains(date) { return "This Week" }
+            if let last = calendar.date(byAdding: .day, value: -7, to: week.start),
+               date >= last, date < week.start { return "Last Week" }
+        }
+        return monthFormat.string(from: date)
     }
 }
 
@@ -1037,14 +1187,63 @@ struct MeetingRow: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(meeting.title).lineLimit(1)
-            Text(Self.subtitle(meeting))
-                .font(.caption)
-                .foregroundColor(.secondary)
-                .lineLimit(1)
+        Label {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(meeting.title).lineLimit(1)
+                Text(Self.subtitle(meeting))
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                    .lineLimit(1)
+            }
+        } icon: {
+            Image(systemName: meeting.kindSymbol).foregroundColor(.secondary).help(meeting.kindLabel)
         }
         .padding(.vertical, 2)
+    }
+}
+
+/// Right-click on a meeting in the sidebar.
+struct MeetingContextMenu: View {
+    @ObservedObject var model: LibraryModel
+    let meeting: MeetingItem
+
+    var body: some View {
+        Button("Open Notes") { model.openNotes?(meeting.id) }
+        Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([meeting.folder]) }
+        Divider()
+        Button("Rename…") { model.rename(meeting) }
+            .disabled(model.busyMessage != nil)
+        if meeting.hasSpeakers {
+            Button("Name Speakers…") { model.nameSpeakers(meetingID: meeting.id) }
+        }
+        if let transcript = MeetingFiles.transcript(meeting.folder) {
+            Button(meeting.hasSummary ? "Rewrite Summary" : "Create Summary") {
+                var args = ["summarize", transcript.path]
+                if meeting.hasSummary { args.append("--keep-title") }
+                model.run(args, message: "Summarizing \(meeting.title)…", follow: meeting)
+            }
+            .disabled(model.busyMessage != nil)
+        }
+        Menu("Project") {
+            let current = model.insights.entries.first { $0.folder == meeting.id }?.project ?? ""
+            ForEach(model.knownProjects, id: \.self) { name in
+                Button {
+                    model.setProject(meeting, name)
+                } label: {
+                    if name == current { Label(name, systemImage: "checkmark") } else { Text(name) }
+                }
+            }
+            if !model.knownProjects.isEmpty { Divider() }
+            Button("No Project") { model.setProject(meeting, "") }
+            Button("Automatic (from the name)") { model.setProject(meeting, nil) }
+        }
+        .disabled(model.busyMessage != nil)
+        Button("Copy Title") {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(meeting.title, forType: .string)
+        }
+        Divider()
+        Button("Move to Trash…", role: .destructive) { model.moveToTrash(meeting) }
     }
 }
 
