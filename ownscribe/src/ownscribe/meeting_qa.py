@@ -457,8 +457,11 @@ def prepare(
     until: str | None = None,
     today: date | None = None,
     folder: str | None = None,
+    folders: set[str] | None = None,
 ) -> Prepared:
     meetings = discover_meetings(config.output.resolved_dir)
+    if folders is not None:  # one project's meetings
+        meetings = [m for m in meetings if str(m.folder) in folders]
     if folder:
         # One meeting: no dates or "last meeting" filtering, and the whole meeting if nothing matches.
         target = Path(folder).resolve()
@@ -557,8 +560,10 @@ def ask(
     as_json: bool = False,
     summarizer=None,
     folder: str | None = None,
+    folders: set[str] | None = None,
 ) -> int:
-    """Answer *question* from the meetings in the output folder. Returns an exit status."""
+    """Answer *question* from the meetings in the output folder (or just *folders*).
+    Returns an exit status."""
     out = _Output(as_json)
     question = question.strip()
     if not question:
@@ -571,7 +576,7 @@ def ask(
     cap = 16000 if context >= 32768 else 7000
     budget = max(1500, min(cap, context - 2500))
     out.emit("status", message="Searching your meetings…")
-    prepared = prepare(config, question, budget, since=since, until=until, folder=folder)
+    prepared = prepare(config, question, budget, since=since, until=until, folder=folder, folders=folders)
 
     if not prepared.passages:
         if prepared.meetings_searched == 0:

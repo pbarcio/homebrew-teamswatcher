@@ -598,6 +598,7 @@ class RuntimeExtras:
     title: str = ""  # the meeting's name, e.g. from the meeting app's window
     bookmarks: list[float] = field(default_factory=list)  # Unix times the user marked
     notes: list[tuple[float, str]] = field(default_factory=list)  # (Unix time, text) typed during the call
+    attendees: list[str] = field(default_factory=list)  # invited, from the calendar event
 
 
 def _apply_runtime_options(config: Config) -> RuntimeExtras:
@@ -628,6 +629,8 @@ def _apply_runtime_options(config: Config) -> RuntimeExtras:
         extras.bookmarks = [
             float(v) for v in data["bookmarks"] if isinstance(v, int | float) and not isinstance(v, bool)
         ]
+    if isinstance(data.get("attendees"), list):
+        extras.attendees = [a.strip() for a in data["attendees"] if isinstance(a, str) and a.strip()]
     if isinstance(data.get("notes"), list):
         for note in data["notes"]:
             if not isinstance(note, dict):
@@ -787,7 +790,50 @@ def run_pipeline(config: Config) -> None:
         _check_audio_silence(audio_path)
 
     # 2. Transcribe
+    if extras.attendees:
+        from ownscribe.meeting_info import update_info
+
+        with contextlib.suppress(OSError):
+            update_info(out_dir, attendees=extras.attendees)
     _do_transcribe_and_summarize(config, audio_path, out_dir, meeting_title=extras.title, bookmarks=bookmarks)
+
+
+def run_import(config: Config, media: str, title: str = "", started: datetime | None = None) -> Path:
+    """Transcribe and summarize an audio or video file as a new recording, dated when it was
+    recorded (the file's date unless *started* is given). The file itself is left alone."""
+    import shutil
+    import subprocess
+
+    from ownscribe.output.naming import month_dir, stamp_for, unique_path
+
+    source = Path(media).expanduser().resolve()
+    if not source.is_file():
+        raise click.ClickException(f"No such file: {source}")
+    if started is None:
+        stat = source.stat()
+        started = datetime.fromtimestamp(getattr(stat, "st_birthtime", stat.st_mtime))
+    out_dir = unique_path(month_dir(config.output.resolved_dir, started) / stamp_for(started))
+    out_dir.mkdir(parents=True, exist_ok=True)
+    audio_dir = _get_output_audio_dir(config, out_dir)
+    audio_path = audio_dir / "recording.wav"
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        raise click.ClickException("ffmpeg is needed to read the file. Install it with: brew install ffmpeg")
+    click.echo(f"Reading {source.name}…")
+    done = subprocess.run(
+        [ffmpeg, "-nostdin", "-loglevel", "error", "-y", "-i", str(source), "-vn", "-ac", "1", "-ar", "16000",
+         str(audio_path)],
+        capture_output=True, text=True,
+    )
+    if done.returncode != 0 or not audio_path.exists():
+        with contextlib.suppress(OSError):
+            out_dir.rmdir()
+        raise click.ClickException(f"Couldn't read the audio in {source.name}: {done.stderr.strip()[:300]}")
+    from ownscribe.meeting_info import update_info
+
+    update_info(out_dir, kind=config.kind, imported_from=source.name)
+    _do_transcribe_and_summarize(config, audio_path, out_dir, meeting_title=title)
+    return out_dir
 
 
 def run_transcribe(config: Config, audio_file: str) -> None:

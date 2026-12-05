@@ -148,6 +148,7 @@ def cli(
 @click.option("--classic", is_flag=True, help="Upstream search: needs summaries, reads whole transcripts.")
 @click.option("--folder", default=None, type=click.Path(exists=True, file_okay=False),
               help="Ask about this one recording only.")
+@click.option("--project", default=None, help="Only search meetings in this project.")
 @click.option("--transcript-file", default=None, type=click.Path(exists=True, dir_okay=False),
               help="Ask about this live transcript (a call in progress) instead of saved meetings. "
                    "An empty question catches you up on the last few minutes.")
@@ -157,7 +158,7 @@ def cli(
 @click.pass_context
 def ask(
     ctx: click.Context, question: str, since: str | None, until: str | None, limit: int | None,
-    as_json: bool, classic: bool, folder: str | None, transcript_file: str | None, task: str,
+    as_json: bool, classic: bool, folder: str | None, project: str | None, transcript_file: str | None, task: str,
 ) -> None:
     """Ask a question across your meetings, answered by the local model with sources.
 
@@ -183,7 +184,12 @@ def ask(
                 date.fromisoformat(value)
             except ValueError:
                 raise click.BadParameter("use YYYY-MM-DD", param_hint=name) from None
-    ctx.exit(run_ask(config, question, since=since, until=until, as_json=as_json, folder=folder))
+    folders = None
+    if project:
+        from ownscribe.projects import project_folders
+
+        folders = project_folders(_index(config), project)
+    ctx.exit(run_ask(config, question, since=since, until=until, as_json=as_json, folder=folder, folders=folders))
 
 
 @cli.command()
@@ -499,6 +505,50 @@ def digest_cmd(ctx: click.Context, week: str | None, highlights: bool, save: boo
         click.echo(json.dumps(d))
     else:
         click.echo(text, nl=False)
+
+
+@cli.command("import")
+@click.argument("media", type=click.Path(exists=True, dir_okay=False))
+@click.option("--title", default="", help="The meeting's name (otherwise written from what was said).")
+@click.option("--started", default=None, help="When it was recorded (ISO, e.g. 2026-12-04T10:00). "
+              "Default: the file's date.")
+@click.option("--memo", is_flag=True, help="It's a voice memo: just you, summarized as notes and to-dos.")
+@click.pass_context
+def import_cmd(ctx: click.Context, media: str, title: str, started: str | None, memo: bool) -> None:
+    """Transcribe and summarize an audio or video file (a Zoom recording, a phone memo…) as a
+    new meeting. The voices are told apart, as for people in a room."""
+    from datetime import datetime
+
+    from ownscribe.pipeline import run_import
+
+    config = ctx.obj["config"]
+    if config.kind == "call":  # one track with everyone on it, as in a room
+        config.kind = "memo" if memo else "room"
+    when = None
+    if started:
+        try:
+            when = datetime.fromisoformat(started)
+        except ValueError:
+            raise click.BadParameter("use an ISO date and time, e.g. 2026-12-04T10:00",
+                                     param_hint="--started") from None
+    run_import(config, media, title=title.strip(), started=when)
+
+
+@cli.command("project")
+@click.argument("folder", type=click.Path(exists=True, file_okay=False))
+@click.argument("name", required=False)
+@click.option("--none", "no_project", is_flag=True, help="This meeting belongs to no project.")
+@click.option("--auto", is_flag=True, help="Go back to working out the project from the title.")
+def project_cmd(folder: str, name: str | None, no_project: bool, auto: bool) -> None:
+    """Put a recording under a project (client, team…)."""
+    from ownscribe.projects import set_project
+
+    if auto:
+        set_project(Path(folder), None)
+    elif no_project or name is not None:
+        set_project(Path(folder), "" if no_project else name)
+    else:
+        raise click.UsageError("Give a project name, --none or --auto.")
 
 
 @cli.command("cut")

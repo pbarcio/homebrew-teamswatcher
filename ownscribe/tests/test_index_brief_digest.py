@@ -228,3 +228,83 @@ def test_memo_template():
 
     assert "## To Do" in TEMPLATES["memo"]["prompt"]
     assert TEMPLATE_LABELS["memo"] == "Voice memo"
+
+
+# -- Projects, importing files, calendar attendees ---------------------------------
+
+
+def test_projects(library, tmp_path):
+    from ownscribe.projects import assign_projects, load_rules, match_rules, set_project
+
+    rules_file = tmp_path / "projects.json"
+    rules_file.write_text(json.dumps({"projects": [{"name": "Food", "keywords": ["lunch"]},
+                                                   {"name": "Northwind", "keywords": []}]}))
+    rules = load_rules(rules_file)
+    assert match_rules("Lunch plans", rules) == "Food"
+    assert match_rules("Northwind cutover", rules) == "Northwind"  # no keywords: the name itself
+    assert match_rules("Launch plans", rules) == ""
+
+    entries = build_index(library, cache=tmp_path / "c.json")
+    old = next(e for e in entries if e.title == "Cutover sync 26 Nov")
+    set_project(Path(old.folder), "Migration")
+    entries = build_index(library, cache=tmp_path / "c.json")
+    assign_projects(entries, rules)
+    assert {e.title: e.project for e in entries} == {
+        "Lunch plans": "Food", "Cutover sync 3 Dec": "Migration", "Cutover sync 26 Nov": "Migration"}
+    # "No project" on purpose stops the series passing it on.
+    newer = next(e for e in entries if e.title == "Cutover sync 3 Dec")
+    set_project(Path(newer.folder), "")
+    entries = build_index(library, cache=tmp_path / "c.json")
+    assign_projects(entries, rules)
+    assert next(e for e in entries if e.title == "Cutover sync 3 Dec").project == ""
+
+
+def test_ask_project_filter(library, tmp_path, monkeypatch):
+    from ownscribe import meeting_qa
+
+    config = Config()
+    config.output.dir = str(library)
+    entries = build_index(library, cache=tmp_path / "c.json")
+    lunch = {e.folder for e in entries if e.title == "Lunch plans"}
+    prepared = meeting_qa.prepare(config, "tacos", 3000, folders=lunch)
+    assert prepared.meetings_searched == 1
+    assert prepared.passages and all("Tacos" in p.text for p in prepared.passages)
+
+
+def test_import_file(tmp_path, monkeypatch):
+    import subprocess
+
+    from ownscribe import pipeline
+
+    media = tmp_path / "call.m4a"
+    media.write_bytes(b"x")
+    config = Config()
+    config.output.dir = str(tmp_path / "Meetings")
+    config.kind = "room"
+    seen = {}
+
+    def fake_ffmpeg(cmd, **kwargs):
+        Path(cmd[-1]).write_bytes(b"RIFF")
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/ffmpeg")
+    monkeypatch.setattr(subprocess, "run", fake_ffmpeg)
+    monkeypatch.setattr(pipeline, "_do_transcribe_and_summarize",
+                        lambda config, audio, out, **kw: seen.update(audio=audio, out=out, **kw))
+    from datetime import datetime
+
+    out = pipeline.run_import(config, str(media), title="Vendor demo", started=datetime(2026, 11, 3, 9, 30))
+    assert out.parent.name == "2026-11 November" and out.name.startswith("2026-11-03")
+    assert seen["audio"].name == "recording.wav" and seen["meeting_title"] == "Vendor demo"
+    from ownscribe.meeting_info import read_info
+
+    assert read_info(out) == {**read_info(out), "kind": "room", "imported_from": "call.m4a"}
+
+
+def test_attendees_from_options(tmp_path, monkeypatch):
+    from ownscribe.pipeline import _apply_runtime_options
+
+    options = tmp_path / "options.json"
+    options.write_text(json.dumps({"attendees": ["Sarah Lee", " ", 3, "Alex"]}))
+    monkeypatch.setenv("OWNSCRIBE_OPTIONS_FILE", str(options))
+    assert _apply_runtime_options(Config()).attendees == ["Sarah Lee", "Alex"]
