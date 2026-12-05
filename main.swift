@@ -147,6 +147,12 @@ struct Config: Codable {
     var liveRecall = true
     /// ⌃⌥A opens Ask My Meetings from any app.
     var quickAskShortcut = true
+    /// ⌃⇧Space searches every meeting from any app.
+    var quickSearchShortcut = true
+    /// ⌃⇧W drafts a reply to the selected text from your meetings (or rewrites it).
+    var draftShortcut = true
+    /// Hold ⌃⌥D and speak: the words are typed where the cursor is.
+    var dictationShortcut = true
     /// When a call with a known title starts, show what happened last time in that meeting.
     var briefAtCallStart = true
     /// On Friday afternoon, save the week's digest and send a notification.
@@ -194,6 +200,9 @@ struct Config: Codable {
         if let v = try c.decodeIfPresent(Bool.self, forKey: .liveListenAllCall) { liveListenAllCall = v }
         if let v = try c.decodeIfPresent(Bool.self, forKey: .liveRecall) { liveRecall = v }
         if let v = try c.decodeIfPresent(Bool.self, forKey: .quickAskShortcut) { quickAskShortcut = v }
+        if let v = try c.decodeIfPresent(Bool.self, forKey: .quickSearchShortcut) { quickSearchShortcut = v }
+        if let v = try c.decodeIfPresent(Bool.self, forKey: .draftShortcut) { draftShortcut = v }
+        if let v = try c.decodeIfPresent(Bool.self, forKey: .dictationShortcut) { dictationShortcut = v }
         if let v = try c.decodeIfPresent(Bool.self, forKey: .briefAtCallStart) { briefAtCallStart = v }
         if let v = try c.decodeIfPresent(Bool.self, forKey: .weeklyDigest) { weeklyDigest = v }
         if let v = try c.decodeIfPresent(Bool.self, forKey: .useCalendar) { useCalendar = v }
@@ -535,13 +544,18 @@ final class HotKey {
     private var hotKeyRef: EventHotKeyRef?
     private var handlerRef: EventHandlerRef?
     let action: () -> Void
+    /// Called when the keys are let go (for hold-to-talk); nil: only presses matter.
+    let released: (() -> Void)?
     let id: UInt32
 
     /// *id* tells this shortcut from the app's others (each must have its own).
-    init?(keyCode: Int, modifiers: Int, id: UInt32 = 1, action: @escaping () -> Void) {
+    init?(keyCode: Int, modifiers: Int, id: UInt32 = 1, released: (() -> Void)? = nil,
+          action: @escaping () -> Void) {
         self.action = action
+        self.released = released
         self.id = id
-        var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        var specs = [EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed)),
+                     EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyReleased))]
         let context = Unmanaged.passUnretained(self).toOpaque()
         let installed = InstallEventHandler(GetApplicationEventTarget(), { _, event, userData in
             guard let userData, let event else { return OSStatus(eventNotHandledErr) }
@@ -552,9 +566,13 @@ final class HotKey {
                                            MemoryLayout<EventHotKeyID>.size, nil, &pressed)
             // Another of the app's shortcuts: let its own handler have it.
             guard status == noErr, pressed.id == hotKey.id else { return OSStatus(eventNotHandledErr) }
-            DispatchQueue.main.async { hotKey.action() }
+            if GetEventKind(event) == UInt32(kEventHotKeyReleased) {
+                if let released = hotKey.released { DispatchQueue.main.async { released() } }
+            } else {
+                DispatchQueue.main.async { hotKey.action() }
+            }
             return noErr
-        }, 1, &spec, context, &handlerRef)
+        }, 2, &specs, context, &handlerRef)
         guard installed == noErr else { return nil }
         let hotKeyID = EventHotKeyID(signature: OSType(0x5457_424B), id: id) // "TWBK"
         let registered = RegisterEventHotKey(UInt32(keyCode), UInt32(modifiers), hotKeyID,
@@ -570,6 +588,9 @@ final class HotKey {
 
 let bookmarkShortcutLabel = "⌃⌥B"
 let quickAskShortcutLabel = "⌃⌥A"
+let quickSearchShortcutLabel = "⌃⇧Space"
+let draftShortcutLabel = "⌃⇧W"
+let dictationShortcutLabel = "⌃⌥D"
 
 // MARK: - Recording session
 
@@ -705,6 +726,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     var lastCall: MeetingItem?
     var hotKey: HotKey?
     var askHotKey: HotKey?
+    var searchHotKey: HotKey?
+    var draftHotKey: HotKey?
+    var dictationHotKey: HotKey?
+    lazy var quickSearch = QuickSearchController()
+    lazy var drafter = DraftController()
+    /// DictationController (macOS 26+), kept untyped so the app still runs on macOS 14.
+    var dictationController: AnyObject?
     var lastDigestCheck = Date.distantPast
     var lastCalendarCheck = Date.distantPast
     /// Calendar meetings already announced ("starts in 2 minutes").
@@ -1533,6 +1561,123 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             }
             if askHotKey == nil { log("Couldn't register the \(quickAskShortcutLabel) Ask shortcut (another app may use it)") }
         }
+        searchHotKey = nil
+        draftHotKey = nil
+        dictationHotKey = nil
+        if config.quickSearchShortcut {
+            searchHotKey = HotKey(keyCode: kVK_Space, modifiers: controlKey | shiftKey, id: 3) { [weak self] in
+                self?.toggleQuickSearch()
+            }
+            if searchHotKey == nil { log("Couldn't register the \(quickSearchShortcutLabel) search shortcut (another app may use it)") }
+        }
+        if config.draftShortcut {
+            draftHotKey = HotKey(keyCode: kVK_ANSI_W, modifiers: controlKey | shiftKey, id: 4) { [weak self] in
+                self?.openDrafter()
+            }
+            if draftHotKey == nil { log("Couldn't register the \(draftShortcutLabel) draft shortcut (another app may use it)") }
+        }
+        if #available(macOS 26, *), config.dictationShortcut {
+            dictationHotKey = HotKey(keyCode: kVK_ANSI_D, modifiers: controlKey | optionKey, id: 5,
+                                     released: { [weak self] in self?.dictation.keyUp() }) { [weak self] in
+                self?.dictation.keyDown()
+            }
+            if dictationHotKey == nil { log("Couldn't register the \(dictationShortcutLabel) dictation shortcut (another app may use it)") }
+        }
+    }
+
+    @available(macOS 26, *)
+    var dictation: DictationController {
+        if let existing = dictationController as? DictationController {
+            existing.language = config.liveLanguage
+            return existing
+        }
+        let controller = DictationController()
+        controller.language = config.liveLanguage
+        dictationController = controller
+        return controller
+    }
+
+    // MARK: Search, drafts
+
+    @objc func toggleQuickSearch() {
+        let search = quickSearch
+        search.rootPath = expand(config.transcriptsDir)
+        search.commands = { [weak self] in self?.quickCommands() ?? [] }
+        search.openMeeting = { [weak self] id, at, summary in
+            guard let self else { return }
+            self.openLibrary()
+            guard let model = self.libraryModel else { return }
+            let show = {
+                if summary { model.selection = id; model.tab = .summary } else { model.show(meetingID: id, at: at) }
+            }
+            // A meeting newer than the window's list needs the list reloaded first.
+            if model.meetings.contains(where: { $0.id == id }) { show() } else { model.reload(then: show) }
+        }
+        search.ask = { [weak self] question in self?.openAsk(question: question) }
+        search.toggle()
+    }
+
+    /// The commands ⌃⇧Space offers, for what's possible right now.
+    func quickCommands() -> [QuickCommand] {
+        var list: [QuickCommand] = []
+        if current == nil {
+            list.append(QuickCommand(title: "Start Recording", symbol: "record.circle", keywords: "record now start call meeting") {
+                [weak self] in self?.manualStart()
+            })
+            list.append(QuickCommand(title: "Record Voice Memo", symbol: "mic", keywords: "memo voice note dictate") {
+                [weak self] in self?.recordMemo()
+            })
+        } else {
+            list.append(QuickCommand(title: "Stop and Transcribe", symbol: "stop.circle", keywords: "stop end finish recording") {
+                [weak self] in self?.manualStop()
+            })
+            list.append(QuickCommand(title: "Bookmark This Moment", symbol: "bookmark", keywords: "bookmark mark flag important") {
+                [weak self] in self?.bookmarkMoment()
+            })
+            if #available(macOS 26, *) {
+                list.append(QuickCommand(title: "Live Captions", symbol: "captions.bubble", keywords: "live captions subtitles") {
+                    [weak self] in self?.live.show()
+                })
+            }
+        }
+        list += [
+            QuickCommand(title: "Today", symbol: "sun.max", keywords: "today yesterday open action items") { [weak self] in
+                self?.openLibrary()
+                self?.libraryModel?.selection = LibraryModel.todayID
+            },
+            QuickCommand(title: "Action Items", symbol: "checklist", keywords: "action items tasks todo") { [weak self] in
+                self?.openLibrary()
+                self?.libraryModel?.selection = LibraryModel.actionsID
+            },
+            QuickCommand(title: "Open TeamsWatcher", symbol: "macwindow", keywords: "open window library meetings") {
+                [weak self] in self?.openLibrary()
+            },
+            QuickCommand(title: "Weekly Digest", symbol: "calendar", keywords: "weekly digest week summary") {
+                [weak self] in self?.openDigest()
+            },
+            QuickCommand(title: "Draft a Reply", symbol: "square.and.pencil", keywords: "draft reply email write rewrite") {
+                [weak self] in self?.openDrafter(useClipboard: true)
+            },
+            QuickCommand(title: "Settings", symbol: "gearshape", keywords: "settings preferences options") {
+                [weak self] in self?.openSettings()
+            },
+        ]
+        return list
+    }
+
+    /// ⌃⇧W: the selected text (or, when TeamsWatcher may not read it, what was copied) goes
+    /// into the draft panel, which drafts a reply from your meetings.
+    func openDrafter(useClipboard: Bool = false) {
+        let drafter = self.drafter
+        drafter.ownscribePath = expand(config.ownscribePath)
+        drafter.openMeeting = { [weak self] folder, at in
+            guard let self else { return }
+            self.openLibrary()
+            guard let model = self.libraryModel else { return }
+            let show = { model.show(meetingID: folder, at: at) }
+            if model.meetings.contains(where: { $0.id == folder }) { show() } else { model.reload(then: show) }
+        }
+        drafter.open(useClipboard: useClipboard)
     }
 
     @objc func bookmarkMoment() {
@@ -1662,10 +1807,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     // MARK: Ask my meetings
 
-    @objc func openAsk() {
+    @objc func openAsk() { openAsk(question: nil) }
+
+    /// Opens Ask My Meetings, asking *question* straight away when given.
+    func openAsk(question: String?) {
         if let window = askWindow, window.isVisible {
             NSApp.activate()
             window.makeKeyAndOrderFront(nil)
+            if let question { askModel?.ask(question) }
             return
         }
         let model = askModel ?? AskModel()
@@ -1683,6 +1832,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         askWindow = window
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
+        if let question { model.ask(question) }
     }
 
     // MARK: Name speakers
@@ -2094,6 +2244,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         config.liveListenAllCall = model.liveListenAllCall
         config.liveRecall = model.liveRecall
         config.quickAskShortcut = model.quickAskShortcut
+        config.quickSearchShortcut = model.quickSearchShortcut
+        config.draftShortcut = model.draftShortcut
+        config.dictationShortcut = model.dictationShortcut
         config.briefAtCallStart = model.briefAtCallStart
         config.weeklyDigest = model.weeklyDigest
         if model.useCalendar && !config.useCalendar { eventKit.requestCalendar() }

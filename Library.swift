@@ -898,9 +898,7 @@ struct LibraryView: View {
                     .listRowBackground(RoundedRectangle(cornerRadius: 6).fill(Color.red.opacity(0.12)).padding(.horizontal, 8))
                 }
                 Section {
-                    if model.calendar != nil {
-                        Label("Today", systemImage: "sun.max").tag(LibraryModel.todayID)
-                    }
+                    Label("Today", systemImage: "sun.max").tag(LibraryModel.todayID)
                     Label("Ask All Meetings", systemImage: "sparkle.magnifyingglass").tag(LibraryModel.askAllID)
                     Label {
                         HStack {
