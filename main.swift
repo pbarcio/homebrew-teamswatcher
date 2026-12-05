@@ -157,6 +157,10 @@ struct Config: Codable {
     var meetingReminders = true
     var transcriptsDir = "~/ownscribe"
     var logDir = "~/Library/Logs/TeamsWatcher"
+    /// "system" follows macOS; "light" or "dark" keeps TeamsWatcher that way.
+    var appearance = "system"
+    /// The Live Captions panel stays dark (readable over a meeting) whatever the appearance.
+    var liveCaptionsDark = true
 
     init() {}
 
@@ -190,6 +194,8 @@ struct Config: Codable {
         if let v = try c.decodeIfPresent(Bool.self, forKey: .meetingReminders) { meetingReminders = v }
         if let v = try c.decodeIfPresent(String.self, forKey: .transcriptsDir) { transcriptsDir = v }
         if let v = try c.decodeIfPresent(String.self, forKey: .logDir) { logDir = v }
+        if let v = try c.decodeIfPresent(String.self, forKey: .appearance) { appearance = v }
+        if let v = try c.decodeIfPresent(Bool.self, forKey: .liveCaptionsDark) { liveCaptionsDark = v }
         // Settings from the Teams-only version.
         let legacy = try decoder.container(keyedBy: LegacyKeys.self)
         if !c.contains(.captureAppAudioOnly),
@@ -742,6 +748,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     func applyConfig(_ cfg: Config) {
         config = cfg
         logDirectory = expand(cfg.logDir)
+        applyAppearance()
         timer?.invalidate()
         timer = Timer.scheduledTimer(timeInterval: max(0.5, cfg.pollIntervalSeconds),
                                      target: self, selector: #selector(tick),
@@ -749,6 +756,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     }
 
     // MARK: Notifications
+
+    /// Light, dark or the Mac's own appearance, for every TeamsWatcher window and the menu.
+    func applyAppearance() {
+        switch config.appearance {
+        case "light": NSApp.appearance = NSAppearance(named: .aqua)
+        case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
+        default: NSApp.appearance = nil
+        }
+        if #available(macOS 26, *), let controller = liveCaptionsController as? LiveCaptionsController {
+            controller.keepDark = config.liveCaptionsDark
+        }
+    }
 
     func setUpNotifications() {
         let center = UNUserNotificationCenter.current()
@@ -1692,6 +1711,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             saveConfig(self.config)
         }
         controller.companion.ownscribePath = expand(config.ownscribePath)
+        controller.keepDark = config.liveCaptionsDark
         controller.listenAllCall = config.liveListenAllCall
         controller.recallEnabled = config.liveRecall
         let firstName = NSFullUserName().split(separator: " ").first.map(String.init) ?? ""
@@ -2040,6 +2060,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         if model.useCalendar && !config.useCalendar { eventKit.requestCalendar() }
         config.useCalendar = model.useCalendar
         config.meetingReminders = model.meetingReminders
+        config.appearance = model.appearance
+        config.liveCaptionsDark = model.liveCaptionsDark
         libraryModel?.calendarEnabled = model.useCalendar
         ProjectsFile.save(model.projects)
         libraryModel?.insights.refresh(expand(config.ownscribePath))

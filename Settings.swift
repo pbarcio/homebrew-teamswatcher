@@ -52,6 +52,8 @@ final class SettingsModel: ObservableObject {
     @Published var weeklyDigest = true
     @Published var useCalendar = true
     @Published var meetingReminders = true
+    @Published var appearance = "system"
+    @Published var liveCaptionsDark = true
     @Published var projects: [ProjectRule] = []
     @Published var startDebounceSeconds = 10.0
     @Published var stopGraceSeconds = 30.0
@@ -112,6 +114,8 @@ final class SettingsModel: ObservableObject {
         weeklyDigest = config.weeklyDigest
         useCalendar = config.useCalendar
         meetingReminders = config.meetingReminders
+        appearance = config.appearance
+        liveCaptionsDark = config.liveCaptionsDark
         projects = ProjectsFile.load()
         startDebounceSeconds = config.startDebounceSeconds
         stopGraceSeconds = config.stopGraceSeconds
@@ -581,6 +585,7 @@ struct NotesTab: View {
 }
 
 struct AboutTab: View {
+    @ObservedObject var model: SettingsModel
     var checkForUpdates: () -> Void
     var openLogs: () -> Void
     var logAudioProcesses: () -> Void
@@ -601,6 +606,24 @@ struct AboutTab: View {
 
     var body: some View {
         Form {
+            Section {
+                Picker("Appearance", selection: $model.appearance) {
+                    Text("System").tag("system")
+                    Text("Light").tag("light")
+                    Text("Dark").tag("dark")
+                }
+                .pickerStyle(.segmented)
+                if #available(macOS 26, *) {
+                    Toggle(isOn: $model.liveCaptionsDark) {
+                        Text("Keep Live Captions dark")
+                        Text("Easier to read over a meeting. Off, the panel follows the appearance above.")
+                    }
+                }
+            } header: {
+                Text("Appearance")
+            } footer: {
+                footnote("System follows your Mac's Light or Dark Mode.")
+            }
             Section("TeamsWatcher \(version)") {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
@@ -699,7 +722,7 @@ struct SettingsView: View {
                 case .people: PeopleLanguageTab(model: model)
                 case .notes: NotesTab(model: model, tidy: tidy)
                 case .about:
-                    AboutTab(checkForUpdates: checkForUpdates, openLogs: openLogs,
+                    AboutTab(model: model, checkForUpdates: checkForUpdates, openLogs: openLogs,
                              logAudioProcesses: logAudioProcesses,
                              openTeamsWatcherFile: openTeamsWatcherFile,
                              openTranscriptionFile: openTranscriptionFile, reload: reload)
