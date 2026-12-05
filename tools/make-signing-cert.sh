@@ -19,7 +19,7 @@ fi
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-pass="$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 24)"
+pass="$(/usr/bin/openssl rand -hex 16)"
 
 cat > "$work/cert.cnf" <<CNF
 [req]
@@ -39,7 +39,12 @@ CNF
 /usr/bin/openssl pkcs12 -export -name "$NAME" -inkey "$work/key.pem" -in "$work/cert.pem" \
   -out "$work/id.p12" -passout "pass:$pass" 2>/dev/null
 # -T lets codesign use the key without asking each time.
-security import "$work/id.p12" -k "$KEYCHAIN" -P "$pass" -T /usr/bin/codesign >/dev/null
+security import "$work/id.p12" -k "$KEYCHAIN" -P "$pass" -T /usr/bin/codesign >/dev/null \
+  || { echo "Couldn't add the certificate to your login keychain (is it locked?)." >&2; exit 1; }
+if ! security find-identity -p codesigning "$KEYCHAIN" 2>/dev/null | grep -q "\"$NAME\""; then
+  echo "The certificate was added but codesign can't see it. Open Keychain Access and look for \"$NAME\"." >&2
+  exit 1
+fi
 
 echo "Made the \"$NAME\" certificate in your login keychain."
 echo "Now reinstall so TeamsWatcher is signed with it:"
