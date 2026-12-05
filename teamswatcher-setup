@@ -94,7 +94,9 @@ if (( major < 14 )) || { (( major == 14 )) && (( minor < 2 )); }; then
   die "macOS 14.2 or later is required (found $os_ver)."
 fi
 xcode-select -p >/dev/null 2>&1 || die "Xcode Command Line Tools are missing. Run: xcode-select --install"
-if pgrep -f "$HOME/.local/bin/ownscribe" >/dev/null 2>&1; then
+# A recording or transcription in progress. "ownscribe mcp" (the read-only server Claude
+# Code keeps running) doesn't count: it's safe to update under it.
+if pgrep -lf "$HOME/.local/bin/ownscribe" 2>/dev/null | grep -vqE "/ownscribe mcp( |$)"; then
   die "ownscribe is recording or processing right now. Re-run when it has finished."
 fi
 echo "macOS $os_ver on Apple Silicon: OK"
