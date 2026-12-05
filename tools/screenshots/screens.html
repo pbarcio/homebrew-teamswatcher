@@ -5,7 +5,8 @@
 <title>TeamsWatcher README pictures</title>
 <!--
   Drawings of TeamsWatcher's windows for the README, laid out like the SwiftUI views.
-  Render with: node tools/screenshots/render.js  (writes docs/images/*.png)
+  Render with: node tools/screenshots/render.js  (writes docs/images/*.png; uses Playwright,
+  or playwright-core with Microsoft Edge or Chrome installed)
   Sample meeting, names and text are made up.
 -->
 <style>
@@ -114,136 +115,204 @@
   .menubar { height: 26px; background: rgba(240,240,244,.9); display: flex; align-items: center; justify-content: flex-end;
              gap: 18px; padding: 0 16px; font-size: 13px; border-bottom: 1px solid rgba(0,0,0,.08); }
   .menubar .mic { color: var(--red); font-weight: 700; background: rgba(0,0,0,.08); border-radius: 4px; padding: 0 6px; }
+
+  /* 2026-12 redesign */
+  .nav .row { padding: 5px 8px; }
+  .nav .ic { color: var(--accent); }
+  .gh { display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 600; color: var(--faint); margin: 12px 8px 4px; }
+  .gh .chev { font-size: 8px; width: 9px; color: var(--sub); }
+  .gh .n { margin-left: auto; font-variant-numeric: tabular-nums; }
+  .badge { background: #ffe8c2; color: #7a4a00; border-radius: 9px; padding: 0 7px; font-size: 11px; font-weight: 600; }
+  .pbar { display: flex; align-items: center; gap: 10px; padding: 2px 8px 8px; color: var(--sub); font-size: 12.5px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 10px; }
+  .chips span { font-size: 11px; color: var(--sub); background: rgba(0,0,0,.04); border: 1px solid rgba(0,0,0,.07);
+                border-radius: 10px; padding: 1px 8px; }
+  .seg.blue span.on { background: var(--accent); color: #fff; }
+  .cards { padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; overflow: hidden; flex: 1; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; align-items: start; }
+  .card { border-radius: 10px; padding: 12px 14px; background: rgba(0,0,0,.03); border: 1px solid rgba(0,0,0,.07); font-size: 13px; }
+  .card.lead { background: rgba(10,100,214,.06); font-size: 13.5px; }
+  .card h3 { margin: 0 0 7px; font-size: 13.5px; display: flex; align-items: center; gap: 7px; }
+  .card h3 .n { margin-left: auto; color: var(--sub); font-weight: 400; font-variant-numeric: tabular-nums; }
+  .card ul { margin: 0; padding-left: 16px; } .card li { margin: 4px 0; } .card li::marker { color: var(--sub); }
+  .card .src { color: var(--accent); font-size: 11px; display: block; margin-top: 1px; }
+  .card .more { color: var(--accent); font-size: 11.5px; margin-top: 6px; display: block; }
+  .acol { width: 270px; flex: none; padding: 14px 16px 14px 0; display: flex; flex-direction: column; gap: 10px; }
+  .act { display: flex; gap: 8px; font-size: 12.5px; padding-bottom: 8px; border-bottom: 1px solid #eee; }
+  .cb { width: 14px; height: 14px; border: 1.5px solid #b8b8be; border-radius: 4px; flex: none; margin-top: 2px; }
+  .cb.on { background: var(--accent); border-color: var(--accent); }
+  .act .who { color: var(--sub); font-size: 11px; }
+  .spbar { display: flex; gap: 10px; align-items: center; padding: 6px 18px; font-size: 11.5px; color: var(--sub); border-bottom: 1px solid var(--line); }
+  .spbar i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 4px; }
+  .play { border-top: 1px solid var(--line); padding: 8px 16px; }
+  .strip { height: 14px; display: flex; border-radius: 3px; overflow: hidden; margin-bottom: 6px; }
+  .pctl { display: flex; align-items: center; gap: 12px; font-size: 12px; color: var(--sub); }
+  .slider { flex: 1; height: 4px; background: #ddd; border-radius: 2px; position: relative; }
+  .slider b { position: absolute; left: 0; top: 0; bottom: 0; width: 24%; background: var(--accent); border-radius: 2px; }
+  .qs { width: 660px; border-radius: 14px; background: rgba(250,250,252,.96); border: 1px solid rgba(0,0,0,.12);
+        box-shadow: 0 30px 80px rgba(0,0,0,.3); overflow: hidden; }
+  .qs .in { display: flex; align-items: center; gap: 10px; padding: 14px 18px; font-size: 22px; }
+  .qs .fch { display: flex; gap: 6px; padding: 0 18px 10px; }
+  .qs .fch span { font-size: 11.5px; font-weight: 500; background: rgba(10,100,214,.14); border-radius: 10px; padding: 2px 8px; }
+  .qr { display: flex; gap: 10px; padding: 8px 12px; margin: 2px 6px; border-radius: 8px; font-size: 13px; }
+  .qr.on { background: var(--accent); color: #fff; } .qr.on .muted { color: #dbe7fb; }
+  .qr mark { background: rgba(255,214,10,.45); color: inherit; border-radius: 2px; }
+  .qr.on mark { background: rgba(255,255,255,.3); }
+  .qfoot { border-top: 1px solid var(--line); display: flex; gap: 14px; padding: 7px 14px; color: var(--sub); font-size: 11.5px; }
 </style>
 </head>
 <body>
 
-<!-- 1. Meetings window, Summary tab -->
+<!-- 1. A meeting's Summary tab: cards, with the action items beside them -->
 <div class="shot" id="meetings">
- <div class="window" style="width:1080px;height:700px">
+ <div class="window" style="width:1180px;height:760px">
   <div class="titlebar"><div class="lights"><i></i><i></i><i></i></div>TeamsWatcher</div>
   <div class="split">
-   <div class="sidebar">
-    <div class="search">⌕ Search meetings</div>
-    <div class="row"><span class="ic">☑</span><span class="t">Action Items</span><span class="count">6</span></div>
-    <div class="group">December 2026</div>
-    <div class="row sel"><span class="t">Vendor sync: cutover plan<div class="d">Thu 3 Dec, 10:00</div></span><span class="badges">≡ ☐2</span></div>
-    <div class="row"><span class="t">Daily stand-up<div class="d">Thu 3 Dec, 09:15</div></span><span class="badges">≡</span></div>
-    <div class="row"><span class="t">1:1 with Sarah<div class="d">Wed 2 Dec, 16:00</div></span><span class="badges">≡ ☐1</span></div>
-    <div class="row"><span class="t">Go-live readiness check-in<div class="d">Tue 1 Dec, 14:00</div></span><span class="badges">≡ ☐3</span></div>
-    <div class="group">November 2026</div>
-    <div class="row"><span class="t">Client kickoff: Northwind<div class="d">Mon 30 Nov, 11:00</div></span><span class="badges">≡</span></div>
-    <div class="row"><span class="t">Daily stand-up<div class="d">Mon 30 Nov, 09:15</div></span><span class="badges">≡</span></div>
-    <div class="row"><span class="t">Architecture review<div class="d">Fri 27 Nov, 13:30</div></span><span class="badges">≡ ●</span></div>
-   </div>
+   <div class="sidebar" data-sel="vendor"></div>
    <div class="detail">
     <div class="head">
-     <h1>Vendor sync: cutover plan</h1>
-     <div class="meta">Thursday, 3 December 2026 at 10:00 · 42:18</div>
-     <div class="tabs">
-      <div class="seg"><span class="on">Summary</span><span>Transcript</span><span>Action Items</span><span>Follow-up Email</span><span>Speakers</span><span>Ask</span></div>
-      <div class="tools"><span>▤</span><span>▢</span></div>
-     </div>
+     <div style="display:flex;align-items:center"><h1>Vendor sync · Cutover plan</h1>
+      <div class="tools"><span style="font-size:12.5px">▢ Northwind ⌄</span><span>⇪</span><span>▤</span><span>▢</span></div></div>
+     <div class="chips"><span>▦ Thursday, December 3, 2026 at 10:00 AM</span><span>◷ 42 min</span><span>▭ Call</span><span>▢ Northwind</span><span>👥 Alex, Sarah, Dev</span><span>☑ 2 open</span></div>
+     <div class="tabs"><div class="seg blue"><span class="on">Summary</span><span>Transcript</span><span>Follow-up Email</span><span>Ask</span></div></div>
     </div>
-    <div class="templ">Template: Client or vendor call ⌄</div>
-    <div class="doc">
-     <h2>Key Points</h2>
-     <ul>
-      <li>The vendor can support a <b>weekend cutover</b>, but needs the final data file by <b>Wednesday 9 Dec</b>.</li>
-      <li>Load testing passed at 2× normal volume; one slow report remains.</li>
-     </ul>
-     <h2>Decisions</h2>
-     <ul><li>Cutover moves to <b>Saturday 12 Dec</b>, starting 06:00.</li></ul>
-     <h2>Action Items</h2>
-     <ul>
-      <li><b>Alex:</b> send the final data file by Wednesday.</li>
-      <li><b>Dev:</b> fix the slow aging report before Friday's dry run.</li>
-     </ul>
-     <h2>Open Questions</h2>
-     <ul><li>Who signs off on rollback if the dry run fails? Not settled.</li></ul>
-     <h2>Chapters</h2>
-     <div class="chap"><span class="link mono">0:00</span><span><b>Weekend cutover</b> <span class="muted">— Vendor confirms Saturday works.</span></span></div>
-     <div class="chap"><span class="link mono">9:42</span><span><b>Data file deadline</b> <span class="muted">— Final file needed by Wednesday.</span></span></div>
-     <div class="chap"><span class="link mono">18:05</span><span><b>Load test results</b> <span class="muted">— Passed at 2×, one slow report.</span></span></div>
-     <div class="chap"><span class="link mono">31:20</span><span><b>Rollback plan</b> <span class="muted">— Sign-off owner still open.</span></span></div>
+    <div style="display:flex;flex:1;min-height:0">
+     <div class="cards">
+      <div class="card lead"><h3>≡ Summary</h3>The vendor confirmed a weekend cutover. Load testing passed at twice normal volume with one slow report left, and the team agreed the final data file is due Wednesday so reconciliation can run before Saturday.</div>
+      <div class="grid">
+       <div class="card"><h3>☰ Key Points</h3><ul>
+        <li><b>Weekend cutover:</b> the vendor can support Saturday if the final file arrives by Wednesday 9 Dec.</li>
+        <li><b>Load test:</b> passed at 2× volume; the aging report is still slow.</li>
+        <li><b>Training:</b> two warehouse sessions, Tuesday and Thursday.</li></ul></div>
+       <div class="card"><h3>✓ Decisions</h3><ul>
+        <li><b>Cutover date:</b> Saturday 12 Dec, starting 6:00 AM.</li>
+        <li><b>Dry run:</b> Friday afternoon, with the full data file.</li></ul></div>
+       <div class="card"><h3>? Open Questions</h3><ul>
+        <li><b>Rollback:</b> who signs off if the dry run fails?</li></ul></div>
+       <div class="card"><h3># Chapters</h3>
+        <div class="chap"><span class="link mono">0:00</span><span><b>Weekend cutover</b></span></div>
+        <div class="chap"><span class="link mono">9:42</span><span><b>Data file deadline</b></span></div>
+        <div class="chap"><span class="link mono">18:05</span><span><b>Load test results</b></span></div>
+        <div class="chap"><span class="link mono">31:20</span><span><b>Rollback plan</b></span></div></div>
+      </div>
+     </div>
+     <div class="acol">
+      <div style="font-weight:600">Action items</div>
+      <div class="act"><span class="cb"></span><div>Send the final data file<div class="who">Alex · Wed Dec 9 · <span class="link">at 10:05</span></div></div></div>
+      <div class="act"><span class="cb"></span><div>Fix the slow aging report before the dry run<div class="who">Dev · Fri Dec 11 · <span class="link">at 19:30</span></div></div></div>
+      <div class="act"><span class="cb on"></span><div style="color:var(--sub);text-decoration:line-through">Book the training rooms<div class="who">Sarah · <span class="link">at 27:12</span></div></div></div>
+     </div>
     </div>
    </div>
   </div>
  </div>
 </div>
 
-<!-- 2. Transcript tab: chapters timeline and the selection menu -->
-<div class="shot" id="transcript">
- <div class="window" style="width:1080px;height:640px">
+<!-- 2. Project Status: Overview tab -->
+<div class="shot" id="project">
+ <div class="window" style="width:1180px;height:760px">
   <div class="titlebar"><div class="lights"><i></i><i></i><i></i></div>TeamsWatcher</div>
   <div class="split">
-   <div class="sidebar">
-    <div class="search">⌕ Search meetings</div>
-    <div class="row"><span class="ic">☑</span><span class="t">Action Items</span><span class="count">6</span></div>
-    <div class="group">December 2026</div>
-    <div class="row sel"><span class="t">Vendor sync: cutover plan<div class="d">Thu 3 Dec, 10:00</div></span><span class="badges">≡ ☐2</span></div>
-    <div class="row"><span class="t">Daily stand-up<div class="d">Thu 3 Dec, 09:15</div></span><span class="badges">≡</span></div>
-    <div class="row"><span class="t">1:1 with Sarah<div class="d">Wed 2 Dec, 16:00</div></span><span class="badges">≡ ☐1</span></div>
-    <div class="row"><span class="t">Go-live readiness check-in<div class="d">Tue 1 Dec, 14:00</div></span><span class="badges">≡ ☐3</span></div>
-   </div>
+   <div class="sidebar" data-sel="project"></div>
    <div class="detail">
     <div class="head">
-     <h1>Vendor sync: cutover plan</h1>
-     <div class="meta">Thursday, 3 December 2026 at 10:00 · 42:18</div>
-     <div class="tabs">
-      <div class="seg"><span>Summary</span><span class="on">Transcript</span><span>Action Items</span><span>Follow-up Email</span><span>Speakers</span><span>Ask</span></div>
-      <div class="tools"><span>▤</span><span>▢</span></div>
+     <div style="display:flex;align-items:center"><h1>Northwind ⌄</h1><span class="pop" style="margin-left:auto">Last 30 days</span></div>
+     <div class="chips"><span>▦ 6 meetings</span><span>◷ 4.6 h</span><span>👥 7 people</span><span>↺ Last 2 days ago</span><span>☑ 5 open items</span><span>? 3 open questions</span></div>
+     <div class="tabs"><div class="seg blue"><span class="on">Overview</span><span>Decisions</span><span>Open Questions</span><span>Action Items</span><span>Meetings</span><span>Weekly Update</span></div></div>
+    </div>
+    <div class="cards">
+     <div class="card lead"><h3>≡ Where it stands</h3>Cutover is set for Saturday 12 Dec after load testing passed at twice normal volume. The final data file is due Wednesday, and the dry run is Friday. Rollback sign-off is still open.
+      <span class="src" style="color:var(--sub)">From the latest meeting: <span class="link">Thu 3 Dec · Vendor sync · Cutover plan</span></span></div>
+     <div class="grid">
+      <div class="card"><h3>✓ Decisions <span class="n">9</span></h3>
+       <div><b>Cutover date:</b> Saturday 12 Dec, starting 6:00 AM.<span class="src">Thu 3 Dec · Vendor sync · Cutover plan</span></div>
+       <div style="margin-top:7px"><b>Training:</b> two sessions, Tuesday and Thursday.<span class="src">Tue 1 Dec · Go-live readiness</span></div>
+       <div style="margin-top:7px"><b>Labels:</b> keep the current carrier label format.<span class="src">Mon 30 Nov · Client kickoff</span></div>
+       <span class="more">See all 9 ›</span></div>
+      <div class="card"><h3>? Open Questions <span class="n">3</span></h3>
+       <div><b>Rollback:</b> who signs off if the dry run fails?<span class="src">Thu 3 Dec · Vendor sync · Cutover plan</span></div>
+       <div style="margin-top:7px"><b>Returns:</b> do returns go through the new dock flow on day one?<span class="src">Tue 1 Dec · Go-live readiness</span></div></div>
+      <div class="card"><h3>☑ Action Items <span class="n">5</span></h3>
+       <div class="act" style="border:0;padding:0 0 6px"><span class="cb"></span><div>Send the final data file<div class="who">Alex · Wed Dec 9</div></div></div>
+       <div class="act" style="border:0;padding:0 0 6px"><span class="cb"></span><div>Fix the slow aging report<div class="who">Dev · Fri Dec 11</div></div></div>
+       <div class="act" style="border:0;padding:0 0 6px"><span class="cb"></span><div>Share the training slides<div class="who">Me · Mon Dec 7</div></div></div></div>
+      <div class="card"><h3>👥 People <span class="n">7</span></h3>
+       <div class="chips" style="margin:0"><span style="background:rgba(10,100,214,.1)">Sarah · 6</span><span style="background:rgba(10,100,214,.1)">Alex · 5</span><span style="background:rgba(10,100,214,.1)">Dev · 4</span><span style="background:rgba(10,100,214,.1)">Priya · 2</span><span style="background:rgba(10,100,214,.1)">Marco · 1</span></div></div>
      </div>
     </div>
-    <div class="timeline">
-     <div class="chip" style="left:0;width:180px;background:rgba(10,100,214,.2)">Weekend cutover</div>
-     <div class="chip" style="left:183px;width:155px;background:rgba(232,134,12,.38);box-shadow:inset 0 0 0 1px rgba(232,134,12,.5)">Data file deadline</div>
-     <div class="chip" style="left:341px;width:244px;background:rgba(142,68,173,.2)">Load test results</div>
-     <div class="chip" style="left:588px;width:187px;background:rgba(47,158,68,.2)">Rollback plan</div>
-     <div class="star" style="left:258px">★</div><div class="star" style="left:640px">★</div>
+   </div>
+  </div>
+ </div>
+</div>
+
+<!-- 3. Quick search (⌃⇧Space) over another app -->
+<div class="shot" id="search" style="padding:50px 60px;background:linear-gradient(160deg,#b9c7de,#d9cfe6)">
+ <div class="qs">
+  <div class="in"><span class="muted">⌕</span><span>@sarah rollback last week</span></div>
+  <div class="fch"><span>Person: sarah</span><span>Last week</span></div>
+  <div style="border-top:1px solid var(--line);padding:6px 0">
+   <div class="qr on"><span>▭</span><div><b>Vendor sync · Cutover plan</b> <span class="muted">· Thu Dec 3 · 31:20</span><br>Sarah: If the dry run fails we need one person who can call the <mark>rollback</mark>, not a committee.</div></div>
+   <div class="qr"><span>▭</span><div><b>Northwind · Go-live readiness</b> <span class="muted">· Tue Dec 1 · 44:02</span><br>Sarah: Let's write the <mark>rollback</mark> steps into the runbook before Friday.</div></div>
+   <div class="qr"><span>≡</span><div><b>Northwind · Go-live readiness</b> <span class="muted">· Summary</span><br><mark>Rollback</mark> owner to be confirmed by Sarah's team.</div></div>
+   <div class="qr"><span>✧</span><div>Ask my meetings: “@sarah rollback last week”</div></div>
+  </div>
+  <div class="qfoot"><span>↩ open</span><span>↑↓ move</span><span>esc close</span><span style="margin-left:auto">3 passages</span></div>
+ </div>
+</div>
+
+<!-- 4. Transcript tab: speakers, chapters, the selection menu and playback -->
+<div class="shot" id="transcript">
+ <div class="window" style="width:1180px;height:720px">
+  <div class="titlebar"><div class="lights"><i></i><i></i><i></i></div>TeamsWatcher</div>
+  <div class="split">
+   <div class="sidebar" data-sel="vendor"></div>
+   <div class="detail">
+    <div class="head">
+     <h1>Vendor sync · Cutover plan</h1>
+     <div class="chips"><span>▦ Thursday, December 3, 2026 at 10:00 AM</span><span>◷ 42 min</span><span>▭ Call</span><span>▢ Northwind</span></div>
+     <div class="tabs"><div class="seg blue"><span>Summary</span><span class="on">Transcript</span><span>Follow-up Email</span><span>Ask</span></div></div>
     </div>
-    <div style="border-top:1px solid var(--line)"></div>
+    <div class="timeline">
+     <div class="chip" style="left:0;width:200px;background:rgba(10,100,214,.2)">Weekend cutover</div>
+     <div class="chip" style="left:203px;width:170px;background:rgba(232,134,12,.38);box-shadow:inset 0 0 0 1px rgba(232,134,12,.5)">Data file deadline</div>
+     <div class="chip" style="left:376px;width:270px;background:rgba(142,68,173,.2)">Load test results</div>
+     <div class="chip" style="left:649px;width:210px;background:rgba(47,158,68,.2)">Rollback plan</div>
+     <div class="star" style="left:280px">★</div><div class="star" style="left:700px">★</div>
+    </div>
+    <div class="spbar"><span><i style="background:#0a64d6"></i>Alex 38%</span><span><i style="background:#e8860c"></i>Sarah 34%</span><span><i style="background:#8e44ad"></i>Dev 28%</span><span style="margin-left:auto" class="link">Jump to ⌄</span></div>
     <div class="doc" style="position:relative">
-     <div class="chaph">Data file deadline</div>
+     <div class="chaph" style="margin-top:4px">Data file deadline</div>
      <div class="g">Final file needed by Wednesday.</div>
-     <div class="speaker" style="color:#e8860c">Speaker 1 <span class="tm link">9:42</span></div>
+     <div class="speaker" style="color:#e8860c">Sarah <span class="tm link">9:42</span></div>
      <div>For a Saturday start we need the final extract by Wednesday at the latest.</div>
-     <div>Anything later and we can't run the reconciliation in time.</div>
      <div class="speaker" style="color:#0a64d6">Alex <span class="tm link">10:05</span></div>
      <div><span class="selected">Wednesday works. I'll send the final file by end of day Wednesday,</span></div>
      <div><span class="selected">and I'll copy Dev so he can check the row counts.</span></div>
      <div class="bookmark">★ Bookmark at 10:31 — data file promise</div>
      <div class="speaker" style="color:#8e44ad">Dev <span class="tm link">10:40</span></div>
      <div>Sounds good. I'll have the counts back to you Thursday morning.</div>
-     <div class="menu" style="left:300px;top:150px">
+     <div class="menu" style="left:330px;top:120px">
       <div class="mi hl"><span class="chk">❝</span>Copy as Quote</div>
       <div class="mi"><span class="chk">∿</span>Save Audio Clip (10:05–10:40)</div>
       <div class="mi"><span class="chk">✂</span>Remove from Transcript (10:05–10:40)…</div>
       <hr>
       <div class="mi"><span class="chk"></span>Copy<span class="k">⌘C</span></div>
-      <div class="mi"><span class="chk"></span>Look Up “Wednesday works”</div>
-      <div class="mi"><span class="chk"></span>Share…</div>
      </div>
+    </div>
+    <div class="play">
+     <div class="strip"><span style="flex:3;background:#0a64d6"></span><span style="flex:2;background:#e8860c"></span><span style="flex:2;background:#0a64d6"></span><span style="flex:3;background:#8e44ad"></span><span style="flex:2;background:#e8860c"></span><span style="flex:3;background:#0a64d6"></span><span style="flex:2;background:#8e44ad"></span></div>
+     <div class="pctl"><span>⏮15</span><span style="font-size:15px;color:var(--text)">▶</span><span>15⏭</span><span class="mono">10:05</span><div class="slider"><b></b></div><span class="mono">42:18</span><span class="pop">1×</span></div>
     </div>
    </div>
   </div>
  </div>
 </div>
-
-<!-- 3. Live call page -->
+<!-- 5. Live call page -->
 <div class="shot" id="live">
  <div class="window" style="width:1080px;height:760px">
   <div class="titlebar"><div class="lights"><i></i><i></i><i></i></div>TeamsWatcher</div>
   <div class="split">
-   <div class="sidebar">
-    <div class="search">⌕ Search meetings</div>
-    <div class="row sel"><span class="ic" style="color:var(--red)">◉</span><span class="t">Live now · Go-live readiness</span></div>
-    <div class="row"><span class="ic">☑</span><span class="t">Action Items</span><span class="count">6</span></div>
-    <div class="group">December 2026</div>
-    <div class="row"><span class="t">Vendor sync: cutover plan<div class="d">Thu 3 Dec, 10:00</div></span><span class="badges">≡ ☐2</span></div>
-    <div class="row"><span class="t">Daily stand-up<div class="d">Thu 3 Dec, 09:15</div></span><span class="badges">≡</span></div>
-    <div class="row"><span class="t">1:1 with Sarah<div class="d">Wed 2 Dec, 16:00</div></span><span class="badges">≡ ☐1</span></div>
-   </div>
+   <div class="sidebar" data-sel="" data-live="Go-live readiness"></div>
    <div class="detail">
     <div class="livebar">
      <span class="dot"></span><span class="muted mono">18:42</span>
@@ -281,28 +350,29 @@
  </div>
 </div>
 
-<!-- 4. Follow-up email -->
+
+<!-- 6. Follow-up email -->
 <div class="shot" id="followup">
- <div class="window" style="width:900px;height:600px">
+ <div class="window" style="width:940px;height:640px">
   <div class="titlebar"><div class="lights"><i></i><i></i><i></i></div>TeamsWatcher</div>
   <div class="detail" style="height:calc(100% - 38px)">
    <div class="head">
-    <h1>Vendor sync: cutover plan</h1>
-    <div class="meta">Thursday, 3 December 2026 at 10:00 · 42:18</div>
-    <div class="tabs"><div class="seg"><span>Summary</span><span>Transcript</span><span>Action Items</span><span class="on">Follow-up Email</span><span>Speakers</span><span>Ask</span></div></div>
+    <h1>Vendor sync · Cutover plan</h1>
+    <div class="chips"><span>▦ Thursday, December 3, 2026 at 10:00 AM</span><span>◷ 42 min</span><span>▢ Northwind</span></div>
+    <div class="tabs"><div class="seg blue"><span>Summary</span><span>Transcript</span><span class="on">Follow-up Email</span><span>Ask</span></div></div>
    </div>
    <div style="padding:14px 18px;display:flex;flex-direction:column;gap:10px;flex:1">
     <div style="display:flex;gap:10px;align-items:center"><span class="muted">Subject</span>
      <span class="field" style="color:var(--text)">Cutover plan: Saturday 12 Dec and next steps</span></div>
     <div class="field" style="color:var(--text);flex:1;font-size:13.5px;line-height:1.55;padding:10px 12px">
      Hi Sarah and Dev, thanks for the time today.<br><br>
-     <b>Decided</b><br>• Cutover moves to Saturday 12 Dec, starting 06:00.<br><br>
+     <b>Decided</b><br>• Cutover moves to Saturday 12 Dec, starting 6:00 AM.<br>• Dry run Friday afternoon with the full data file.<br><br>
      <b>Next steps</b><br>• Alex: send the final data file by Wednesday 9 Dec.<br>• Dev: fix the slow aging report before Friday's dry run.<br><br>
      <b>Still open</b><br>• Who signs off on rollback if the dry run fails.<br><br>
      Let me know if I missed anything.<br>Thanks,
     </div>
     <div style="display:flex;gap:8px;align-items:center">
-     <span class="btn">Shorter</span><span class="btn">More Formal</span><span class="btn">Friendlier</span><span class="btn">Again</span>
+     <span class="btn">More Detailed</span><span class="btn">Shorter</span><span class="btn">More Formal</span><span class="btn">Friendlier</span><span class="btn">Again</span>
      <span style="margin-left:auto"></span><span class="btn">Copy</span><span class="btn primary">Open as Email</span>
     </div>
     <div class="muted" style="font-size:11.5px">A draft from the local model. Check names, dates and promises before sending.</div>
@@ -311,79 +381,98 @@
  </div>
 </div>
 
-<!-- 5. Settings, General tab -->
+<!-- 7. Settings, Recording tab -->
 <div class="shot" id="settings">
- <div class="window" style="width:640px">
+ <div class="window" style="width:660px">
   <div class="titlebar"><div class="lights"><i></i><i></i><i></i></div>TeamsWatcher Settings</div>
-  <div class="stabs"><span class="on">General</span><span>Meeting Apps</span><span>Transcription</span><span>Notes</span><span>Troubleshooting</span></div>
+  <div class="stabs"><span class="on">● Recording</span><span>People &amp; Language</span><span>Notes</span><span>About</span></div>
   <div class="form">
-   <div class="sect"><div class="sh">After each call</div>
+   <div class="sect"><div class="sh">For each call</div>
     <div class="box">
-     <div class="fr">Write a summary<span class="sw on"></span></div>
+     <div class="fr">Create a summary<span class="sw on"></span></div>
      <div class="fr">Summary style<span class="pop">Automatic, from the meeting's name</span></div>
-     <div class="fr">List action items (who, what, by when)<span class="sw on"></span></div>
-     <div class="fr">Split the meeting into chapters<span class="sw on"></span></div>
-     <div class="fr">Draft a follow-up email<span class="sw on"></span></div>
+     <div class="fr">Action items (who, what, by when)<span class="sw on"></span></div>
+     <div class="fr">Chapters<span class="sw on"></span></div>
+     <div class="fr">Follow-up email draft<span class="sw on"></span></div>
+     <div class="fr">Keep the audio<span class="sw"></span></div>
     </div>
-    <div class="foot">Written on this Mac by a local AI model (Qwen 3.6). The first call downloads it, about 21 GB; nothing leaves the Mac. Automatic style uses one-on-one, stand-up, client or project summaries when the meeting's name says so. The follow-up email is drafted from the summary, and never sent by itself.</div>
-   </div>
-   <div class="sect">
-    <div class="box"><div class="fr">Save the recording (keep the audio)<span class="sw"></span></div></div>
-    <div class="foot">Needed to play back from the transcript and to save audio clips. When it's off, the audio is deleted once it's transcribed.</div>
-   </div>
-   <div class="sect"><div class="sh">Recording</div>
-    <div class="box">
-     <div class="fr">Record only the meeting app's audio, plus your mic<span class="sw on"></span></div>
-     <div class="fr">Start once the app has used the mic for<span style="margin-left:auto" class="muted">10 seconds ⌃⌄</span></div>
-     <div class="fr">Stop once the mic has been released for<span style="margin-left:auto" class="muted">30 seconds ⌃⌄</span></div>
-    </div>
+    <div class="foot">Written on this Mac by a local AI model. Nothing leaves the Mac.</div>
    </div>
    <div class="sect"><div class="sh">During a call</div>
     <div class="box">
-     <div class="fr">Name recordings after the meeting's window title<span class="sw on"></span></div>
-     <div class="fr">Bookmark shortcut: ⌃⌥B<span class="sw on"></span></div>
-     <div class="fr">Show the caption strip when a recording starts<span class="sw"></span></div>
-     <div class="fr">Live captions language<span class="pop">English</span></div>
-     <div class="fr">Translate live captions to<span class="pop">Don't translate</span></div>
+     <div class="fr">Show Live Captions when a recording starts<span class="sw"></span></div>
+     <div class="fr">Bookmark shortcut<span class="muted" style="margin-left:auto">⌃⌥B</span><span class="sw on" style="margin-left:10px"></span></div>
+     <div class="fr">Show the call's time in the menu bar<span class="sw"></span></div>
+     <div class="fr">Show a notification when a call is done<span class="sw on"></span></div>
     </div>
+   </div>
+   <div class="sect"><div class="sh">Shortcuts in any app</div>
+    <div class="box">
+     <div class="fr">Search my meetings<span class="muted" style="margin-left:auto">⌃⇧Space</span><span class="sw on" style="margin-left:10px"></span></div>
+     <div class="fr">Draft a reply<span class="muted" style="margin-left:auto">⌃⇧W</span><span class="sw on" style="margin-left:10px"></span></div>
+     <div class="fr">Dictation<span class="muted" style="margin-left:auto">hold ⌃⌥D · ⌃⌥⇧D to polish</span><span class="sw on" style="margin-left:10px"></span></div>
+    </div>
+    <div class="foot">Dictation uses macOS's on-device speech model; drafts use the local model.</div>
    </div>
   </div>
   <div class="sbottom"><span class="btn">Cancel</span><span class="btn primary">Save</span></div>
  </div>
 </div>
 
-<!-- 6. Menu bar menu -->
+<!-- 8. Menu bar menu during a call -->
 <div class="shot" id="menu" style="padding:0">
- <div style="width:620px;height:620px;position:relative;background:linear-gradient(160deg,#c9d6ea,#e3dcef)">
-  <div class="menubar"><span>⌁</span><span>Wi-Fi</span><span class="mic">●</span><span>Thu 3 Dec 10:18</span></div>
-  <div class="menu" style="right:90px;top:30px;min-width:300px">
-   <div class="mi dis">Recording since 10:00 (Microsoft Teams audio + mic) · Go-live readiness</div>
-   <hr>
-   <div class="mi dis">Start Recording Now</div>
-   <div class="mi">Stop Recording</div>
-   <div class="mi">Bookmark This Moment<span class="k">⌃⌥B</span></div>
-   <div class="mi hl">Live Captions</div>
-   <div class="mi">Skip This Call</div>
-   <div class="mi">Pause Auto-Start</div>
-   <hr>
-   <div class="mi"><span class="chk"></span>Save Recording</div>
-   <div class="mi"><span class="chk">✓</span>Create Summary</div>
+ <div style="width:620px;height:470px;position:relative;background:linear-gradient(160deg,#c9d6ea,#e3dcef)">
+  <div class="menubar"><span>⌁</span><span>Wi-Fi</span><span class="mic">●</span><span>Thu Dec 3 10:18 AM</span></div>
+  <div class="menu" style="right:90px;top:30px;min-width:320px">
+   <div style="padding:6px 10px 8px"><div style="font-weight:600;color:var(--red)">● Recording · Go-live readiness</div>
+    <div class="muted" style="font-size:12px">Microsoft Teams · since 10:00 AM</div>
+    <div class="muted" style="font-size:12px">2 action items due today</div></div>
    <hr>
    <div class="mi">Open TeamsWatcher<span class="k">⌘O</span></div>
-   <div class="mi">Ask My Meetings…</div>
-   <div class="mi">Open Latest Notes</div>
-   <div class="mi">Name Speakers…</div>
-   <div class="mi">Open Transcripts Folder</div>
-   <div class="mi">Tidy Transcripts Folder…</div>
-   <div class="mi">Open Logs</div>
-   <div class="mi">Log Audio Processes (Debug)</div>
-   <div class="mi">Settings…<span class="k">⌘,</span></div>
    <hr>
-   <div class="mi">Check for Updates…</div>
-   <div class="mi">Quit TeamsWatcher</div>
+   <div class="mi hl">Live Captions<span class="k">⌥⌘L</span></div>
+   <div class="mi">Bookmark This Moment (1)<span class="k">⌃⌥B</span></div>
+   <div class="mi">Stop and Transcribe</div>
+   <div class="mi">Discard This Call…</div>
+   <hr>
+   <div class="mi"><span class="chk">✓</span>Create Summary</div>
+   <div class="mi"><span class="chk"></span>Keep Audio</div>
+   <hr>
+   <div class="mi">Settings…<span class="k">⌘,</span></div>
+   <div class="mi">Quit TeamsWatcher<span class="k">⌘Q</span></div>
   </div>
  </div>
 </div>
+
+<script>
+// One sidebar for every window drawing: <div class="sidebar" data-sel="vendor"></div>
+const meetings = [
+  ['This Week', [['vendor','Vendor sync · Cutover plan','Thu 3 · 10:00 AM · 42 min','<span class="badge">2</span>'],
+                 ['standup','Daily stand-up','Thu 3 · 9:15 AM · 14 min',''],
+                 ['sarah','1:1 with Sarah','Wed 2 · 4:00 PM · 28 min',''],
+                 ['golive','Northwind · Go-live readiness','Tue 1 · 2:00 PM · 51 min','<span class="badge">3</span>']]],
+  ['Last Week', [['kickoff','Northwind · Client kickoff','Mon 30 · 11:00 AM · 1 h 5',''],
+                 ['arch','Architecture review','Fri 27 · 1:30 PM · 47 min','👤']]],
+];
+for (const el of document.querySelectorAll('.sidebar[data-sel]')) {
+  const sel = el.dataset.sel, live = el.dataset.live;
+  let h = '<div class="search">⌕ Search meetings</div><div class="pbar">▢ All meetings ⌄<span style="margin-left:auto">⊜</span></div><div class="nav">';
+  if (live) h += '<div class="row sel" style="background:rgba(229,72,77,.12);color:var(--red)"><span class="ic" style="color:var(--red)">◉</span><span class="t">Live now · '+live+'</span><span class="mono">18:42</span></div>';
+  const nav = [['☀','Today','today'],['✧','Ask All Meetings','ask'],['☑','Action Items','actions','<span class="count">6</span>'],
+               ['▭','To Review','review','<span class="badge">3</span>'],null,['✓','Decisions'],['👥','People'],['#','Topics'],['▦','Weekly Digest'],['▣','Project Status','project']];
+  for (const n of nav) {
+    if (!n) { h += '<div style="height:8px"></div>'; continue; }
+    h += '<div class="row'+(n[2]===sel?' sel':'')+'"><span class="ic">'+n[0]+'</span><span class="t">'+n[1]+'</span>'+(n[3]||'')+'</div>';
+  }
+  h += '</div>';
+  for (const [g, rows] of meetings) {
+    h += '<div class="gh"><span class="chev">▼</span>'+g+'<span class="n">'+rows.length+'</span></div>';
+    for (const [id,t,d,b] of rows) h += '<div class="row'+(id===sel?' sel':'')+'"><span class="ic">▭</span><span class="t">'+t+'<div class="d">'+d+'</div></span>'+b+'</div>';
+  }
+  h += '<div class="gh"><span class="chev">▶</span>November 2026<span class="n">41</span></div>';
+  el.innerHTML = h;
+}
+</script>
 
 </body>
 </html>
