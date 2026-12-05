@@ -105,17 +105,24 @@ struct SpeakerTimeline: View {
                     .fill(Color.primary)
                     .frame(width: 2, height: 14)
                     .offset(x: min(max(0, time * scale - 1), width - 2), y: 6)
+            }
+            .frame(width: width, height: 20, alignment: .topLeading)
+            // Drawn over the content above, so it never changes the strip's height (which made
+            // the page jump while hovering).
+            .overlay(alignment: .topLeading) {
                 if let hover {
                     Text(clockString(hover) + speakerAt(hover).map { " · \($0)" }.orEmpty)
                         .font(.caption2)
                         .monospacedDigit()
-                        .padding(.horizontal, 4)
-                        .background(RoundedRectangle(cornerRadius: 3).fill(.background))
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(RoundedRectangle(cornerRadius: 4).fill(.regularMaterial))
+                        .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Color.primary.opacity(0.12)))
                         .fixedSize()
-                        .offset(x: min(max(0, hover * scale - 30), max(0, width - 120)), y: 18)
+                        .offset(x: min(max(0, hover * scale - 30), max(0, width - 140)), y: -18)
+                        .allowsHitTesting(false)
                 }
             }
-            .frame(width: width, height: 20, alignment: .topLeading)
             .contentShape(Rectangle())
             .gesture(SpatialTapGesture().onEnded { value in
                 seek(min(max(0, value.location.x / scale), duration))
@@ -127,7 +134,7 @@ struct SpeakerTimeline: View {
                 }
             }
         }
-        .frame(height: hover == nil ? 20 : 34)
+        .frame(height: 20)
         .accessibilityLabel("Who was speaking when")
     }
 
@@ -217,9 +224,13 @@ struct SummaryCards: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 if let lead { card(lead, prominent: true) }
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 300), spacing: 14, alignment: .top)],
-                          alignment: .leading, spacing: 14) {
-                    ForEach(rest) { card($0, prominent: false) }
+                if rest.count == 1 {
+                    card(rest[0], prominent: false)
+                } else {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 300), spacing: 14, alignment: .top)],
+                              alignment: .leading, spacing: 14) {
+                        ForEach(rest) { card($0, prominent: false) }
+                    }
                 }
                 if !empty.isEmpty {
                     Text("No \(ListFormatter.localizedString(byJoining: empty)) in this meeting.")
