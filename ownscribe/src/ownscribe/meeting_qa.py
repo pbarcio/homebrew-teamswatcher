@@ -530,19 +530,22 @@ def _stream_answer(summarizer, system: str, prompt: str, on_token) -> str:
         text = summarizer.chat(system, prompt)
         on_token(text)
         return text
+    from ownscribe.summarization.model_lock import model_turn
+
     llm = get_llm()
     parts: list[str] = []
-    stream = llm.create_chat_completion(
-        messages=[{"role": "system", "content": system}, {"role": "user", "content": prompt}],
-        stream=True,
-        max_tokens=700,
-        temperature=0.2,
-    )
-    for chunk in stream:
-        delta = chunk["choices"][0].get("delta", {}).get("content")
-        if delta:
-            parts.append(delta)
-            on_token(delta)
+    with model_turn():  # the whole stream: tokens are decoded as they're read
+        stream = llm.create_chat_completion(
+            messages=[{"role": "system", "content": system}, {"role": "user", "content": prompt}],
+            stream=True,
+            max_tokens=700,
+            temperature=0.2,
+        )
+        for chunk in stream:
+            delta = chunk["choices"][0].get("delta", {}).get("content")
+            if delta:
+                parts.append(delta)
+                on_token(delta)
     return clean_response("".join(parts))
 
 
