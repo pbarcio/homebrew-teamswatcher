@@ -426,6 +426,22 @@ def recall_cmd(ctx: click.Context, text_file: str, exclude: str | None, limit: i
         click.echo(f"{item['started'][:10]} · {item['title']}\n  {item['text']}\n")
 
 
+@cli.command("draft")
+@click.option("--text-file", required=True, type=click.Path(exists=True, dir_okay=False),
+              help="The message to reply to, or the text to rewrite.")
+@click.option("--mode", type=click.Choice(["reply", "rewrite", "shorten", "fix"]), default="reply",
+              show_default=True, help="Reply from your meetings, or rewrite, shorten or fix the text.")
+@click.option("--note", default="", help="What you want to say (\"yes, but next week\").")
+@click.option("--json", "as_json", is_flag=True, help="Print JSON lines (status, token, answer, sources) for apps.")
+@click.pass_context
+def draft_cmd(ctx: click.Context, text_file: str, mode: str, note: str, as_json: bool) -> None:
+    """Draft a reply to a message from what was said in your meetings, or rewrite your own text."""
+    from ownscribe.draft import draft
+
+    text = Path(text_file).read_text(errors="replace")
+    ctx.exit(draft(ctx.obj["config"], text, mode=mode, note=note, as_json=as_json))
+
+
 def _index(config):
     from ownscribe.meetings_index import build_index
 

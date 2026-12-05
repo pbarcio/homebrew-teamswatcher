@@ -48,6 +48,9 @@ final class SettingsModel: ObservableObject {
     @Published var liveListenAllCall = true
     @Published var liveRecall = true
     @Published var quickAskShortcut = true
+    @Published var quickSearchShortcut = true
+    @Published var draftShortcut = true
+    @Published var dictationShortcut = true
     @Published var briefAtCallStart = true
     @Published var weeklyDigest = true
     @Published var useCalendar = false
@@ -111,6 +114,9 @@ final class SettingsModel: ObservableObject {
         liveListenAllCall = config.liveListenAllCall
         liveRecall = config.liveRecall
         quickAskShortcut = config.quickAskShortcut
+        quickSearchShortcut = config.quickSearchShortcut
+        draftShortcut = config.draftShortcut
+        dictationShortcut = config.dictationShortcut
         briefAtCallStart = config.briefAtCallStart
         weeklyDigest = config.weeklyDigest
         useCalendar = config.useCalendar
@@ -417,15 +423,38 @@ struct RecordingTab: View {
                     .disabled(!model.useCalendar)
                 Toggle("Show what happened last time when a call starts", isOn: $model.briefAtCallStart)
                 Toggle("Weekly digest on Friday afternoon", isOn: $model.weeklyDigest)
-                Toggle(isOn: $model.quickAskShortcut) {
-                    LabeledContent("Ask My Meetings shortcut", value: quickAskShortcutLabel)
-                }
             } header: {
                 Text("Before and after calls")
             } footer: {
                 footnote("Off by default. Reads Apple's Calendar app on this Mac (it asks for full calendar access) "
                          + "for meeting names, who was invited and the Today page. Outlook meetings only show there if "
                          + "your work account is added in System Settings › Internet Accounts. Nothing leaves your Mac.")
+            }
+
+            Section {
+                Toggle(isOn: $model.quickSearchShortcut) {
+                    LabeledContent("Search my meetings", value: quickSearchShortcutLabel)
+                    Text("Find where something was said, or type a command like “record”.")
+                }
+                Toggle(isOn: $model.quickAskShortcut) {
+                    LabeledContent("Ask my meetings", value: quickAskShortcutLabel)
+                }
+                Toggle(isOn: $model.draftShortcut) {
+                    LabeledContent("Draft a reply", value: draftShortcutLabel)
+                    Text("Select a message in Outlook or Teams first. Also rewrites, shortens or fixes your own text.")
+                }
+                if #available(macOS 26, *) {
+                    Toggle(isOn: $model.dictationShortcut) {
+                        LabeledContent("Dictation", value: "hold " + dictationShortcutLabel)
+                        Text("Hold, speak, let go: the words are typed where your cursor is. Tap once to keep listening.")
+                    }
+                }
+                PastePermissionRow()
+            } header: {
+                Text("Shortcuts in any app")
+            } footer: {
+                footnote("Everything runs on this Mac: dictation uses macOS's on-device speech model, drafts use the "
+                         + "local model. Nothing is sent anywhere.")
             }
         }
         .formStyle(.grouped)
@@ -1064,5 +1093,32 @@ struct BackfillSection: View {
         if plan.actions > 0 { parts.append("\(plan.actions) without action items") }
         if plan.chapters > 0 { parts.append("\(plan.chapters) without chapters") }
         return "\(plan.meetings) meetings to review: " + parts.joined(separator: ", ") + "."
+    }
+}
+
+
+/// Whether TeamsWatcher may read the selected text and paste for you (Accessibility).
+/// Without it, ⌃⇧W uses what you copied and dictation leaves the words on the clipboard.
+struct PastePermissionRow: View {
+    @State private var trusted = AXIsProcessTrusted()
+    private let timer = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
+
+    var body: some View {
+        LabeledContent {
+            if trusted {
+                Label("Allowed", systemImage: "checkmark.circle.fill").foregroundColor(.green)
+            } else {
+                Button("Allow…") {
+                    let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+                    _ = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
+                }
+            }
+        } label: {
+            Text("Read the selection and paste for you")
+            Text(trusted ? "⌃⇧W picks up the selected text and dictation types into the app you're in."
+                 : "Optional. Without it, copy the message (⌘C) before ⌃⇧W, and dictated words are left on the "
+                 + "clipboard for ⌘V. Asks for Accessibility in System Settings › Privacy & Security.")
+        }
+        .onReceive(timer) { _ in trusted = AXIsProcessTrusted() }
     }
 }

@@ -159,13 +159,22 @@ People appear once their voices are named (or an action item is given to them), 
 
 From Terminal: `ownscribe index`, `ownscribe brief --title "Weekly sync"`, `ownscribe digest --week 2026-W49 --highlights --save`.
 
+## Today
+
+The sidebar's **Today** page needs no calendar. It shows:
+
+- **Recorded today:** the meetings you've recorded so far today.
+- **Yesterday** (or **Last time: Friday Dec 4** after a weekend or day off): each meeting from the last day you had any, with the first paragraph of its summary.
+- **Open action items:** **Overdue** and **Due this week** first, then the rest. Tick them off here; **from Weekly sync · Thursday Dec 3** jumps to where each was said.
+- How many meetings still need a summary or voices named, linking to **To Review**.
+
 ## Calendar
 
 Off by default. Turn on **Use my calendar** in **Settings → Recording → Before and after calls** and TeamsWatcher reads Apple's Calendar app on your Mac (macOS asks for full calendar access). For Outlook and Teams meetings to be there, add your work account in **System Settings → Internet Accounts**, or subscribe to your Outlook calendar in Calendar. Nothing leaves your Mac.
 
 - **Meeting names:** a recording is named after the calendar meeting going on, when the meeting window doesn't give a name.
 - **Who was invited:** saved with the recording; when you name voices, **Invited ▾** next to each name offers them.
-- **Today:** the sidebar's **Today** page lists today's meetings with who's coming, what happened last time (for a meeting you've had before), and the recording once it's made.
+- **Today:** the **Today** page adds today's calendar meetings at the top, with who's coming, what happened last time (for a meeting you've had before), and the recording once it's made.
 - **Before a meeting:** about two minutes before a meeting you've had before, a notification says what happened last time; click it for the Today page.
 
 Turn it off again in the same place. Declined meetings and all-day events are left out.
@@ -185,6 +194,25 @@ Put meetings under a client, team or piece of work:
 - **Then:** **All meetings ▾** at the top of the sidebar shows one project's meetings and narrows the Decisions, People and Topics pages; **Ask My Meetings** can search just one project.
 
 From Terminal: `ownscribe project "<recording folder>" Northwind` (`--none`, `--auto`), `ownscribe ask --project Northwind "what's still open?"`.
+
+## Shortcuts in any app
+
+These work wherever you are, not just in TeamsWatcher. Turn each one on or off in **Settings › Recording › Shortcuts in any app**. None of them show up when you share your screen.
+
+**⌃⇧Space: search my meetings.** A search box opens over the app you're in. Type a few words and it lists every place they were said, across every meeting's transcript and summary, with the meeting, date and time. Press ↩ to open the meeting at that moment. It's instant because it's plain word matching, no model. It also runs commands: type "record", "stop", "bookmark", "today", "action items", "digest" or "settings". The last row passes what you typed to **Ask My Meetings** for an answer written by the local model.
+
+**⌃⇧W: draft a reply.** Select a message in Outlook or Teams (a client's email, a chat) and press ⌃⇧W. TeamsWatcher looks through your last six months of meetings for what was said about it, and the local model drafts a reply from what was actually agreed. The meetings it used are listed under the draft; click one to check it. If no meeting covers it, the draft says you'll check and follow up instead of making something up.
+
+- **What do you want to say?** Type a hint ("yes, but next week") and press ↩ to redraft with it.
+- **Rewrite, Shorten, Fix spelling:** the same panel edits your own text instead. Select what you wrote, press ⌃⇧W, and pick one.
+- **Paste into Outlook** (⌘↩) puts the draft back where you were. You can edit it in the panel first.
+- A draft takes about 5 to 15 seconds. Nothing leaves your Mac.
+
+**Hold ⌃⌥D: dictation.** Hold the keys, speak, let go: your words are typed where the cursor is, in any app. Tap once (instead of holding) to keep it listening while you think, and tap again to finish. It uses macOS's on-device speech model (the one Live Captions use, macOS 26), in the language set for Live Captions. The first time, macOS asks for the microphone.
+
+**Reading the selection and pasting** need Accessibility permission (**Settings › Recording › Read the selection and paste for you › Allow…**). It's optional. Without it, copy the message (⌘C) before pressing ⌃⇧W, and dictated words are left on the clipboard for you to paste with ⌘V. Each reinstall of TeamsWatcher may need it allowed again, because macOS ties the permission to that exact build.
+
+From Terminal: `ownscribe draft --text-file message.txt` (add `--mode rewrite`, `shorten` or `fix`, or `--note "yes, but next week"`).
 
 ## In-person meetings and voice memos
 
@@ -314,7 +342,7 @@ Everything is set in the app: choose **Settings…** from the menu (or press ⌘
 
 | Tab | What you can change |
 |---|---|
-| **Recording** | **For each call:** create a summary, its style (automatic from the meeting's name, or always general, one-on-one, stand-up, client, project or brief bullets), action items, chapters and a follow-up email draft; keep audio. **Which apps start a recording** (Teams, Zoom, Webex, browsers), and **Add App…** for others. **During a call:** show Live Captions when a recording starts, the ⌃⌥B bookmark shortcut, the call's time in the menu bar (off by default), the notification when a call is done, and under **More**, recording only the meeting app's audio, how long the mic must be in use before recording starts (10 s) and released before it stops (30 s), listening for questions for you, and recalling earlier meetings. **Before and after calls:** your calendar and the brief before meetings, what happened last time when a call starts, the Friday weekly digest, and the ⌃⌥A Ask My Meetings shortcut |
+| **Recording** | **For each call:** create a summary, its style (automatic from the meeting's name, or always general, one-on-one, stand-up, client, project or brief bullets), action items, chapters and a follow-up email draft; keep audio. **Which apps start a recording** (Teams, Zoom, Webex, browsers), and **Add App…** for others. **During a call:** show Live Captions when a recording starts, the ⌃⌥B bookmark shortcut, the call's time in the menu bar (off by default), the notification when a call is done, and under **More**, recording only the meeting app's audio, how long the mic must be in use before recording starts (10 s) and released before it stops (30 s), listening for questions for you, and recalling earlier meetings. **Before and after calls:** your calendar and the brief before meetings, what happened last time when a call starts, and the Friday weekly digest. **Shortcuts in any app:** ⌃⇧Space search, ⌃⌥A Ask My Meetings, ⌃⇧W draft a reply, hold ⌃⌥D dictation, and permission to read the selection and paste |
 | **People & Language** | Your name; telling the other voices apart, remembering voices and forgetting them; the label for everyone else when voices aren't told apart; the languages spoken in your calls and the English translation; names and terms to spell correctly; accuracy (the Whisper model) |
 | **Notes** | The recordings folder; naming recordings after the meeting's window title, or from what was said; the notes file, the transcript in it, and an extra copy in your work OneDrive or another folder; your projects and the words in meeting names that put a meeting under each; **Review Older Meetings** (see below); **Tidy…** for older recordings |
 | **About** | **Appearance:** System (follows your Mac's Light or Dark Mode), Light or Dark, and whether the Live Captions panel stays dark; the version, the weekly update check and **Check Now**; the logs and **Log Audio Processes**; the settings files, for support only |
@@ -371,7 +399,7 @@ Tell people when you're transcribing a call, especially clients. Some places and
 
 | Path | What it is |
 |---|---|
-| `main.swift`, `Settings.swift`, `Ask.swift`, `Speakers.swift`, `LiveCaptions.swift`, `Library.swift`, `Insights.swift`, `Integrations.swift`, `Info.plist`, `build.sh` | The TeamsWatcher menu bar app, its Settings window, the meetings window (Library; the Decisions, People, Topics and Weekly Digest pages in Insights; calendar, Today, Reminders, exports and projects in Integrations), and the Ask My Meetings, Name Speakers and Live Captions windows |
+| `main.swift`, `Settings.swift`, `Ask.swift`, `Speakers.swift`, `LiveCaptions.swift`, `Library.swift`, `Insights.swift`, `Integrations.swift`, `QuickSearch.swift`, `Draft.swift`, `Dictation.swift`, `Info.plist`, `build.sh` | The TeamsWatcher menu bar app, its Settings window, the meetings window (Library; the Decisions, People, Topics and Weekly Digest pages in Insights; calendar, Today, Reminders, exports and projects in Integrations), the Ask My Meetings, Name Speakers and Live Captions windows, and the shortcuts that work in any app (quick search, drafts, dictation) |
 | `tools/screenshots/` | The README pictures: drawings of the windows in `screens.html`, rendered to `docs/images/` with `node tools/screenshots/render.js` (needs Playwright) |
 | `AppIcon.png`, `tools/make_icon.py` | The app icon and the script that draws it (`python3 tools/make_icon.py AppIcon.png`, needs Pillow) |
 | `ownscribe/` | The ownscribe fork: transcription, labels, speakers by voice, notes, bookmarks, `ask`, `tidy`. See `ownscribe/FORK.md` for how it differs from upstream. |

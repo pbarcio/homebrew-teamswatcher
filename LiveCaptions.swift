@@ -212,6 +212,29 @@ final class LiveTranscriber: @unchecked Sendable {
         }
     }
 
+    /// Stops listening and waits (up to *timeout*) for the last words to come back as results.
+    func finish(timeout: Double = 2.5) async {
+        let (continuation, analyzer) = lock.withLock {
+            defer {
+                self.continuation = nil
+                self.analyzer = nil
+            }
+            return (self.continuation, self.analyzer)
+        }
+        continuation?.finish()
+        let resultsTask = self.resultsTask
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask {
+                try? await analyzer?.finalizeAndFinishThroughEndOfInput()
+                await resultsTask?.value
+            }
+            group.addTask { try? await Task.sleep(for: .seconds(timeout)) }
+            await group.next()
+            group.cancelAll()
+        }
+        resultsTask?.cancel()
+    }
+
     func stop() {
         lock.lock()
         let continuation = self.continuation
