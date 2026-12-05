@@ -14,7 +14,7 @@ swiftc -O -swift-version 5 \
   -target arm64-apple-macos14.2 \
   -framework AppKit -framework Carbon -framework CoreAudio -framework UserNotifications -framework SwiftUI \
   -o "$APP/Contents/MacOS/TeamsWatcher" \
-  main.swift Settings.swift Ask.swift Speakers.swift LiveCaptions.swift Library.swift
+  main.swift Settings.swift Ask.swift Speakers.swift LiveCaptions.swift Library.swift Insights.swift
 
 cp Info.plist "$APP/Contents/Info.plist"
 
@@ -29,7 +29,7 @@ done
 iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
 
 # Fingerprint of the source, so setup can skip rebuilds (and keep macOS permissions).
-cat main.swift Settings.swift Ask.swift Speakers.swift LiveCaptions.swift Library.swift Info.plist AppIcon.png | shasum -a 256 | cut -c1-16 > "$APP/Contents/Resources/source-hash"
+cat main.swift Settings.swift Ask.swift Speakers.swift LiveCaptions.swift Library.swift Insights.swift Info.plist AppIcon.png | shasum -a 256 | cut -c1-16 > "$APP/Contents/Resources/source-hash"
 
 codesign --force --sign - "$APP"
 

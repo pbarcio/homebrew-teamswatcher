@@ -145,6 +145,12 @@ struct Config: Codable {
     var liveListenAllCall = true
     /// Show earlier meetings about what's being discussed during a call.
     var liveRecall = true
+    /// ⌃⌥A opens Ask My Meetings from any app.
+    var quickAskShortcut = true
+    /// When a call with a known title starts, show what happened last time in that meeting.
+    var briefAtCallStart = true
+    /// On Friday afternoon, save the week's digest and send a notification.
+    var weeklyDigest = true
     var transcriptsDir = "~/ownscribe"
     var logDir = "~/Library/Logs/TeamsWatcher"
 
@@ -173,6 +179,9 @@ struct Config: Codable {
         if let v = try c.decodeIfPresent(String.self, forKey: .liveTranslateTo) { liveTranslateTo = v }
         if let v = try c.decodeIfPresent(Bool.self, forKey: .liveListenAllCall) { liveListenAllCall = v }
         if let v = try c.decodeIfPresent(Bool.self, forKey: .liveRecall) { liveRecall = v }
+        if let v = try c.decodeIfPresent(Bool.self, forKey: .quickAskShortcut) { quickAskShortcut = v }
+        if let v = try c.decodeIfPresent(Bool.self, forKey: .briefAtCallStart) { briefAtCallStart = v }
+        if let v = try c.decodeIfPresent(Bool.self, forKey: .weeklyDigest) { weeklyDigest = v }
         if let v = try c.decodeIfPresent(String.self, forKey: .transcriptsDir) { transcriptsDir = v }
         if let v = try c.decodeIfPresent(String.self, forKey: .logDir) { logDir = v }
         // Settings from the Teams-only version.
@@ -505,20 +514,29 @@ final class HotKey {
     private var hotKeyRef: EventHotKeyRef?
     private var handlerRef: EventHandlerRef?
     let action: () -> Void
+    let id: UInt32
 
-    init?(keyCode: Int, modifiers: Int, action: @escaping () -> Void) {
+    /// *id* tells this shortcut from the app's others (each must have its own).
+    init?(keyCode: Int, modifiers: Int, id: UInt32 = 1, action: @escaping () -> Void) {
         self.action = action
+        self.id = id
         var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
         let context = Unmanaged.passUnretained(self).toOpaque()
-        let installed = InstallEventHandler(GetApplicationEventTarget(), { _, _, userData in
-            guard let userData else { return noErr }
+        let installed = InstallEventHandler(GetApplicationEventTarget(), { _, event, userData in
+            guard let userData, let event else { return OSStatus(eventNotHandledErr) }
             let hotKey = Unmanaged<HotKey>.fromOpaque(userData).takeUnretainedValue()
+            var pressed = EventHotKeyID()
+            let status = GetEventParameter(event, EventParamName(kEventParamDirectObject),
+                                           EventParamType(typeEventHotKeyID), nil,
+                                           MemoryLayout<EventHotKeyID>.size, nil, &pressed)
+            // Another of the app's shortcuts: let its own handler have it.
+            guard status == noErr, pressed.id == hotKey.id else { return OSStatus(eventNotHandledErr) }
             DispatchQueue.main.async { hotKey.action() }
             return noErr
         }, 1, &spec, context, &handlerRef)
         guard installed == noErr else { return nil }
-        let id = EventHotKeyID(signature: OSType(0x5457_424B), id: 1) // "TWBK"
-        let registered = RegisterEventHotKey(UInt32(keyCode), UInt32(modifiers), id,
+        let hotKeyID = EventHotKeyID(signature: OSType(0x5457_424B), id: id) // "TWBK"
+        let registered = RegisterEventHotKey(UInt32(keyCode), UInt32(modifiers), hotKeyID,
                                              GetApplicationEventTarget(), 0, &hotKeyRef)
         guard registered == noErr else { return nil } // deinit removes the handler
     }
@@ -530,6 +548,7 @@ final class HotKey {
 }
 
 let bookmarkShortcutLabel = "⌃⌥B"
+let quickAskShortcutLabel = "⌃⌥A"
 
 // MARK: - Recording session
 
@@ -554,6 +573,10 @@ final class Session {
     var notes: [(Date, String)] = []
     /// Receives live audio from the helper for Live Captions.
     var liveServer: LiveAudioServer?
+    /// "call", "room" (an in-person meeting) or "memo" (a voice memo).
+    var kind = "call"
+    /// "Last time in this meeting" was looked up for the title.
+    var briefChecked = false
 
     var meetingTitle: String? {
         titleVotes.max { a, b in a.value == b.value ? a.key.count < b.key.count : a.value < b.value }?.key
@@ -600,6 +623,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     let statusLine = NSMenuItem(title: "Starting…", action: nil, keyEquivalent: "")
     var startItem: NSMenuItem!
+    var roomItem: NSMenuItem!
+    var memoItem: NSMenuItem!
     var stopItem: NSMenuItem!
     var skipItem: NSMenuItem!
     var pauseItem: NSMenuItem!
@@ -610,6 +635,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     var tidyItem: NSMenuItem!
     var bookmarkItem: NSMenuItem!
     var hotKey: HotKey?
+    var askHotKey: HotKey?
+    var lastDigestCheck = Date.distantPast
     /// The menu bar icon shows a bookmark until then, confirming a bookmark.
     var bookmarkFlashUntil = Date.distantPast
     var askWindow: NSWindow?
@@ -683,7 +710,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     /// Shows a notification. With `open`, clicking it opens that file, folder or URL;
     /// with `reveal`, it shows the file selected in its Finder folder instead.
     func notify(_ title: String, _ body: String, open path: String? = nil, reveal: Bool = false,
-                nameSpeakersIn speakersFolder: String? = nil, openLive: Bool = false) {
+                nameSpeakersIn speakersFolder: String? = nil, openLive: Bool = false, openDigest: Bool = false) {
         guard config.notifications else { return }
         guard clickableNotifications else {
             notifyViaAppleScript(title, body)
@@ -695,6 +722,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         if let path { content.userInfo = ["path": path, "reveal": reveal] }
         if let speakersFolder { content.userInfo["speakers"] = speakersFolder }
         if openLive { content.userInfo["live"] = true }
+        if openDigest { content.userInfo["digest"] = true }
         let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
         UNUserNotificationCenter.current().add(request) { error in
             guard let error else { return }
@@ -717,6 +745,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         let info = response.notification.request.content.userInfo
         if info["live"] as? Bool == true {
             DispatchQueue.main.async { self.openLiveInLibrary() }
+        } else if info["digest"] as? Bool == true {
+            DispatchQueue.main.async { self.openDigest() }
         } else if let folder = info["speakers"] as? String {
             DispatchQueue.main.async { self.openSpeakers(folder: folder) }
         } else if let path = info["path"] as? String {
@@ -749,7 +779,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         liveCaptionsItem.toolTip = "Open the call in TeamsWatcher: captions as they're said, notes and questions "
             + "(on this Mac). Option-click for the small caption strip."
         if #unavailable(macOS 26) { liveCaptionsItem.isHidden = true }
-        [startItem, stopItem, bookmarkItem, liveCaptionsItem, skipItem, pauseItem].forEach { menu.addItem($0) }
+        roomItem = item("Record In-Person Meeting", #selector(recordRoom))
+        roomItem.toolTip = "Record a meeting in the room with you on the Mac's mic. Voices are told apart after."
+        memoItem = item("Record Voice Memo", #selector(recordMemo))
+        memoItem.toolTip = "Talk through an idea or a to-do list; it's written up as notes and to-dos."
+        [startItem, roomItem, memoItem, stopItem, bookmarkItem, liveCaptionsItem, skipItem, pauseItem]
+            .forEach { menu.addItem($0) }
 
         menu.addItem(.separator())
         saveRecordingItem = item("Save Recording", #selector(toggleSaveRecording))
@@ -766,7 +801,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         libraryItem.toolTip = "All your meetings: summaries, transcripts, action items, speakers and questions."
         menu.addItem(libraryItem)
         let askItem = item("Ask My Meetings…", #selector(openAsk))
-        askItem.toolTip = "Ask questions across your transcripts, answered by the local model."
+        askItem.keyEquivalent = "a"
+        askItem.keyEquivalentModifierMask = [.control, .option]
+        askItem.toolTip = "Ask questions across your transcripts, answered by the local model "
+            + "(\(quickAskShortcutLabel) works in any app)."
         menu.addItem(askItem)
         latestNotesItem = item("Open Latest Notes", #selector(openLatestNotes))
         menu.addItem(latestNotesItem)
@@ -817,7 +855,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         button.contentTintColor = tint
 
         var lines: [String] = []
-        if let s = current {
+        if let s = current, s.kind != "call" {
+            lines.append("Recording \(s.appName.lowercased()) since \(clockFormatter.string(from: s.started))")
+        } else if let s = current {
             let source = s.appOnly ? "\(s.appName) audio" : "all system audio"
             lines.append("Recording since \(clockFormatter.string(from: s.started)) (\(source) + mic)")
             if let title = s.meetingTitle { lines.append(title) }
@@ -835,6 +875,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         button.toolTip = "TeamsWatcher: " + statusLine.title
 
         startItem.isEnabled = current == nil
+        roomItem.isEnabled = current == nil
+        memoItem.isEnabled = current == nil
         stopItem.isEnabled = current != nil
         bookmarkItem.isEnabled = current != nil
         let marks = current?.bookmarks.count ?? 0
@@ -865,6 +907,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     @objc func tick() {
         let now = Date()
+        if now.timeIntervalSince(lastDigestCheck) >= 600 {
+            lastDigestCheck = now
+            checkWeeklyDigest()
+        }
         let inUse = meetingAppUsingMic(audioProcesses())
 
         if let inUse {
@@ -907,7 +953,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     // MARK: Start / stop
 
-    func startRecording(app: MeetingApp?, automatic: Bool) {
+    func startRecording(app: MeetingApp?, automatic: Bool, kind: String = "call") {
         guard current == nil else { return }
         let exe = expand(config.ownscribePath)
         guard FileManager.default.isExecutableFile(atPath: exe) else {
@@ -920,11 +966,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         var args = config.extraArgs
         args.append(config.saveRecording ? "--keep-recording" : "--no-keep-recording")
         args.append(config.createSummary ? "--summarize" : "--no-summarize")
-        let appOnly = config.captureAppAudioOnly && !(app?.bundlePrefixes.isEmpty ?? true)
+        if kind != "call" { args += ["--kind", kind] }
+        let appOnly = kind == "call" && config.captureAppAudioOnly && !(app?.bundlePrefixes.isEmpty ?? true)
         if appOnly, let app {
             for prefix in app.bundlePrefixes { args += [config.appFlag, prefix] }
         }
-        let appName = app?.name ?? "Meeting"
+        let appName = kind == "room" ? "In-person meeting" : kind == "memo" ? "Voice memo" : app?.name ?? "Meeting"
 
         try? FileManager.default.createDirectory(atPath: logDirectory, withIntermediateDirectories: true)
         let stamp = stampFormatter.string(from: Date())
@@ -958,8 +1005,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
         let session = Session(process: process, stdinPipe: stdinPipe, logURL: sessionLog, resultURL: resultURL,
                               optionsURL: optionsURL, automatic: automatic, appName: appName, appOnly: appOnly)
-        session.appBundlePrefixes = app?.bundlePrefixes ?? []
+        session.appBundlePrefixes = kind == "call" ? app?.bundlePrefixes ?? [] : []
         session.liveServer = liveServer
+        session.kind = kind
         session.writeOptions(saveRecording: config.saveRecording, createSummary: config.createSummary)
         process.terminationHandler = { [weak self] proc in
             let status = proc.terminationStatus
@@ -981,13 +1029,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             if config.liveCaptions { live.show() }
         }
         libraryModel?.liveTitle = nil
+        libraryModel?.liveStarted = session.started
         libraryModel?.liveActive = true
         // Live captions and notes stay out of screen sharing while a call is recorded.
         libraryWindow?.sharingType = .none
         sampleMeetingTitle(session)
         log("Started ownscribe (\(automatic ? "auto" : "manual"), \(appName)) args=\(args) log=\(sessionLog.lastPathComponent)")
-        notify("Recording \(appName) call",
-               appOnly ? "Capturing \(appName) audio + your mic." : "Capturing all system audio + your mic.")
+        if kind == "room" {
+            notify("Recording in-person meeting", "Listening on the Mac's mic. Stop from the menu bar when you're done.")
+        } else if kind == "memo" {
+            notify("Recording voice memo", "Go ahead. Stop from the menu bar when you're done.")
+        } else {
+            notify("Recording \(appName) call",
+                   appOnly ? "Capturing \(appName) audio + your mic." : "Capturing all system audio + your mic.")
+        }
         updateUI()
     }
 
@@ -1012,7 +1067,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             notify("Recording stopped",
                    "Transcribing what was recorded. Auto-start resumes after this call ends.")
         } else {
-            notify("\(session.appName) call ended", "Transcribing and summarizing locally…")
+            notify(session.kind == "call" ? "\(session.appName) call ended" : "\(session.appName) stopped",
+                   "Transcribing and summarizing locally…")
         }
         updateUI()
     }
@@ -1087,12 +1143,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         startRecording(app: inUse?.app, automatic: inUse != nil)
     }
 
+    @objc func recordRoom() {
+        startRecording(app: nil, automatic: false, kind: "room")
+    }
+
+    @objc func recordMemo() {
+        startRecording(app: nil, automatic: false, kind: "memo")
+    }
+
     /// Stopping by hand during a call means "enough for this call": auto-start waits until
     /// the meeting app releases the mic. Start Recording Now still works in the meantime.
     @objc func manualStop() {
         // A recording the call started counts as "during the call" even if the app has
         // briefly let go of the mic (some apps do while you're muted).
-        let duringCall = micActiveSince != nil || current?.automatic == true
+        let duringCall = current?.kind == "call" && (micActiveSince != nil || current?.automatic == true)
         if duringCall { skipCurrentCall = true }
         stopRecording(reason: duringCall ? "stopped from menu; not restarting until this call ends" : "stopped from menu")
     }
@@ -1148,16 +1212,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             log("Meeting title: \(session.meetingTitle ?? "-") (\(session.appName) windows: \(titles))")
             writeOptions(session)
             updateUI()
+            showBriefIfAny(session)
+        }
+    }
+
+    /// The first time a call's title is known: a notification with what happened last time
+    /// in a meeting of that name (the live page shows it all).
+    func showBriefIfAny(_ session: Session) {
+        guard config.briefAtCallStart, !session.briefChecked, let title = session.meetingTitle else { return }
+        session.briefChecked = true
+        Brief.load(expand(config.ownscribePath), title: title, before: session.started) { [weak self] brief in
+            guard let self, let brief, self.current === session else { return }
+            log("Brief for \(title): last time \(brief.last.started)")
+            self.notify("Before \(title)", brief.oneLine, openLive: true)
         }
     }
 
     func registerHotKey() {
         hotKey = nil
-        guard config.bookmarkShortcut else { return }
-        hotKey = HotKey(keyCode: kVK_ANSI_B, modifiers: controlKey | optionKey) { [weak self] in
-            self?.bookmarkMoment()
+        askHotKey = nil
+        if config.bookmarkShortcut {
+            hotKey = HotKey(keyCode: kVK_ANSI_B, modifiers: controlKey | optionKey, id: 1) { [weak self] in
+                self?.bookmarkMoment()
+            }
+            if hotKey == nil { log("Couldn't register the \(bookmarkShortcutLabel) bookmark shortcut (another app may use it)") }
         }
-        if hotKey == nil { log("Couldn't register the \(bookmarkShortcutLabel) bookmark shortcut (another app may use it)") }
+        if config.quickAskShortcut {
+            askHotKey = HotKey(keyCode: kVK_ANSI_A, modifiers: controlKey | optionKey, id: 2) { [weak self] in
+                self?.openAsk()
+            }
+            if askHotKey == nil { log("Couldn't register the \(quickAskShortcutLabel) Ask shortcut (another app may use it)") }
+        }
     }
 
     @objc func bookmarkMoment() {
@@ -1198,6 +1283,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         }
         model.liveActive = current != nil
         model.liveTitle = current?.meetingTitle
+        model.liveStarted = current?.started
         libraryModel = model
         model.reload()
         let window = libraryWindow ?? {
@@ -1220,6 +1306,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     func openLiveInLibrary() {
         openLibrary()
         if current != nil { libraryModel?.selection = LibraryModel.liveID }
+    }
+
+    /// Opens the TeamsWatcher window on the weekly digest.
+    func openDigest() {
+        openLibrary()
+        libraryModel?.selection = LibraryModel.digestID
+    }
+
+    /// Friday from 4 pm: saves the week's digest (with highlights from the local model when
+    /// summaries are on) and sends a notification, once a week. Waits while a call is recorded.
+    func checkWeeklyDigest() {
+        guard config.weeklyDigest, current == nil, processing.isEmpty else { return }
+        let now = Date()
+        let calendar = Calendar.current
+        guard calendar.component(.weekday, from: now) == 6, calendar.component(.hour, from: now) >= 16 else { return }
+        let week = DigestModel.dayString(DigestModel.monday(of: now))
+        let defaults = UserDefaults.standard
+        guard defaults.string(forKey: "lastWeeklyDigest") != week else { return }
+        defaults.set(week, forKey: "lastWeeklyDigest")
+        var args = ["digest", "--week", week, "--save", "--json"]
+        if config.createSummary { args.insert("--highlights", at: 3) }
+        log("Writing the weekly digest for \(week)")
+        OwnscribeJSON.run(expand(config.ownscribePath), args) { [weak self] data in
+            guard let self else { return }
+            guard let digest = OwnscribeJSON.decode(Digest.self, data) else {
+                log("Couldn't write the weekly digest")
+                return
+            }
+            guard !digest.meetings.isEmpty else { return }
+            let count = digest.meetings.count
+            var parts = ["\(count) meeting\(count == 1 ? "" : "s")"]
+            if !digest.decisions.isEmpty { parts.append("\(digest.decisions.count) decisions") }
+            if !digest.actions_open.isEmpty { parts.append("\(digest.actions_open.count) open items") }
+            self.notify("Your week", parts.joined(separator: " · ") + ". Click to read the digest.", openDigest: true)
+        }
     }
 
     /// Refreshes the meetings window after a recording is processed.
@@ -1650,6 +1771,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         config.liveTranslateTo = model.liveTranslateTo
         config.liveListenAllCall = model.liveListenAllCall
         config.liveRecall = model.liveRecall
+        config.quickAskShortcut = model.quickAskShortcut
+        config.briefAtCallStart = model.briefAtCallStart
+        config.weeklyDigest = model.weeklyDigest
         if #available(macOS 26, *), let controller = liveCaptionsController as? LiveCaptionsController {
             if controller.model.language != model.liveLanguage { controller.model.language = model.liveLanguage }
             if controller.model.translateTo != model.liveTranslateTo { controller.model.translateTo = model.liveTranslateTo }
