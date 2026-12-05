@@ -75,7 +75,9 @@ def draft_update(config: Config, project: str, days: int = 7, as_json: bool = Fa
         return 0
     today = date.today()
     out.emit("status", message=f"Writing from {len(used)} meeting{'s' if len(used) != 1 else ''}…")
-    system = UPDATE_SYSTEM.format(me=config.speakers.me_label, today=f"{today:%A %Y-%m-%d}")
+    from ownscribe.draft import _with_vocabulary
+
+    system = _with_vocabulary(config, UPDATE_SYSTEM.format(me=config.speakers.me_label, today=f"{today:%A %Y-%m-%d}"))
     prompt = UPDATE_PROMPT.format(project=project, start=f"{today - timedelta(days=days):%b %d}",
                                   end=f"{today:%b %d}", notes=notes[:14000])
     answer = _answer(config, out, system, prompt, summarizer)

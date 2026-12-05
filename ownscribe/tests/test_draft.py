@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from datetime import date
 
+from ownscribe.config import Config
 from ownscribe.draft import draft, reply_passages
 from tests.test_meeting_qa import FakeModel, _config, _meeting
 
@@ -82,3 +83,37 @@ def test_cli_draft(tmp_path, monkeypatch):
     result = CliRunner().invoke(cli, ["draft", "--text-file", str(text), "--mode", "fix", "--json"])
     assert result.exit_code == 0, result.output
     assert called == {"text": "fix this", "mode": "fix", "note": "", "as_json": True}
+
+
+def test_vocabulary_reaches_prompts(monkeypatch):
+    from ownscribe.draft import _with_vocabulary
+    from ownscribe.summarization import vocabulary_terms
+
+    config = Config()
+    config.transcription.initial_prompt = "Acme Associates, ACWM; Robin Hale."
+    config.transcription.hotwords = "ACWM, Tela"
+    assert vocabulary_terms(config) == ["Acme Associates", "ACWM", "Robin Hale", "Tela"]
+    assert "ACWM, Robin Hale" in _with_vocabulary(config, "System")
+    assert _with_vocabulary(Config(), "System") == "System"
+
+
+def test_summarizer_uses_vocabulary():
+    from ownscribe.config import SummarizationConfig
+    from ownscribe.summarization.base import Summarizer
+
+    class Echo(Summarizer):
+        def _complete(self, system_prompt, user_prompt):
+            return system_prompt
+
+        def generate_title(self, summary_text):
+            return ""
+
+        def chat(self, *a, **k):
+            return ""
+
+        def is_available(self):
+            return True
+
+    model = Echo(SummarizationConfig())
+    model.vocabulary = ["Tela"]
+    assert model.summarize("hello").endswith("Spell them exactly like this: Tela.")

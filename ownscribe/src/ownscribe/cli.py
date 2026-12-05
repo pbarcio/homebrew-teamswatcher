@@ -429,7 +429,7 @@ def recall_cmd(ctx: click.Context, text_file: str, exclude: str | None, limit: i
 @cli.command("draft")
 @click.option("--text-file", required=True, type=click.Path(exists=True, dir_okay=False),
               help="The message to reply to, or the text to rewrite.")
-@click.option("--mode", type=click.Choice(["reply", "rewrite", "shorten", "fix"]), default="reply",
+@click.option("--mode", type=click.Choice(["reply", "rewrite", "shorten", "fix", "polish"]), default="reply",
               show_default=True, help="Reply from your meetings, or rewrite, shorten or fix the text.")
 @click.option("--note", default="", help="What you want to say (\"yes, but next week\").")
 @click.option("--json", "as_json", is_flag=True, help="Print JSON lines (status, token, answer, sources) for apps.")
@@ -452,6 +452,17 @@ def update_cmd(ctx: click.Context, project: str, days: int, as_json: bool) -> No
     from ownscribe.project_update import draft_update
 
     ctx.exit(draft_update(ctx.obj["config"], project, days=days, as_json=as_json))
+
+
+@cli.command("vocabulary")
+@click.pass_context
+def vocabulary_cmd(ctx: click.Context) -> None:
+    """Print the "Spell these correctly" words as a JSON list (for dictation and captions)."""
+    import json
+
+    from ownscribe.summarization import vocabulary_terms
+
+    click.echo(json.dumps(vocabulary_terms(ctx.obj["config"])))
 
 
 def _index(config):

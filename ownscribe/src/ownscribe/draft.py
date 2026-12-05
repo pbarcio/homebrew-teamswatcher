@@ -27,7 +27,7 @@ from ownscribe.meeting_qa import (
     build_passages as _build_passages,
 )
 
-MODES = ("reply", "rewrite", "shorten", "fix")
+MODES = ("reply", "rewrite", "shorten", "fix", "polish")
 
 # Long email threads: the newest message is at the top in Outlook, so keep the start.
 MAX_TEXT_CHARS = 6000
@@ -73,6 +73,9 @@ EDIT_TASKS = {
     "rewrite": "Rewrite this so it reads clearly and professionally, keeping about the same length.",
     "shorten": "Shorten this to about half its length, keeping every request, date and decision.",
     "fix": "Fix spelling, grammar and punctuation only. Change nothing else.",
+    "polish": "This was dictated. Turn it into clean written text: drop filler words (um, uh, like, you know), "
+              "false starts and repeated words, fix punctuation and capitals, and split it into sentences and "
+              "paragraphs. Keep the speaker's words, meaning and tone; don't add anything.",
 }
 
 EDIT_PROMPT = """{task}{note}
@@ -126,7 +129,7 @@ def draft(config: Config, text: str, mode: str = "reply", note: str = "", as_jso
     them = config.speakers.them_label or "Them"
 
     if mode != "reply":
-        system = EDIT_SYSTEM.format(me=me)
+        system = _with_vocabulary(config, EDIT_SYSTEM.format(me=me))
         prompt = EDIT_PROMPT.format(task=EDIT_TASKS[mode], note=_note_line(note, me), text=text)
         out.emit("status", message="Writing…")
         answer = _answer(config, out, system, prompt, summarizer)
@@ -140,7 +143,7 @@ def draft(config: Config, text: str, mode: str = "reply", note: str = "", as_jso
     budget = max(1500, min(6000, context - 3500))
     out.emit("status", message="Looking through your meetings…")
     passages = reply_passages(config, text, budget)
-    system = REPLY_SYSTEM.format(me=me, them=them, today=f"{date.today():%A %Y-%m-%d}")
+    system = _with_vocabulary(config, REPLY_SYSTEM.format(me=me, them=them, today=f"{date.today():%A %Y-%m-%d}"))
     note_line = _note_line(note, me)
     if passages:
         count = len({p.meeting.folder for p in passages})
@@ -165,3 +168,13 @@ def _unquote(text: str) -> str:
         if t.startswith(q) and t.endswith(end) and len(t) > len(q) + len(end):
             return t[len(q):-len(end)].strip()
     return t
+
+
+def _with_vocabulary(config: Config, system: str) -> str:
+    """Adds the "Spell these correctly" words, so names come out right."""
+    from ownscribe.summarization import vocabulary_terms
+
+    terms = vocabulary_terms(config)
+    if not terms:
+        return system
+    return f"{system}\nSpell these names and terms exactly like this: {', '.join(terms[:80])}."
