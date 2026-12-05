@@ -324,7 +324,7 @@ final class LibraryModel: ObservableObject {
     let digest = DigestModel()
     /// The calendar and Reminders (shared with the app).
     var eventKit = CalendarLink()
-    var calendarEnabled = true
+    var calendarEnabled = false
     var calendar: CalendarLink? { calendarEnabled ? eventKit : nil }
     /// The meeting whose speakers are being named, shown as a sheet over the window.
     @Published var speakersSheet: String?

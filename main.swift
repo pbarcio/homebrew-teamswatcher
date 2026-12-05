@@ -151,8 +151,11 @@ struct Config: Codable {
     var briefAtCallStart = true
     /// On Friday afternoon, save the week's digest and send a notification.
     var weeklyDigest = true
-    /// Read the Mac's calendar: meeting names, who's invited, the Today page.
-    var useCalendar = true
+    /// Read the Mac's Calendar app: meeting names, who's invited, the Today page. Off by default:
+    /// it needs full calendar access, and Outlook calendars only show there via Internet Accounts.
+    var useCalendar = false
+    /// Set once the calendar has been turned off by default, so turning it on afterwards sticks.
+    var calendarOffByDefault = true
     /// A couple of minutes before a meeting you've had before, show what happened last time.
     var meetingReminders = true
     var transcriptsDir = "~/ownscribe"
@@ -191,6 +194,8 @@ struct Config: Codable {
         if let v = try c.decodeIfPresent(Bool.self, forKey: .briefAtCallStart) { briefAtCallStart = v }
         if let v = try c.decodeIfPresent(Bool.self, forKey: .weeklyDigest) { weeklyDigest = v }
         if let v = try c.decodeIfPresent(Bool.self, forKey: .useCalendar) { useCalendar = v }
+        // The calendar used to be on by default: turn it off once for configs from then.
+        if try c.decodeIfPresent(Bool.self, forKey: .calendarOffByDefault) == nil { useCalendar = false }
         if let v = try c.decodeIfPresent(Bool.self, forKey: .meetingReminders) { meetingReminders = v }
         if let v = try c.decodeIfPresent(String.self, forKey: .transcriptsDir) { transcriptsDir = v }
         if let v = try c.decodeIfPresent(String.self, forKey: .logDir) { logDir = v }
