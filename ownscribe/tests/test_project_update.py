@@ -44,3 +44,20 @@ def test_no_meetings(tmp_path, monkeypatch, capsys):
     config = _config(tmp_path, monkeypatch)
     assert draft_update(config, "Nothing", as_json=True, summarizer=FakeModel("x")) == 0
     assert "No meetings" in capsys.readouterr().out
+
+
+def test_drop_empty_sections():
+    from ownscribe.project_update import drop_empty_sections
+
+    text = ("Subject: X\n\nHi,\n\n**What happened**\n*   Labels fixed.\n\n**Decisions**\n*   No explicit decisions "
+            "were made.\n\n**Next steps**\n*   Ana sends the plan by Friday.\n\nBest regards,")
+    out = drop_empty_sections(text)
+    assert "Decisions" not in out and "Labels fixed" in out and "Ana sends" in out and out.endswith("Best regards,")
+
+
+def test_drop_empty_sections_plain_headings_and_gaps():
+    from ownscribe.project_update import drop_empty_sections
+
+    text = "What happened\n- Labels fixed.\n\n**Decisions**\n\n*   None.\n\nOpen questions\n- No open questions.\n\nThanks"
+    out = drop_empty_sections(text)
+    assert "Decisions" not in out and "Open questions" not in out and "Labels fixed" in out and "Thanks" in out
