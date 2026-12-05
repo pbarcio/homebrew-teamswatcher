@@ -128,6 +128,8 @@ class SpeakersConfig:
     remember_voices: bool = False
     cluster_threshold: float = 0.7  # higher = fewer voices
     match_threshold: float = 0.5  # how close a voice must be to a remembered one
+    # Name a speaker when the conversation shows it more than once ("hey Mike…" and Mike answers).
+    auto_name: bool = True
 
     @property
     def me_label(self) -> str:

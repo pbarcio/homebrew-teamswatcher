@@ -10,6 +10,19 @@ import AppKit
 import Combine
 import SwiftUI
 
+/// A line that gives a speaker's name away: "hey Mike…" just before this voice answered.
+struct SpeakerClue: Identifiable {
+    let id = UUID()
+    let at: Double
+    let saidBy: String
+    let text: String
+    let kind: String  // "addressed" or "introduced"
+
+    var explanation: String {
+        kind == "introduced" ? "introduced themselves" : "\(saidBy) said this, then this voice answered"
+    }
+}
+
 struct SpeakerSample: Identifiable {
     let id = UUID()
     let start: Double
@@ -32,6 +45,11 @@ final class SpeakerEntry: ObservableObject, Identifiable {
     let suggestion: String?
     let suggestionSource: String?
     let hasVoiceprint: Bool
+    /// The lines that give the suggested (or automatic) name away.
+    let clues: [SpeakerClue]
+    let clueCount: Int
+    /// Named automatically because the conversation showed it more than once.
+    let autoNamed: Bool
     @Published var name: String
 
     init(_ object: [String: Any]) {
@@ -45,6 +63,12 @@ final class SpeakerEntry: ObservableObject, Identifiable {
         suggestion = object["suggestion"] as? String
         suggestionSource = object["suggestion_source"] as? String
         hasVoiceprint = object["embedding"] != nil
+        clues = (object["clues"] as? [[String: Any]] ?? []).map {
+            SpeakerClue(at: ($0["at"] as? NSNumber)?.doubleValue ?? 0, saidBy: $0["said_by"] as? String ?? "",
+                        text: $0["text"] as? String ?? "", kind: $0["kind"] as? String ?? "addressed")
+        }
+        clueCount = (object["clue_count"] as? NSNumber)?.intValue ?? clues.count
+        autoNamed = object["auto_named"] as? Bool ?? false
         name = named ? label : ""
     }
 
@@ -58,7 +82,9 @@ final class SpeakerEntry: ObservableObject, Identifiable {
         guard let suggestion else { return nil }
         switch suggestionSource {
         case "voice": return "Sounds like \(suggestion)"
-        case "conversation": return "Possibly \(suggestion), from the conversation"
+        case "conversation":
+            return clueCount > 1 ? "Probably \(suggestion): the conversation shows it \(clueCount) times"
+                : "Possibly \(suggestion), from the conversation"
         default: return "Possibly \(suggestion)"
         }
     }
@@ -108,6 +134,41 @@ final class SpeakersModel: ObservableObject {
         }
         remember = canRemember
         return true
+    }
+
+    /// Looks for names in the conversation (no model; a second or two), then reloads, so older
+    /// recordings get suggestions with the lines that show them.
+    func findClues() {
+        let folder = self.folder
+        guard !folder.isEmpty, speakers.contains(where: { !$0.named && $0.clues.isEmpty }) else { return }
+        OwnscribeJSON.run(ownscribePath, ["speakers", "clues", folder, "--json"]) { [weak self] data in
+            guard let self, data != nil, self.folder == folder, self.changes.isEmpty else { return }
+            self.load(folder: folder)
+        }
+    }
+
+    /// Unnamed voices with a suggested name.
+    var suggestions: [SpeakerEntry] { speakers.filter { !$0.named && $0.suggestion != nil } }
+
+    /// Fills in every suggested name and saves.
+    func acceptAll() {
+        for entry in suggestions where entry.name.isEmpty { entry.name = entry.suggestion ?? "" }
+        save()
+    }
+
+    /// Puts back a voice named automatically from the conversation.
+    func undo(_ entry: SpeakerEntry) {
+        let folder = self.folder
+        saving = true
+        OwnscribeJSON.run(ownscribePath, ["speakers", "clues", folder, "--undo", entry.label, "--json"]) {
+            [weak self] data in
+            guard let self else { return }
+            self.saving = false
+            self.load(folder: folder)
+            self.message = data == nil ? nil : "Put back as a voice to name."
+            if data == nil { self.error = "Couldn't put it back." }
+            self.onSaved?(folder)
+        }
     }
 
     var changes: [String] {
@@ -210,13 +271,23 @@ struct SpeakersView: View {
                             .font(.callout)
                             .foregroundColor(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
+                        if !model.suggestions.isEmpty {
+                            HStack {
+                                Text(model.suggestions.count == 1 ? "1 name suggested from the conversation."
+                                     : "\(model.suggestions.count) names suggested from the conversation.")
+                                    .font(.callout)
+                                Spacer()
+                                Button("Accept All") { model.acceptAll() }
+                                    .disabled(model.saving)
+                            }
+                        }
                     } header: {
                         Text(model.title).font(.headline)
                     }
                     ForEach(model.speakers) { entry in
                         SpeakerRow(entry: entry, attendees: model.attendees.filter { name in
                             !model.speakers.contains { $0 !== entry && $0.name == name }
-                        })
+                        }, undo: { model.undo(entry) })
                     }
                     Section {
                         if model.canRemember {
@@ -255,12 +326,14 @@ struct SpeakersView: View {
             .padding(12)
         }
         .frame(minWidth: 520, minHeight: 420)
+        .onAppear { model.findClues() }
     }
 }
 
 struct SpeakerRow: View {
     @ObservedObject var entry: SpeakerEntry
     var attendees: [String] = []
+    var undo: () -> Void = {}
 
     var body: some View {
         Section {
@@ -295,12 +368,36 @@ struct SpeakerRow: View {
             if let note = entry.suggestionNote, entry.name.isEmpty {
                 Text(note).font(.caption).foregroundColor(.secondary)
             }
+            if !entry.clues.isEmpty && (entry.autoNamed || !entry.named) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(entry.autoNamed ? "Why it's \(entry.label):" : "Why:")
+                        .font(.caption.bold()).foregroundColor(.secondary)
+                    ForEach(entry.clues) { clue in
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Text(clockString(clue.at)).font(.caption.monospacedDigit()).foregroundColor(.secondary)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text("“\(clue.text)”").font(.caption).textSelection(.enabled)
+                                Text(clue.explanation).font(.caption2).foregroundColor(.secondary)
+                            }
+                        }
+                    }
+                }
+                .padding(8)
+                .background(RoundedRectangle(cornerRadius: 6).fill(Color.accentColor.opacity(0.06)))
+            }
         } header: {
             HStack {
                 Text(entry.label).font(.headline)
                 Text(entry.spoke).foregroundColor(.secondary)
                 if entry.recognized {
                     Text("recognized by voice").font(.caption).foregroundColor(.green)
+                }
+                if entry.autoNamed {
+                    Text("named from the conversation").font(.caption).foregroundColor(.accentColor)
+                    Spacer()
+                    Button("Undo", action: undo)
+                        .controlSize(.small)
+                        .help("Put this voice back as unnamed, with \(entry.label) as a suggestion")
                 }
             }
         }
