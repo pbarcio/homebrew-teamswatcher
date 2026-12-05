@@ -66,6 +66,9 @@ def _dir_size(path: str) -> str:
     "--silence-timeout", default=None, type=click.IntRange(min=0),
     help="Seconds of silence before auto-stopping recording (0 to disable).",
 )
+@click.option("--kind", type=click.Choice(["call", "room", "memo"]), default=None,
+              help="call (default); room: an in-person meeting, voices told apart on the mic; "
+                   "memo: a voice memo, just you, summarized as notes and to-dos.")
 @click.pass_context
 def cli(
     ctx: click.Context,
@@ -83,6 +86,7 @@ def cli(
     keep_recording: bool | None,
     template: str | None,
     silence_timeout: int | None,
+    kind: str | None,
 ) -> None:
     """Fully local meeting transcription and summarization.
 
@@ -125,6 +129,8 @@ def cli(
         config.summarization.template = template
     if silence_timeout is not None:
         config.audio.silence_timeout = silence_timeout
+    if kind:
+        config.kind = kind
 
     ctx.obj["config"] = config
 
@@ -412,6 +418,87 @@ def recall_cmd(ctx: click.Context, text_file: str, exclude: str | None, limit: i
         click.echo("Nothing in earlier meetings matches yet.")
     for item in found:
         click.echo(f"{item['started'][:10]} · {item['title']}\n  {item['text']}\n")
+
+
+def _index(config):
+    from ownscribe.meetings_index import build_index
+
+    return build_index(config.output.resolved_dir, config.speakers.me_label, config.speakers.them_label)
+
+
+@cli.command("index")
+@click.option("--json", "as_json", is_flag=True, help="Print JSON (for apps).")
+@click.pass_context
+def index_cmd(ctx: click.Context, as_json: bool) -> None:
+    """Every meeting's decisions, open questions, chapters, action items and people (no model needed)."""
+    from ownscribe.meetings_index import to_json
+
+    entries = _index(ctx.obj["config"])
+    if as_json:
+        click.echo(json.dumps(to_json(entries)))
+        return
+    for e in entries:
+        extra = ", ".join(f"{n} {label}" for n, label in ((len(e.decisions), "decisions"),
+                                                         (len(e.questions), "open questions"),
+                                                         (len(e.actions), "action items")) if n)
+        click.echo(f"{e.started[:16].replace('T', ' ')} · {e.title}" + (f" ({extra})" if extra else ""))
+
+
+@cli.command("brief")
+@click.option("--title", required=True, help="The meeting's title.")
+@click.option("--before", default=None, help="Only meetings before this time (ISO, e.g. 2026-12-04T10:00).")
+@click.option("--json", "as_json", is_flag=True, help="Print JSON (for apps).")
+@click.pass_context
+def brief_cmd(ctx: click.Context, title: str, before: str | None, as_json: bool) -> None:
+    """What happened last time in a meeting with this title: decisions, open questions and
+    action items still open (no model needed)."""
+    from ownscribe.briefing import brief, brief_markdown
+
+    b = brief(_index(ctx.obj["config"]), title, before)
+    if as_json:
+        click.echo(json.dumps(b))
+    elif b is None:
+        click.echo(f"No earlier meetings called \"{title}\".")
+    else:
+        click.echo(brief_markdown(b), nl=False)
+
+
+@cli.command("digest")
+@click.option("--week", default=None, help="The week: 2026-W49, or any date in it. Default: this week.")
+@click.option("--highlights", is_flag=True, help="Add highlights written by the local model.")
+@click.option("--save", is_flag=True, help="Save it as Digests/<week>.md in the recordings folder.")
+@click.option("--json", "as_json", is_flag=True, help="Print JSON (for apps).")
+@click.pass_context
+def digest_cmd(ctx: click.Context, week: str | None, highlights: bool, save: bool, as_json: bool) -> None:
+    """A week of meetings: decisions, open questions, action items and who you met."""
+    from ownscribe.briefing import digest, digest_markdown, digest_path, week_of, write_highlights
+
+    config = ctx.obj["config"]
+    try:
+        monday = week_of(week)
+    except ValueError:
+        raise click.ClickException(f"Not a week or date: {week}") from None
+    d = digest(_index(config), monday)
+    if highlights and d["meetings"]:
+        from ownscribe.summarization import create_summarizer
+
+        summarizer = create_summarizer(config)
+        try:
+            d["highlights"] = write_highlights(summarizer, d)
+        except Exception as exc:  # highlights are a nicety; the digest stands without them
+            click.echo(f"Couldn't write highlights: {exc}", err=True)
+        finally:
+            summarizer.close()
+    text = digest_markdown(d)
+    if save:
+        path = digest_path(config.output.resolved_dir, d["week"])
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        d["path"] = str(path)
+    if as_json:
+        click.echo(json.dumps(d))
+    else:
+        click.echo(text, nl=False)
 
 
 @cli.command("cut")

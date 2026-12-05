@@ -212,6 +212,25 @@ def format_partials(partials: list[str]) -> str:
     )
 
 
+MEMO_SUMMARY_SYSTEM = "You turn someone's spoken voice memos into clear, short notes. You only use what they said."
+
+MEMO_SUMMARY_PROMPT = """Turn this voice memo into notes.
+
+Include these sections, leaving out any with nothing in them:
+## Summary
+One or two sentences: what the memo is about.
+
+## Key Points
+Bullet points of the ideas, facts and thoughts, in the speaker's words where possible.
+
+## To Do
+Bullet points of things the speaker said they need to do, with any dates mentioned.
+
+---
+
+Transcript:
+{transcript}"""
+
 TEMPLATES: dict[str, dict[str, str]] = {
     "meeting": {"system": MEETING_SUMMARY_SYSTEM, "prompt": MEETING_SUMMARY_PROMPT},
     "one-on-one": {"system": MEETING_SUMMARY_SYSTEM, "prompt": ONE_ON_ONE_SUMMARY_PROMPT},
@@ -220,6 +239,7 @@ TEMPLATES: dict[str, dict[str, str]] = {
     "project": {"system": MEETING_SUMMARY_SYSTEM, "prompt": PROJECT_SUMMARY_PROMPT},
     "lecture": {"system": LECTURE_SUMMARY_SYSTEM, "prompt": LECTURE_SUMMARY_PROMPT},
     "brief": {"system": BRIEF_SUMMARY_SYSTEM, "prompt": BRIEF_SUMMARY_PROMPT},
+    "memo": {"system": MEMO_SUMMARY_SYSTEM, "prompt": MEMO_SUMMARY_PROMPT},
 }
 
 
@@ -287,6 +307,7 @@ TEMPLATE_LABELS = {
     "project": "Project check-in",
     "lecture": "Lecture",
     "brief": "Brief bullets",
+    "memo": "Voice memo",
 }
 
 # Picked from the meeting's title when no template is set. First match wins; a user

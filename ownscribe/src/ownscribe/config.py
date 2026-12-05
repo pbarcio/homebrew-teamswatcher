@@ -230,6 +230,9 @@ class Config:
     speakers: SpeakersConfig = field(default_factory=SpeakersConfig)
     export: ExportConfig = field(default_factory=ExportConfig)
     templates: dict[str, TemplateConfig] = field(default_factory=dict)
+    # What's being recorded (set per recording with --kind, not in the file): "call", "room" (an
+    # in-person meeting: everyone is on the mic, told apart by voice) or "memo" (just you).
+    kind: str = "call"
 
     @classmethod
     def load(cls) -> Config:
