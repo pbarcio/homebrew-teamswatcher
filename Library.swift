@@ -615,29 +615,91 @@ final class LibraryModel: ObservableObject {
     }
 }
 
-final class AudioPlayback: ObservableObject {
+/// Where playback is, updated a few times a second. Kept apart from AudioPlayback so only
+/// the playback bar and the transcript redraw as it moves, not the whole meeting page.
+final class PlaybackClock: ObservableObject {
+    @Published var time: Double = 0
+    @Published var duration: Double = 0
+}
+
+final class AudioPlayback: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published var playing = false
     @Published var folder: URL?
+    /// 1, 1.25, 1.5 or 2.
+    @Published var rate: Float = 1 { didSet { player?.rate = rate } }
+    let clock = PlaybackClock()
     private var player: AVAudioPlayer?
+    private var ticker: Timer?
 
+    /// Opens *url* (if it isn't open already) without playing it.
+    @discardableResult
+    func load(_ url: URL) -> AVAudioPlayer? {
+        if player?.url != url {
+            stop()
+            player = try? AVAudioPlayer(contentsOf: url)
+            player?.enableRate = true
+            player?.rate = rate
+            player?.delegate = self
+            player?.prepareToPlay()
+            folder = url.deletingLastPathComponent()
+            clock.duration = player?.duration ?? 0
+            clock.time = 0
+        }
+        return player
+    }
+
+    /// Plays from a second before *seconds*, so the line starts cleanly.
     func play(_ url: URL, at seconds: Double) {
-        if player?.url != url { player = try? AVAudioPlayer(contentsOf: url) }
-        guard let player else { return }
-        player.currentTime = max(0, seconds - 1)
-        player.play()
-        playing = true
-        folder = url.deletingLastPathComponent()
+        guard let player = load(url) else { return }
+        player.currentTime = min(max(0, seconds - 1), player.duration)
+        resume()
     }
 
     func toggle() {
         guard let player else { return }
-        if player.isPlaying { player.pause() } else { player.play() }
-        playing = player.isPlaying
+        if player.isPlaying { pause() } else { resume() }
+    }
+
+    func seek(to seconds: Double) {
+        guard let player else { return }
+        player.currentTime = min(max(0, seconds), player.duration)
+        clock.time = player.currentTime
+    }
+
+    func skip(_ seconds: Double) { seek(to: (player?.currentTime ?? 0) + seconds) }
+
+    private func resume() {
+        guard let player else { return }
+        player.rate = rate
+        player.play()
+        playing = true
+        clock.time = player.currentTime
+        ticker?.invalidate()
+        ticker = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
+            guard let self, let player = self.player else { return }
+            self.clock.time = player.currentTime
+        }
+        RunLoop.main.add(ticker!, forMode: .common)
+    }
+
+    func pause() {
+        player?.pause()
+        playing = false
+        ticker?.invalidate()
+        ticker = nil
+        if let player { clock.time = player.currentTime }
     }
 
     func stop() {
         player?.stop()
         playing = false
+        ticker?.invalidate()
+        ticker = nil
+    }
+
+    func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        pause()
+        clock.time = player.duration
     }
 
     /// Lets go of the file, so it is read again next time (after its audio was changed).
@@ -645,6 +707,93 @@ final class AudioPlayback: ObservableObject {
         stop()
         player = nil
         folder = nil
+        clock.time = 0
+        clock.duration = 0
+    }
+}
+
+/// Under the meeting when its audio was kept: play/pause, back and forward 15 seconds, a
+/// slider to scrub through the call, where you are, and the speed.
+struct PlaybackBar: View {
+    @ObservedObject var audio: AudioPlayback
+    @ObservedObject var clock: PlaybackClock
+    let url: URL
+    @State private var dragging: Double?
+    @State private var fileDuration: Double = 0
+
+    private var isMine: Bool { audio.folder?.path == url.deletingLastPathComponent().path }
+    private var duration: Double { isMine && clock.duration > 0 ? clock.duration : fileDuration }
+    private var time: Double { dragging ?? (isMine ? clock.time : 0) }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Button { audio.load(url); audio.skip(-15) } label: { Image(systemName: "gobackward.15") }
+                .help("Back 15 seconds")
+            Button {
+                if isMine { audio.toggle() } else { audio.play(url, at: 1) }
+            } label: {
+                Image(systemName: isMine && audio.playing ? "pause.fill" : "play.fill")
+                    .frame(width: 18)
+            }
+            .help(isMine && audio.playing ? "Pause" : "Play")
+            Button { audio.load(url); audio.skip(15) } label: { Image(systemName: "goforward.15") }
+                .help("Forward 15 seconds")
+            Text(clockString(time)).monospacedDigit().foregroundColor(.secondary)
+                .frame(minWidth: 44, alignment: .trailing)
+            Slider(value: Binding(get: { time }, set: { dragging = $0 }),
+                   in: 0...max(duration, 1)) { editing in
+                guard !editing, let target = dragging else { return }
+                audio.load(url)
+                audio.seek(to: target)
+                dragging = nil
+            }
+            .accessibilityLabel("Position in the recording")
+            Text(clockString(duration)).monospacedDigit().foregroundColor(.secondary)
+                .frame(minWidth: 44, alignment: .leading)
+            Menu {
+                ForEach([Float(1), 1.25, 1.5, 2], id: \.self) { speed in
+                    Button { audio.rate = speed } label: {
+                        if audio.rate == speed { Label(speedLabel(speed), systemImage: "checkmark") }
+                        else { Text(speedLabel(speed)) }
+                    }
+                }
+            } label: {
+                Text(speedLabel(audio.rate)).monospacedDigit()
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .help("Playback speed")
+        }
+        .buttonStyle(.borderless)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(.bar)
+        .onAppear {
+            fileDuration = (try? AVAudioPlayer(contentsOf: url))?.duration ?? 0
+        }
+    }
+
+    private func speedLabel(_ speed: Float) -> String {
+        speed == 1 ? "1×" : String(format: "%g×", speed)
+    }
+}
+
+/// The transcript document with the line being played highlighted.
+struct PlayingTranscript: View {
+    @ObservedObject var clock: PlaybackClock
+    /// This meeting's recording is the one loaded, and whether it's playing.
+    let loaded: Bool
+    let playing: Bool
+    let text: NSAttributedString
+    let contentKey: String
+    var scrollRequest: (location: Int, id: UUID)?
+    var onLink: ((URL) -> Void)?
+    var selectionMenu: ((NSAttributedString) -> [NSMenuItem])?
+
+    var body: some View {
+        DocumentText(text: text, contentKey: contentKey, scrollRequest: scrollRequest, onLink: onLink,
+                     selectionMenu: selectionMenu, playhead: loaded && (playing || clock.time > 0) ? clock.time : nil,
+                     followPlayhead: playing)
     }
 }
 
@@ -969,6 +1118,10 @@ struct MeetingDetailView: View {
             case .followup: FollowUpView(model: model, meeting: meeting)
             case .ask: AskView(model: model.askModel(for: meeting))
             }
+            if let audioURL = MeetingFiles.audio(meeting.folder) {
+                Divider()
+                PlaybackBar(audio: audio, clock: audio.clock, url: audioURL)
+            }
         }
         .sheet(isPresented: Binding(get: { model.speakersSheet == meeting.id },
                                     set: { if !$0 { model.speakersSheet = nil } })) {
@@ -990,15 +1143,6 @@ struct MeetingDetailView: View {
 
     @ViewBuilder private var headerButtons: some View {
         HStack(spacing: 6) {
-            if let audioURL = MeetingFiles.audio(meeting.folder) {
-                let mine = audio.folder == meeting.folder
-                Button {
-                    if mine { audio.toggle() } else { audio.play(audioURL, at: 0) }
-                } label: {
-                    Image(systemName: mine && audio.playing ? "pause.fill" : "play.fill")
-                }
-                .help(mine && audio.playing ? "Pause" : "Play the recording")
-            }
             if meeting.hasSpeakers {
                 Button { model.speakersSheet = meeting.id } label: { Image(systemName: "person.2") }
                     .help("Name the speakers in this call")
@@ -1131,7 +1275,10 @@ struct MeetingDetailView: View {
                 } else if let notice {
                     banner(notice, action: nil)
                 }
-                DocumentText(text: text,
+                PlayingTranscript(clock: audio.clock,
+                             loaded: audio.folder?.path == meeting.folder.path,
+                             playing: audio.playing && audio.folder?.path == meeting.folder.path,
+                             text: text,
                              contentKey: "transcript|\(meeting.id)|\(turns.count)|\(chapters.count)|\(model.revision)|\(query)",
                              scrollRequest: scrollRequest(anchors),
                              onLink: { url in
@@ -1733,10 +1880,40 @@ struct DocumentText: NSViewRepresentable {
     var onLink: ((URL) -> Void)?
     /// Items put at the top of the right-click menu for the selected text.
     var selectionMenu: ((NSAttributedString) -> [NSMenuItem])?
+    /// Seconds into the recording: the transcript line said then is highlighted.
+    var playhead: Double? = nil
+    /// Scroll to keep the highlighted line on screen.
+    var followPlayhead = false
 
     final class Coordinator: NSObject, NSTextViewDelegate {
         var contentKey = ""
         var scrollID: UUID?
+        /// Each transcript line's start and its characters, in order.
+        var lines: [(start: Double, range: NSRange)] = []
+        var highlighted: NSRange?
+
+        func indexLines(_ storage: NSTextStorage) {
+            lines = []
+            highlighted = nil
+            storage.enumerateAttribute(.twStart, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
+                guard let start = value as? Double else { return }
+                if let last = lines.last, last.start == start, NSMaxRange(last.range) >= range.location - 2 {
+                    lines[lines.count - 1].range = NSUnionRange(last.range, range)
+                } else {
+                    lines.append((start, range))
+                }
+            }
+        }
+
+        /// The line playing at *time*: the last one that started by then.
+        func line(at time: Double) -> NSRange? {
+            var low = 0, high = lines.count - 1, found: Int?
+            while low <= high {
+                let mid = (low + high) / 2
+                if lines[mid].start <= time + 0.3 { found = mid; low = mid + 1 } else { high = mid - 1 }
+            }
+            return found.map { lines[$0].range }
+        }
         var onLink: ((URL) -> Void)?
         var selectionMenu: ((NSAttributedString) -> [NSMenuItem])?
 
@@ -1788,10 +1965,33 @@ struct DocumentText: NSViewRepresentable {
         guard let textView = scroll.documentView as? NSTextView else { return }
         context.coordinator.onLink = onLink
         context.coordinator.selectionMenu = selectionMenu
-        if context.coordinator.contentKey != contentKey {
-            context.coordinator.contentKey = contentKey
+        let coordinator = context.coordinator
+        if coordinator.contentKey != contentKey {
+            coordinator.contentKey = contentKey
             textView.textStorage?.setAttributedString(text)
             textView.scrollToBeginningOfDocument(nil)
+            if let storage = textView.textStorage { coordinator.indexLines(storage) }
+        }
+        let current = playhead.flatMap { coordinator.line(at: $0) }
+        if current != coordinator.highlighted, let layout = textView.layoutManager {
+            if let old = coordinator.highlighted, NSMaxRange(old) <= textView.string.utf16.count {
+                layout.removeTemporaryAttribute(.backgroundColor, forCharacterRange: old)
+            }
+            coordinator.highlighted = current
+            if let range = current {
+                layout.addTemporaryAttribute(.backgroundColor,
+                                             value: NSColor.controlAccentColor.withAlphaComponent(0.22),
+                                             forCharacterRange: range)
+                if followPlayhead {
+                    let glyphs = layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+                    let rect = layout.boundingRect(forGlyphRange: glyphs, in: textView.textContainer!)
+                        .offsetBy(dx: 0, dy: textView.textContainerInset.height)
+                    let visible = textView.visibleRect
+                    if !visible.insetBy(dx: 0, dy: 30).contains(rect) {
+                        textView.scroll(NSPoint(x: 0, y: max(0, rect.midY - visible.height / 3)))
+                    }
+                }
+            }
         }
         if let request = scrollRequest, request.id != context.coordinator.scrollID {
             context.coordinator.scrollID = request.id
