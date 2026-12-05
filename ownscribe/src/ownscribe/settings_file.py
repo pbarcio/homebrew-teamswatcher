@@ -30,6 +30,7 @@ EDITABLE: dict[str, type] = {
     "transcription.initial_prompt": str,
     "transcription.hotwords": str,
     "output.dir": str,
+    "output.skip_short_calls": bool,
     "export.notes": bool,
     "export.include_transcript": bool,
     "export.copy_to": str,

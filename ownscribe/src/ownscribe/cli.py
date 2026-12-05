@@ -571,10 +571,12 @@ def project_cmd(folder: str, name: str | None, no_project: bool, auto: bool) -> 
 @click.option("--summaries/--no-summaries", default=True, help="Write missing summaries.")
 @click.option("--actions/--no-actions", "with_actions", default=True, help="List missing action items.")
 @click.option("--chapters/--no-chapters", default=True, help="Find missing chapters.")
+@click.option("--topics/--no-topics", default=True,
+              help='Add the topic to titles many meetings share ("Teams NRC · Label printing fix").')
 @click.option("--plan", "plan_only", is_flag=True, help="Only say what's missing; change nothing.")
 @click.option("--json", "as_json", is_flag=True, help="Print one JSON object per line (for apps).")
 @click.pass_context
-def backfill_cmd(ctx: click.Context, summaries: bool, with_actions: bool, chapters: bool,
+def backfill_cmd(ctx: click.Context, summaries: bool, with_actions: bool, chapters: bool, topics: bool,
                  plan_only: bool, as_json: bool) -> None:
     """Catch older recordings up: missing summaries, action items and chapters (newest first,
     with the local summary model). Stop any time; running it again carries on."""
@@ -584,9 +586,10 @@ def backfill_cmd(ctx: click.Context, summaries: bool, with_actions: bool, chapte
     from ownscribe.summarization import model_is_cached
 
     config = ctx.obj["config"]
-    steps = tuple(s for s, on in (("summary", summaries), ("actions", with_actions), ("chapters", chapters)) if on)
+    steps = tuple(s for s, on in (("summary", summaries), ("actions", with_actions), ("chapters", chapters),
+                                  ("topic", topics)) if on)
     jobs = plan(config, steps)
-    counts = {step: sum(step in j.steps for j in jobs) for step in ("summary", "actions", "chapters")}
+    counts = {step: sum(step in j.steps for j in jobs) for step in ("summary", "actions", "chapters", "topic")}
 
     def emit(event: dict) -> None:
         if as_json:
@@ -600,7 +603,7 @@ def backfill_cmd(ctx: click.Context, summaries: bool, with_actions: bool, chapte
     emit({"event": "plan", "meetings": len(jobs), "steps": sum(len(j.steps) for j in jobs), **counts})
     if not as_json:
         click.echo(f"{len(jobs)} meeting(s): {counts['summary']} summaries, {counts['actions']} action item "
-                   f"lists, {counts['chapters']} chapter lists to write.")
+                   f"lists, {counts['chapters']} chapter lists, {counts['topic']} titles to write.")
     if plan_only or not jobs:
         return
     if config.summarization.backend == "local" and not model_is_cached(config.summarization.model):
@@ -623,6 +626,29 @@ def rename_cmd(ctx: click.Context, folder: str, title: str) -> None:
         click.echo(rename_recording(Path(folder), title, ctx.obj["config"]))
     except (ValueError, OSError) as exc:
         raise click.ClickException(str(exc)) from exc
+
+
+@cli.command("merge")
+@click.argument("first", type=click.Path(exists=True, file_okay=False))
+@click.argument("second", type=click.Path(exists=True, file_okay=False))
+@click.option("--summarize", "then_summarize", is_flag=True, help="Write the summary again for the whole call.")
+@click.pass_context
+def merge_cmd(ctx: click.Context, first: str, second: str, then_summarize: bool) -> None:
+    """Join a call recorded in two pieces into one recording (the second goes to the Trash)."""
+    from ownscribe.merge import merge_recordings
+
+    try:
+        folder = merge_recordings(Path(first), Path(second))
+    except ValueError as exc:
+        raise click.ClickException(str(exc)) from None
+    click.echo(f"Merged into {folder}")
+    if then_summarize:
+        from ownscribe.output.naming import find_transcript
+        from ownscribe.pipeline import run_summarize
+
+        transcript = find_transcript(folder, ("md",))
+        if transcript is not None:
+            run_summarize(ctx.obj["config"], str(transcript), keep_title=True)
 
 
 @cli.command("cut")

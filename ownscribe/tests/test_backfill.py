@@ -98,4 +98,37 @@ def test_cli_plan_json(tmp_path, monkeypatch):
     result = CliRunner().invoke(cli, ["backfill", "--plan", "--json"])
     assert result.exit_code == 0, result.output
     first = json.loads(result.output.splitlines()[0])
-    assert first == {"event": "plan", "meetings": 1, "steps": 2, "summary": 0, "actions": 1, "chapters": 1}
+    assert first == {"event": "plan", "meetings": 1, "steps": 2, "summary": 0, "actions": 1, "chapters": 1,
+                     "topic": 0}
+
+
+def test_topic_added_to_repeated_titles(tmp_path, monkeypatch):
+    from ownscribe import backfill
+    from ownscribe.config import Config
+
+    config = Config()
+    config.output.dir = str(tmp_path)
+    month = tmp_path / "2026" / "2026-12 December"
+    month.mkdir(parents=True)
+    for day in ("01 Tue", "02 Wed", "03 Thu"):
+        folder = month / f"2026-12-{day} 10.00 – Teams NRC"
+        folder.mkdir()
+        (folder / "Transcript.md").write_text("# Transcript\n\n**Me** [00:00]\nHello.\n")
+        (folder / "Summary.md").write_text("## Summary\nThe label printer fix.\n")
+        (folder / "actions.json").write_text('{"items": []}')
+        (folder / "chapters.json").write_text('{"chapters": []}')
+    jobs = backfill.plan(config)
+    assert len(jobs) == 3 and all(j.steps == ["topic"] for j in jobs)
+
+    class Model:
+        def generate_title(self, text):
+            return "Label printing fix"
+
+        def close(self):
+            pass
+
+    done, failed = backfill.run(config, jobs[:1], lambda e: None, summarizer=Model())
+    assert (done, failed) == (1, 0)
+    names = sorted(p.name for p in month.iterdir())
+    assert "2026-12-03 Thu 10.00 – Teams NRC · Label printing fix" in names
+    assert backfill.plan(config)[0].title == "Teams NRC"  # the others still to do
