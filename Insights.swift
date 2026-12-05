@@ -194,7 +194,7 @@ struct MeetingLink: View {
     }
 }
 
-private struct PageHeader<Trailing: View>: View {
+struct PageHeader<Trailing: View>: View {
     let title: String
     let subtitle: String
     @ViewBuilder var trailing: Trailing
@@ -212,7 +212,7 @@ private struct PageHeader<Trailing: View>: View {
     }
 }
 
-private struct EmptyNote: View {
+struct EmptyNote: View {
     let title: String
     let detail: String
 
