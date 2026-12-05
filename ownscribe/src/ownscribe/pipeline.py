@@ -248,6 +248,17 @@ def _generate_title_slug(summary: str, summarizer) -> str:
 
 def _transcribe(config: Config, transcriber, audio_path: Path):
     """Transcribe, labelling you vs. the other side when per-source tracks exist."""
+    if config.kind in ("room", "memo"):
+        from ownscribe.transcription.channels import label, split_track_paths
+
+        # Only the mic matters (the system audio is whatever else the Mac played). In a room
+        # everyone is on it, some far from the mic, so nothing quiet is dropped: it's all labelled
+        # as the others for now, and the voices are told apart after (you're one of them).
+        mic, _ = split_track_paths(audio_path)
+        result = transcriber.transcribe(mic if mic.exists() else audio_path)
+        who = config.speakers.them_label if config.kind == "room" else config.speakers.me_label
+        result.segments = label(result.segments, who)
+        return result
     if config.speakers.mode == "channels":
         from ownscribe.transcription.channels import transcribe_tracks
 
@@ -283,11 +294,17 @@ def _split_voices(config: Config, result, audio_path: Path) -> list:
     Returns the SpeakerInfo list for speakers.json (empty when there's nothing to split,
     or the speaker models aren't available). Never fails the run.
     """
-    if config.speakers.mode != "channels" or not config.speakers.split_them:
+    if config.kind == "memo" or not config.speakers.split_them:
         return []
     from ownscribe.transcription.channels import split_track_paths
 
-    them_track = split_track_paths(audio_path)[1]
+    if config.kind == "room":  # everyone is on the mic
+        them_track = split_track_paths(audio_path)[0]
+        them_track = them_track if them_track.exists() else audio_path
+    elif config.speakers.mode != "channels":
+        return []
+    else:
+        them_track = split_track_paths(audio_path)[1]
     them_label = config.speakers.them_label
     if not them_track.exists() or not any(seg.speaker == them_label for seg in result.segments):
         return []
@@ -386,7 +403,7 @@ def _extract_actions(
     downloaded, and with a *summary*, drafts the follow-up email (Follow-up.md) in the same
     session, then the chapters (chapters.json). Never downloads the model for this and never
     fails the run. Returns the count."""
-    want_followup = bool(config.export.followup_email and summary and summary.strip())
+    want_followup = bool(config.export.followup_email and summary and summary.strip() and config.kind != "memo")
     if not config.export.action_items and not want_followup and not config.export.chapters:
         return 0
     from ownscribe.summarization import model_is_cached
@@ -910,6 +927,10 @@ def run_summarize(config: Config, transcript_file: str, keep_title: bool = False
     parsed = parse_folder_name(transcript_path.parent.name)
     folder_title = (parsed.title if parsed else "") or ""
     template = pick_template(folder_title, config.summarization.template, config.templates)
+    from ownscribe.meeting_info import read_info
+
+    if read_info(transcript_path.parent).get("kind") == "memo":
+        template = "memo"
 
     try:
         summarizer = create_summarizer(config)
@@ -1107,7 +1128,8 @@ def _do_transcribe_and_summarize(
                         from ownscribe.meeting_info import update_info
                         from ownscribe.summarization.prompts import pick_template
 
-                        template = pick_template(meeting_title, config.summarization.template, config.templates)
+                        template = "memo" if config.kind == "memo" else pick_template(
+                            meeting_title, config.summarization.template, config.templates)
                         summary = summarizer.summarize(summary_input, template=template)
                         update_info(out_dir, template=template)
                         _, summary_str = _format_output(config, result, summary)
@@ -1174,6 +1196,11 @@ def _do_transcribe_and_summarize(
         title = meeting_title or title or _default_title()
         if not no_speech:
             _extract_actions(config, result, out_dir, summary=summary, title=title, speakers=speakers)
+    if config.kind != "call":
+        from ownscribe.meeting_info import update_info
+
+        with contextlib.suppress(OSError):
+            update_info(out_dir, kind=config.kind)
     speakers_path = None
     if speakers:
         from ownscribe.speakers.assign import write_record
