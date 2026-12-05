@@ -586,6 +586,8 @@ final class Session {
     /// The calendar event going on when recording started.
     var calendarTitle: String?
     var attendees: [String] = []
+    /// Discard This Call: ownscribe deletes the recording instead of transcribing it.
+    var discard = false
 
     /// The meeting's name from its window, or else from the calendar.
     var meetingTitle: String? {
@@ -607,6 +609,7 @@ final class Session {
 
     func writeOptions(saveRecording: Bool, createSummary: Bool) {
         var options: [String: Any] = ["keep_recording": saveRecording, "summarize": createSummary]
+        if discard { options["discard"] = true }
         if let title = meetingTitle { options["title"] = title }
         if !attendees.isEmpty { options["attendees"] = attendees }
         if !bookmarks.isEmpty { options["bookmarks"] = bookmarks.map { $0.timeIntervalSince1970 } }
@@ -628,24 +631,63 @@ final class Session {
 
 // MARK: - App
 
-final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
+/// The top of the menu: a coloured dot with what TeamsWatcher is doing, and a detail line.
+final class MenuHeaderModel: ObservableObject {
+    @Published var dot: Color = .green
+    @Published var title = "Starting…"
+    @Published var detail = ""
+}
+
+struct MenuHeaderView: View {
+    @ObservedObject var model: MenuHeaderModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 7) {
+                Circle().fill(model.dot).frame(width: 8, height: 8)
+                Text(model.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+            }
+            if !model.detail.isEmpty {
+                Text(model.detail).font(.system(size: 12)).foregroundColor(.secondary).lineLimit(1)
+                    .padding(.leading, 15)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 5)
+        .frame(width: 300, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate, NSMenuDelegate {
     var config = Config()
     var statusItem: NSStatusItem!
     var timer: Timer?
 
-    let statusLine = NSMenuItem(title: "Starting…", action: nil, keyEquivalent: "")
+    /// The two lines at the top of the menu: what TeamsWatcher is doing, and a detail.
+    let menuHeader = MenuHeaderModel()
+    var headerItem: NSMenuItem!
+    var libraryItem: NSMenuItem!
     var startItem: NSMenuItem!
     var roomItem: NSMenuItem!
     var memoItem: NSMenuItem!
     var stopItem: NSMenuItem!
-    var skipItem: NSMenuItem!
+    var discardItem: NSMenuItem!
     var pauseItem: NSMenuItem!
+    var resumeItem: NSMenuItem!
+    var pauseCallItem: NSMenuItem!
+    var idleSeparator: NSMenuItem!
+    var callSeparator: NSMenuItem!
     var saveRecordingItem: NSMenuItem!
     var createSummaryItem: NSMenuItem!
-    var latestNotesItem: NSMenuItem!
-    var updateItem: NSMenuItem!
-    var tidyItem: NSMenuItem!
     var bookmarkItem: NSMenuItem!
+    /// Auto-start comes back on by itself then (nil = until turned back on).
+    var pausedUntil: Date?
+    /// Updates the menu bar's call timer every second.
+    var clockTimer: Timer?
+    /// For the menu: voices to name and open action items across all meetings, and the last call.
+    var reviewCounts = (voices: 0, actions: 0)
+    var lastCall: MeetingItem?
     var hotKey: HotKey?
     var askHotKey: HotKey?
     var lastDigestCheck = Date.distantPast
@@ -664,12 +706,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     var askModel: AskModel?
     var speakersWindow: NSWindow?
     var speakersModel: SpeakersModel?
-    var namePeopleItem: NSMenuItem!
     /// The latest recording whose speakers can be named.
     var latestSpeakersFolder: String?
     var settingsWindow: NSWindow?
     var settingsModel: SettingsModel?
     var checkingForUpdates = false
+    var lastUpdateCheck = UserDefaults.standard.object(forKey: "lastUpdateCheck") as? Date ?? Date()
 
     var current: Session?
     var processing: [Session] = []
@@ -679,7 +721,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     var activeApp: MeetingApp?
     var micActiveSince: Date?
     var micLastSeen: Date?
-    var latestNotesPath: String?
     var clickableNotifications = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -772,7 +813,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 self.libraryModel?.selection = LibraryModel.todayID
             }
         } else if let folder = info["speakers"] as? String {
-            DispatchQueue.main.async { self.openSpeakers(folder: folder) }
+            DispatchQueue.main.async {
+                self.openLibrary()
+                self.libraryModel?.reload { [weak self] in self?.libraryModel?.nameSpeakers(meetingID: folder) }
+            }
         } else if let path = info["path"] as? String {
             let reveal = info["reveal"] as? Bool ?? false
             DispatchQueue.main.async { openOrReveal(path, reveal: reveal) }
@@ -782,83 +826,183 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     // MARK: Menu
 
+    /// The menu, as in the redesign: waiting for a call it has 7 commands; during a call the
+    /// call's own controls replace Start and Pause. Everything else is in the window or Settings.
     func buildMenu() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        statusItem.button?.imagePosition = .imageTrailing
+        statusItem.button?.font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
         let menu = NSMenu()
         menu.autoenablesItems = false
+        menu.delegate = self
 
-        statusLine.isEnabled = false
-        menu.addItem(statusLine)
+        headerItem = NSMenuItem()
+        let header = NSHostingView(rootView: MenuHeaderView(model: menuHeader))
+        header.frame = NSRect(x: 0, y: 0, width: 300, height: 44)
+        headerItem.view = header
+        menu.addItem(headerItem)
         menu.addItem(.separator())
 
-        startItem = item("Start Recording Now", #selector(manualStart))
-        stopItem = item("Stop Recording", #selector(manualStop))
-        skipItem = item("Skip This Call", #selector(skipCall))
-        pauseItem = item("Pause Auto-Start", #selector(togglePause))
+        // During a call.
+        liveCaptionsItem = item("Live Captions", #selector(toggleLiveCaptions))
+        liveCaptionsItem.keyEquivalent = "l"
+        liveCaptionsItem.keyEquivalentModifierMask = [.command, .option]
+        liveCaptionsItem.toolTip = "Captions, notes and questions about the call, on this Mac. "
+            + "Option-click to open the call in the TeamsWatcher window."
         bookmarkItem = item("Bookmark This Moment", #selector(bookmarkMoment))
         bookmarkItem.keyEquivalent = "b"
         bookmarkItem.keyEquivalentModifierMask = [.control, .option]
         bookmarkItem.toolTip = "Mark this moment of the call as important (\(bookmarkShortcutLabel) works in any app)."
-        liveCaptionsItem = item("Live Captions", #selector(toggleLiveCaptions))
-        liveCaptionsItem.toolTip = "Open the call in TeamsWatcher: captions as they're said, notes and questions "
-            + "(on this Mac). Option-click for the small caption strip."
-        if #unavailable(macOS 26) { liveCaptionsItem.isHidden = true }
-        roomItem = item("Record In-Person Meeting", #selector(recordRoom))
-        roomItem.toolTip = "Record a meeting in the room with you on the Mac's mic. Voices are told apart after."
-        memoItem = item("Record Voice Memo", #selector(recordMemo))
-        memoItem.toolTip = "Talk through an idea or a to-do list; it's written up as notes and to-dos."
-        [startItem, roomItem, memoItem, stopItem, bookmarkItem, liveCaptionsItem, skipItem, pauseItem]
-            .forEach { menu.addItem($0) }
+        stopItem = item("Stop and Transcribe", #selector(manualStop))
+        discardItem = item("Discard This Call…", #selector(discardCall))
+        discardItem.toolTip = "Stop recording and delete it. Nothing is transcribed or saved."
+        callSeparator = .separator()
+        [liveCaptionsItem, bookmarkItem, stopItem, discardItem, callSeparator].forEach { menu.addItem($0) }
 
-        menu.addItem(.separator())
-        saveRecordingItem = item("Save Recording", #selector(toggleSaveRecording))
-        createSummaryItem = item("Create Summary", #selector(toggleCreateSummary))
-        saveRecordingItem.toolTip = "Keep the audio files after transcription."
-        createSummaryItem.toolTip = "After each call, write the summary, action items, chapters and follow-up email "
-            + "with the local model. Choose which in Settings."
-        menu.addItem(saveRecordingItem)
-        menu.addItem(createSummaryItem)
-
-        menu.addItem(.separator())
-        let libraryItem = item("Open TeamsWatcher", #selector(openLibrary))
+        libraryItem = item("Open TeamsWatcher", #selector(openLibrary))
         libraryItem.keyEquivalent = "o"
         libraryItem.toolTip = "All your meetings: summaries, transcripts, action items, speakers and questions."
         menu.addItem(libraryItem)
-        let askItem = item("Ask My Meetings…", #selector(openAsk))
-        askItem.keyEquivalent = "a"
-        askItem.keyEquivalentModifierMask = [.control, .option]
-        askItem.toolTip = "Ask questions across your transcripts, answered by the local model "
-            + "(\(quickAskShortcutLabel) works in any app)."
-        menu.addItem(askItem)
-        let importItem = item("Import Recording…", #selector(importRecording))
-        importItem.toolTip = "Transcribe and summarize an audio or video file, such as a Zoom recording or a phone memo."
-        menu.addItem(importItem)
-        latestNotesItem = item("Open Latest Notes", #selector(openLatestNotes))
-        menu.addItem(latestNotesItem)
-        namePeopleItem = item("Name Speakers…", #selector(openSpeakersForLatest))
-        namePeopleItem.toolTip = "Put names on the voices in the latest call (or pick another recording)."
-        menu.addItem(namePeopleItem)
-        menu.addItem(item("Open Transcripts Folder", #selector(openTranscripts)))
-        tidyItem = item("Tidy Transcripts Folder…", #selector(tidyTranscripts))
-        tidyItem.toolTip = "Moves older recordings into year and month folders and renames them and their files."
-        menu.addItem(tidyItem)
-        menu.addItem(item("Open Logs", #selector(openLogs)))
-        menu.addItem(item("Log Audio Processes (Debug)", #selector(dumpAudioProcesses)))
+        menu.addItem(.separator())
+
+        // Waiting for a call.
+        startItem = item("Start Recording", #selector(manualStart))
+        startItem.keyEquivalent = "r"
+        roomItem = item("Start In-Person Meeting", #selector(recordRoom))
+        roomItem.keyEquivalent = "r"
+        roomItem.keyEquivalentModifierMask = [.command, .shift]
+        roomItem.toolTip = "Record a meeting in the room with you on the Mac's mic. Voices are told apart after."
+        memoItem = item("Record Voice Memo", #selector(recordMemo))
+        memoItem.keyEquivalent = "r"
+        memoItem.keyEquivalentModifierMask = [.command, .option]
+        memoItem.toolTip = "Talk through an idea or a to-do list; it's written up as notes and to-dos."
+        pauseItem = NSMenuItem(title: "Pause Auto-Start", action: nil, keyEquivalent: "")
+        let pauseMenu = NSMenu()
+        pauseMenu.autoenablesItems = false
+        resumeItem = item("Resume Auto-Start", #selector(resumeAutoStart))
+        pauseCallItem = item("Until This Call Ends", #selector(skipCall))
+        pauseMenu.addItem(resumeItem)
+        pauseMenu.addItem(pauseCallItem)
+        let hour = item("For 1 Hour", #selector(pauseForPeriod(_:)))
+        hour.tag = 1
+        let tomorrow = item("Until Tomorrow", #selector(pauseForPeriod(_:)))
+        tomorrow.tag = 2
+        let always = item("Until I Turn It Back On", #selector(pauseForPeriod(_:)))
+        always.tag = 3
+        [hour, tomorrow, always].forEach { pauseMenu.addItem($0) }
+        pauseItem.submenu = pauseMenu
+        idleSeparator = .separator()
+        [startItem, roomItem, memoItem, pauseItem, idleSeparator].forEach { menu.addItem($0) }
+
+        createSummaryItem = item("Create Summary", #selector(toggleCreateSummary))
+        createSummaryItem.toolTip = "After each call, write the summary, action items, chapters and follow-up email "
+            + "with the local model. Choose which in Settings."
+        saveRecordingItem = item("Keep Audio", #selector(toggleSaveRecording))
+        saveRecordingItem.toolTip = "Keep the audio after transcription. Otherwise it's deleted once transcribed."
+        menu.addItem(createSummaryItem)
+        menu.addItem(saveRecordingItem)
+        menu.addItem(.separator())
+
         let settingsItem = item("Settings…", #selector(openSettings))
         settingsItem.keyEquivalent = ","
         menu.addItem(settingsItem)
-        menu.addItem(.separator())
-        updateItem = item("Check for Updates…", #selector(checkForUpdates))
-        menu.addItem(updateItem)
-        menu.addItem(item("Quit TeamsWatcher", #selector(quit)))
+        let quitItem = item("Quit", #selector(quit))
+        quitItem.keyEquivalent = "q"
+        menu.addItem(quitItem)
 
         statusItem.menu = menu
+        clockTimer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.updateClock() }
+        RunLoop.main.add(clockTimer!, forMode: .common)
+        refreshReviewCounts()
     }
 
     func item(_ title: String, _ action: Selector) -> NSMenuItem {
         let menuItem = NSMenuItem(title: title, action: action, keyEquivalent: "")
         menuItem.target = self
         return menuItem
+    }
+
+    /// "12:34" since the recording started.
+    func elapsed(_ session: Session) -> String {
+        let total = Int(Date().timeIntervalSince(session.started))
+        let (h, m, s) = (total / 3600, (total % 3600) / 60, total % 60)
+        return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%02d:%02d", m, s)
+    }
+
+    /// The timer beside the menu bar icon, and the header while the menu is open.
+    func updateClock() {
+        guard let button = statusItem?.button else { return }
+        if let session = current {
+            let time = elapsed(session)
+            if button.title != time { button.title = time }
+            updateHeader()
+        } else if !button.title.isEmpty {
+            button.title = ""
+        }
+    }
+
+    /// "Teams, Zoom and Webex"
+    func watchedAppsList() -> String {
+        let names = config.meetingApps.filter { $0.enabled }.map { $0.name }
+        guard names.count > 1 else { return names.first ?? "no apps" }
+        return names.dropLast().joined(separator: ", ") + " and " + names.last!
+    }
+
+    func updateHeader() {
+        if let s = current {
+            menuHeader.dot = .red
+            menuHeader.title = "Recording · \(elapsed(s))"
+            if s.kind == "call" {
+                menuHeader.detail = [s.meetingTitle, s.appName].compactMap { $0 }.joined(separator: " · ")
+            } else {
+                menuHeader.detail = s.appName
+            }
+        } else if let s = processing.last {
+            menuHeader.dot = .orange
+            menuHeader.title = "Transcribing \(s.meetingTitle ?? s.appName.lowercased())…"
+            menuHeader.detail = processing.count > 1 ? "\(processing.count) recordings in the queue" : "On this Mac"
+        } else if paused {
+            menuHeader.dot = .gray
+            menuHeader.title = "Auto-start paused"
+            if let until = pausedUntil {
+                let day = Calendar.current.isDateInToday(until) ? "" : "tomorrow "
+                menuHeader.detail = "Back on \(day)at \(clockFormatter.string(from: until))"
+            } else {
+                menuHeader.detail = "Until you turn it back on"
+            }
+        } else if skipCurrentCall {
+            menuHeader.dot = .gray
+            menuHeader.title = "Paused until this call ends"
+            menuHeader.detail = activeApp?.name ?? ""
+        } else {
+            menuHeader.dot = .green
+            menuHeader.title = "Watching \(watchedAppsList())"
+            if let last = lastCall {
+                let time = String(format: "%02d.%02d", Calendar.current.component(.hour, from: last.started),
+                                  Calendar.current.component(.minute, from: last.started))
+                let day = Calendar.current.isDateInToday(last.started) ? ""
+                    : DateFormatter.localizedString(from: last.started, dateStyle: .short, timeStyle: .none) + " "
+                menuHeader.detail = "Last call: \(last.title), \(day)\(time)"
+            } else {
+                menuHeader.detail = ""
+            }
+        }
+    }
+
+    /// Recounts voices to name and open action items, for the line under Open TeamsWatcher.
+    func refreshReviewCounts() {
+        let root = URL(fileURLWithPath: expand(config.transcriptsDir))
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let meetings = LibraryModel.scan(root)
+            let voices = meetings.reduce(0) { $0 + $1.unnamed }
+            let actions = meetings.reduce(0) { $0 + $1.openActions }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.reviewCounts = (voices, actions)
+                self.lastCall = meetings.first
+                self.updateUI()
+            }
+        }
     }
 
     func updateUI() {
@@ -880,43 +1024,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         }
         button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "TeamsWatcher")
         button.contentTintColor = tint
+        updateClock()
+        updateHeader()
+        button.toolTip = "TeamsWatcher: " + [menuHeader.title, menuHeader.detail].filter { !$0.isEmpty }
+            .joined(separator: " · ")
 
-        var lines: [String] = []
-        if let s = current, s.kind != "call" {
-            lines.append("Recording \(s.appName.lowercased()) since \(clockFormatter.string(from: s.started))")
-        } else if let s = current {
-            let source = s.appOnly ? "\(s.appName) audio" : "all system audio"
-            lines.append("Recording since \(clockFormatter.string(from: s.started)) (\(source) + mic)")
-            if let title = s.meetingTitle { lines.append(title) }
-        } else if paused {
-            lines.append("Auto-start paused")
-        } else if skipCurrentCall {
-            lines.append("Paused until this call ends")
+        let recording = current != nil
+        // Call controls appear only during a call, never greyed out.
+        let liveAvailable: Bool
+        if #available(macOS 26, *) { liveAvailable = true } else { liveAvailable = false }
+        liveCaptionsItem.isHidden = !recording || !liveAvailable
+        if #available(macOS 26, *), let controller = liveCaptionsController as? LiveCaptionsController {
+            liveCaptionsItem.state = controller.isOpen ? .on : .off
         } else {
-            lines.append("Watching for calls")
+            liveCaptionsItem.state = .off
         }
-        if !processing.isEmpty {
-            lines.append("Processing \(processing.count) recording(s)…")
-        }
-        statusLine.title = lines.joined(separator: " · ")
-        button.toolTip = "TeamsWatcher: " + statusLine.title
-
-        startItem.isEnabled = current == nil
-        roomItem.isEnabled = current == nil
-        memoItem.isEnabled = current == nil
-        stopItem.isEnabled = current != nil
-        bookmarkItem.isEnabled = current != nil
+        bookmarkItem.isHidden = !recording
         let marks = current?.bookmarks.count ?? 0
-        bookmarkItem.title = marks > 0 ? "Bookmark This Moment (\(marks) so far)" : "Bookmark This Moment"
-        skipItem.isEnabled = current != nil || micActiveSince != nil
-        pauseItem.state = paused ? .on : .off
+        bookmarkItem.title = marks > 0 ? "Bookmark This Moment (\(marks))" : "Bookmark This Moment"
+        stopItem.isHidden = !recording
+        stopItem.title = current?.kind == "call" || current == nil ? "Stop and Transcribe" : "Stop and Write Up"
+        discardItem.isHidden = !recording
+        callSeparator.isHidden = !recording
+
+        startItem.isHidden = recording
+        roomItem.isHidden = recording
+        memoItem.isHidden = recording
+        pauseItem.isHidden = recording
+        idleSeparator.isHidden = recording
+        pauseItem.title = paused || skipCurrentCall ? "Auto-Start Paused" : "Pause Auto-Start"
+        resumeItem.isHidden = !(paused || skipCurrentCall)
+        pauseCallItem.isHidden = paused || skipCurrentCall || micActiveSince == nil
+
+        var review: [String] = []
+        if reviewCounts.voices > 0 {
+            review.append(reviewCounts.voices == 1 ? "1 voice to name" : "\(reviewCounts.voices) voices to name")
+        }
+        if reviewCounts.actions > 0 {
+            review.append(reviewCounts.actions == 1 ? "1 action item" : "\(reviewCounts.actions) action items")
+        }
+        if #available(macOS 14.4, *) {
+            libraryItem.subtitle = review.isEmpty || recording ? nil : review.joined(separator: " · ")
+        }
+
         saveRecordingItem.state = config.saveRecording ? .on : .off
         createSummaryItem.state = config.createSummary ? .on : .off
-        latestNotesItem.isEnabled = latestNotesPath != nil
-        namePeopleItem.title = latestSpeakersFolder != nil ? "Name Speakers in Latest Call…" : "Name Speakers…"
-        updateItem.isEnabled = !checkingForUpdates
-        tidyItem.isEnabled = current == nil && processing.isEmpty
-        updateItem.title = checkingForUpdates ? "Checking for Updates…" : "Check for Updates…"
     }
 
     // MARK: Watch loop
@@ -934,6 +1086,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     @objc func tick() {
         let now = Date()
+        if paused, let until = pausedUntil, now >= until {
+            paused = false
+            pausedUntil = nil
+            log("Auto-start is back on")
+        }
+        if now.timeIntervalSince(lastUpdateCheck) >= 7 * 86400, current == nil, processing.isEmpty {
+            lastUpdateCheck = now
+            checkForUpdates(quietly: true)
+        }
         if now.timeIntervalSince(lastDigestCheck) >= 600 {
             lastDigestCheck = now
             checkWeeklyDigest()
@@ -1101,7 +1262,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         endLiveCaptions(session)
         processing.append(session)
         log("Stop requested: \(reason)")
-        if skipCurrentCall {
+        if session.discard {
+            notify("Call discarded", "Nothing was saved.")
+        } else if skipCurrentCall {
             notify("Recording stopped",
                    "Transcribing what was recorded. Auto-start resumes after this call ends.")
         } else {
@@ -1137,6 +1300,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         try? FileManager.default.removeItem(at: session.optionsURL)
         log("ownscribe finished with status \(status); results=\(results); log=\(session.logURL.lastPathComponent)")
         reloadLibraryIfOpen()
+        refreshReviewCounts()
+        if session.discard || results["discarded"] == "1" {
+            updateUI()
+            return
+        }
 
         // The recording's folder, with its notes file selected (or the next best file).
         let notes = results["notes"] ?? results["summary"] ?? results["transcript"] ?? results["output_dir"]
@@ -1147,7 +1315,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         } else if status == 0, results["speech"] == "none" {
             notify("No speech was detected", "Nothing was transcribed. Click to see the log.", open: session.logURL.path)
         } else if status == 0, let notes {
-            latestNotesPath = notes
             // The folder carries the date, time and title; the file is just Notes.md.
             let name = ((notes as NSString).deletingLastPathComponent as NSString).lastPathComponent
             let speakersFolder = results["speakers"].map { ($0 as NSString).deletingLastPathComponent }
@@ -1206,10 +1373,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         updateUI()
     }
 
-    @objc func togglePause() {
-        paused.toggle()
-        log(paused ? "Auto-start paused" : "Auto-start resumed")
+    /// Stops the call and deletes it: nothing is transcribed or kept.
+    @objc func discardCall() {
+        guard let session = current else { return }
+        NSApp.activate()
+        let alert = NSAlert()
+        alert.messageText = "Discard this call?"
+        alert.informativeText = "Recording stops and what was recorded is deleted. Nothing is transcribed or saved."
+        alert.addButton(withTitle: "Discard")
+        alert.addButton(withTitle: "Cancel")
+        alert.buttons.first?.hasDestructiveAction = true
+        guard alert.runModal() == .alertFirstButtonReturn, current === session else { return }
+        session.discard = true
+        if session.kind == "call" && (micActiveSince != nil || session.automatic) { skipCurrentCall = true }
+        stopRecording(reason: "discarded from menu")
+    }
+
+    /// Pause Auto-Start › For 1 Hour (1), Until Tomorrow (2), Until I Turn It Back On (3).
+    @objc func pauseForPeriod(_ sender: NSMenuItem) {
+        paused = true
+        switch sender.tag {
+        case 1: pausedUntil = Date().addingTimeInterval(3600)
+        case 2: pausedUntil = Calendar.current.startOfDay(for: Date().addingTimeInterval(86400)).addingTimeInterval(7 * 3600)
+        default: pausedUntil = nil
+        }
+        log("Auto-start paused" + (pausedUntil.map { " until \($0)" } ?? ""))
         updateUI()
+    }
+
+    @objc func resumeAutoStart() {
+        paused = false
+        pausedUntil = nil
+        skipCurrentCall = false
+        log("Auto-start resumed")
+        updateUI()
+    }
+
+    func menuWillOpen(_ menu: NSMenu) {
+        updateUI()
+        if current == nil { refreshReviewCounts() }
     }
 
     @objc func toggleSaveRecording() {
@@ -1435,14 +1637,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     // MARK: Name speakers
 
-    @objc func openSpeakersForLatest() {
-        if let folder = latestSpeakersFolder, FileManager.default.fileExists(atPath: folder) {
-            openSpeakers(folder: folder)
-        } else {
-            chooseSpeakersRecording()
-        }
-    }
-
     func chooseSpeakersRecording() {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
@@ -1511,6 +1705,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             self?.libraryModel?.show(meetingID: folder, at: seconds)
         }
         controller.onOpenFull = { [weak self] in self?.openLiveInLibrary() }
+        controller.onBookmark = { [weak self] in self?.bookmarkMoment() }
         controller.model.meetingTitle = current?.meetingTitle
         controller.companion.onNote = { [weak self] at, text in
             guard let self, let session = self.current else { return false }
@@ -1523,15 +1718,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         return controller
     }
 
-    /// Opens the live call page in the TeamsWatcher window; with Option held (or with no
-    /// call recording), toggles the small floating caption strip instead.
+    /// Shows or hides the Live Captions panel; with Option held, opens the call in the
+    /// TeamsWatcher window instead.
     @objc func toggleLiveCaptions() {
         guard #available(macOS 26, *) else { return }
-        if current != nil, !NSEvent.modifierFlags.contains(.option) {
+        if current != nil, NSEvent.modifierFlags.contains(.option) {
             openLiveInLibrary()
         } else {
             live.toggle()
         }
+        updateUI()
     }
 
     func endLiveCaptions(_ session: Session) {
@@ -1572,8 +1768,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     // MARK: Updates
 
-    @objc func checkForUpdates() {
+    @objc func checkForUpdatesNow() { checkForUpdates(quietly: false) }
+
+    /// With *quietly* (the weekly check), says nothing unless an update is available.
+    func checkForUpdates(quietly: Bool = false) {
         guard !checkingForUpdates else { return }
+        UserDefaults.standard.set(Date(), forKey: "lastUpdateCheck")
         checkingForUpdates = true
         updateUI()
         let install = InstallInfo.load()
@@ -1589,12 +1789,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             }
             if let error = values["ERROR"] ?? (status != 0 ? output.trimmingCharacters(in: .whitespacesAndNewlines) : nil) {
                 log("Update check failed: \(error)")
+                if quietly { return }
                 self.showAlert("Couldn't check for updates", error.isEmpty ? "Unknown error (\(status))." : error)
                 return
             }
             let installedVersion = values["CURRENT"].flatMap { $0.isEmpty ? nil : $0 }
             let latestVersion = values["LATEST"].flatMap { $0.isEmpty ? nil : $0 }
             if values["UNTRUSTED"] == "1" {
+                if quietly { return }
                 self.showTrustAlert()
                 return
             }
@@ -1604,6 +1806,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 available = behind > 0 ? "\(behind) new commit\(behind == 1 ? "" : "s") on the remote" : nil
             } else {
                 guard let latestVersion else {
+                    if quietly { return }
                     self.showAlert("Couldn't check for updates", "The latest version couldn't be read from the tap.")
                     return
                 }
@@ -1611,6 +1814,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 available = newer ? "Version \(latestVersion) is available (installed: \(installedVersion ?? "none"))." : nil
             }
             guard let available else {
+                if quietly { return }
                 self.showAlert("TeamsWatcher is up to date", installedVersion.map { "Installed version: \($0)" } ?? "")
                 return
             }
@@ -1677,11 +1881,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         alert.informativeText = message
         alert.addButton(withTitle: "OK")
         alert.runModal()
-    }
-
-    @objc func openLatestNotes() {
-        guard let path = latestNotesPath else { return }
-        openOrReveal(path, reveal: true)
     }
 
     /// Previews `ownscribe tidy`, and applies it if confirmed.
@@ -1776,10 +1975,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 self.reloadConfig()
                 model.load(from: self.config)
                 self.loadTranscriptionSettings(into: model)
-            }
+            },
+            tidy: { [weak self] in self?.tidyTranscripts() },
+            checkForUpdates: { [weak self] in self?.checkForUpdatesNow() },
+            openLogs: { [weak self] in self?.openLogs() },
+            logAudioProcesses: { [weak self] in self?.dumpAudioProcesses() }
         )
         let window = NSWindow(contentViewController: NSHostingController(rootView: view))
-        window.title = "TeamsWatcher Settings"
+        window.title = "Settings"
         window.styleMask = [.titled, .closable]
         window.isReleasedWhenClosed = false
         window.center()

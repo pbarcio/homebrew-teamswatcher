@@ -599,14 +599,16 @@ class RuntimeExtras:
     bookmarks: list[float] = field(default_factory=list)  # Unix times the user marked
     notes: list[tuple[float, str]] = field(default_factory=list)  # (Unix time, text) typed during the call
     attendees: list[str] = field(default_factory=list)  # invited, from the calendar event
+    discard: bool = False  # the user threw the call away: delete it, transcribe nothing
 
 
 def _apply_runtime_options(config: Config) -> RuntimeExtras:
     """Apply choices a launcher may change while recording (OWNSCRIBE_OPTIONS_FILE).
 
     The file is JSON with optional booleans "summarize" and "keep_recording", plus an
-    optional "title" (string), "bookmarks" (Unix timestamps) and "notes" (a list of
-    {"at": Unix timestamp, "text": "..."} typed during the call). It is read once
+    optional "title" (string), "bookmarks" (Unix timestamps), "notes" (a list of
+    {"at": Unix timestamp, "text": "..."} typed during the call) and "discard" (true
+    deletes the recording instead of transcribing it). It is read once
     recording stops, so e.g. TeamsWatcher's menu toggles count for the call in progress.
     """
     extras = RuntimeExtras()
@@ -623,6 +625,8 @@ def _apply_runtime_options(config: Config) -> RuntimeExtras:
         config.summarization.enabled = data["summarize"]
     if isinstance(data.get("keep_recording"), bool):
         config.output.keep_recording = data["keep_recording"]
+    if data.get("discard") is True:
+        extras.discard = True
     if isinstance(data.get("title"), str):
         extras.title = data["title"].strip()
     if isinstance(data.get("bookmarks"), list):
@@ -639,6 +643,16 @@ def _apply_runtime_options(config: Config) -> RuntimeExtras:
             if isinstance(at, int | float) and not isinstance(at, bool) and isinstance(text, str) and text.strip():
                 extras.notes.append((float(at), text.strip()))
     return extras
+
+
+def _discard_recording(out_dir: Path, audio_dir: Path) -> None:
+    """Delete a recording the user threw away (Discard This Call), audio included."""
+    import shutil
+
+    for directory in {out_dir, audio_dir}:
+        shutil.rmtree(directory, ignore_errors=True)
+    click.echo("\n\nRecording discarded; nothing was saved.")
+    _write_result_file(discarded="1")
 
 
 def _system_audio_was_silent(audio_path: Path) -> bool:
@@ -761,6 +775,9 @@ def run_pipeline(config: Config) -> None:
 
     recorder.stop()
     extras = _apply_runtime_options(config)
+    if extras.discard:
+        _discard_recording(out_dir, audio_dir)
+        return
     from ownscribe.output.bookmarks import Mark
 
     bookmarks = [stamp - start_time for stamp in extras.bookmarks]

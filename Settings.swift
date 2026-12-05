@@ -296,134 +296,60 @@ struct FolderRow: View {
 }
 
 // MARK: - Tabs
+//
+// Four tabs, as in the redesign: Recording, People & Language, Notes, About.
 
-struct GeneralTab: View {
-    @ObservedObject var model: SettingsModel
-
-    var body: some View {
-        Form {
-            Section {
-                Toggle("Write a summary", isOn: $model.createSummary)
-                Picker("Summary style", selection: $model.summaryTemplate) {
-                    Text("Automatic, from the meeting's name").tag("")
-                    Divider()
-                    ForEach(summaryTemplates, id: \.name) { Text($0.label).tag($0.name) }
-                    if !model.summaryTemplate.isEmpty,
-                       !summaryTemplates.contains(where: { $0.name == model.summaryTemplate }) {
-                        Text(model.summaryTemplate).tag(model.summaryTemplate)
-                    }
-                }
-                .disabled(!model.createSummary || !model.transcriptionLoaded)
-                Toggle("List action items (who, what, by when)", isOn: $model.actionItems)
-                    .disabled(!model.transcriptionLoaded)
-                Toggle("Split the meeting into chapters", isOn: $model.chapters)
-                    .disabled(!model.transcriptionLoaded)
-                Toggle("Draft a follow-up email", isOn: $model.followupEmail)
-                    .disabled(!model.createSummary || !model.transcriptionLoaded)
-            } header: {
-                Text("After each call")
-            } footer: {
-                Text("Written on this Mac by a local AI model (Qwen 3.6). The first call downloads it, about 21 GB; "
-                     + "nothing leaves the Mac. Automatic style uses one-on-one, stand-up, client or project "
-                     + "summaries when the meeting's name says so. The follow-up email is drafted from the summary, "
-                     + "and never sent by itself.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Section {
-                Toggle("Save the recording (keep the audio)", isOn: $model.saveRecording)
-            } footer: {
-                Text("Needed to play back from the transcript and to save audio clips. "
-                     + "When it's off, the audio is deleted once it's transcribed.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Section("Recording") {
-                Toggle("Record only the meeting app's audio, plus your mic", isOn: $model.captureAppAudioOnly)
-                Stepper(value: $model.startDebounceSeconds, in: 3...60, step: 1) {
-                    LabeledContent("Start once the app has used the mic for",
-                                   value: "\(Int(model.startDebounceSeconds)) seconds")
-                }
-                Stepper(value: $model.stopGraceSeconds, in: 10...300, step: 5) {
-                    LabeledContent("Stop once the mic has been released for",
-                                   value: "\(Int(model.stopGraceSeconds)) seconds")
-                }
-            }
-            Section {
-                Toggle("Name recordings after the meeting's window title", isOn: $model.useWindowTitles)
-                Toggle("Bookmark shortcut: \(bookmarkShortcutLabel)", isOn: $model.bookmarkShortcut)
-                Toggle("Show what happened last time in a meeting with the same name", isOn: $model.briefAtCallStart)
-                if #available(macOS 26, *) {
-                    Toggle("Show the caption strip when a recording starts", isOn: $model.liveCaptions)
-                    Picker("Live captions language", selection: $model.liveLanguage) {
-                        ForEach(liveLanguages, id: \.id) { Text($0.name).tag($0.id) }
-                    }
-                    Picker("Translate live captions to", selection: $model.liveTranslateTo) {
-                        Text("Don't translate").tag("")
-                        ForEach(liveLanguages, id: \.id) { Text($0.name).tag(liveLanguageCode($0.id)) }
-                    }
-                    Toggle("Listen for questions for you all through the call", isOn: $model.liveListenAllCall)
-                    Toggle("Show earlier meetings about what's being discussed", isOn: $model.liveRecall)
-                }
-            } header: {
-                Text("During a call")
-            } footer: {
-                Text("Teams names its meeting window after the meeting, so notes get the real meeting name. "
-                     + "The shortcut marks the moment as important; it works in any app while a call is recorded. "
-                     + "Listening all through the call captions it on this Mac even when the live page is closed, "
-                     + "so questions for you are pinned (with a notification) and you can catch up on time away. "
-                     + "Last time's decisions, open questions and to-dos come from the previous meeting of that name.")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-            }
-            Section {
-                Toggle("Use my calendar", isOn: $model.useCalendar)
-                Toggle("Before a meeting I've had before, show what happened last time", isOn: $model.meetingReminders)
-                    .disabled(!model.useCalendar)
-            } header: {
-                Text("Calendar")
-            } footer: {
-                Text("Reads the Calendar app on this Mac (add your work account in System Settings → Internet "
-                     + "Accounts to include Outlook and Teams meetings). Recordings get the meeting's name when the "
-                     + "window doesn't show it, the people invited are offered when you name voices, and the Today "
-                     + "page lists today's meetings. Nothing leaves your Mac.")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-            }
-            Section {
-                Toggle("Ask My Meetings shortcut: \(quickAskShortcutLabel)", isOn: $model.quickAskShortcut)
-                Toggle("Weekly digest on Friday afternoon", isOn: $model.weeklyDigest)
-            } header: {
-                Text("Across meetings")
-            } footer: {
-                Text("The shortcut opens Ask My Meetings from any app. The digest sums up the week: meetings, "
-                     + "decisions, open questions and action items. It's saved in the Digests folder next to your "
-                     + "meetings, with highlights from the local model when summaries are on.")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-            }
-            Section("Notifications") {
-                Toggle("Show notifications", isOn: $model.notifications)
-            }
-        }
-        .formStyle(.grouped)
-    }
+private func footnote(_ text: String) -> some View {
+    Text(text).font(.caption).foregroundStyle(.secondary)
 }
 
-struct AppsTab: View {
+struct RecordingTab: View {
     @ObservedObject var model: SettingsModel
+    @State private var showMore = false
 
     var body: some View {
         Form {
+            Section {
+                Toggle(isOn: $model.createSummary) {
+                    Text("Create summary")
+                    Text("Key points, decisions and action items, written on this Mac.")
+                }
+                if model.createSummary {
+                    Picker("Summary style", selection: $model.summaryTemplate) {
+                        Text("Automatic, from the meeting's name").tag("")
+                        Divider()
+                        ForEach(summaryTemplates, id: \.name) { Text($0.label).tag($0.name) }
+                        if !model.summaryTemplate.isEmpty,
+                           !summaryTemplates.contains(where: { $0.name == model.summaryTemplate }) {
+                            Text(model.summaryTemplate).tag(model.summaryTemplate)
+                        }
+                    }
+                    .disabled(!model.transcriptionLoaded)
+                    Toggle("List action items (who, what, by when)", isOn: $model.actionItems)
+                        .disabled(!model.transcriptionLoaded)
+                    Toggle("Split the meeting into chapters", isOn: $model.chapters)
+                        .disabled(!model.transcriptionLoaded)
+                    Toggle("Draft a follow-up email", isOn: $model.followupEmail)
+                        .disabled(!model.transcriptionLoaded)
+                }
+                Toggle(isOn: $model.saveRecording) {
+                    Text("Keep audio")
+                    Text("Otherwise audio is deleted once it's transcribed.")
+                }
+            } header: {
+                Text("For each call")
+            } footer: {
+                footnote("Written by a local AI model (Qwen 3.6); the first call downloads it, about 21 GB. "
+                         + "Nothing leaves the Mac. The follow-up email is a draft and is never sent by itself.")
+            }
+
             Section {
                 ForEach($model.meetingApps) { $entry in
                     HStack {
                         Toggle(isOn: $entry.app.enabled) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(entry.app.name)
-                                Text(entry.app.bundlePrefixes.joined(separator: ", "))
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
+                            Text(entry.app.name)
+                            if entry.app.name == "Browsers" {
+                                Text("Any website that uses the mic, such as Google Meet.")
                             }
                         }
                         if !entry.isBuiltIn {
@@ -438,35 +364,95 @@ struct AppsTab: View {
                         }
                     }
                 }
+                AddAppRow(model: model)
             } header: {
-                Text("Start recording when one of these apps uses the microphone")
-            } footer: {
-                Text("Browsers start a recording for any website that uses the mic, such as Google Meet.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                Text("Record when these apps use the microphone")
             }
+
             Section {
-                TextField("Name", text: $model.newAppName, prompt: Text("e.g. GoTo Meeting"))
-                TextField("Bundle ID", text: $model.newAppBundleID, prompt: Text("e.g. com.logmein.GoToMeeting"))
-                Button("Add App") {
-                    model.addNewApp()
+                if #available(macOS 26, *) {
+                    Toggle(isOn: $model.liveCaptions) {
+                        Text("Show Live Captions when a recording starts")
+                        Text("Captions, notes and questions about the call, on this Mac.")
+                    }
                 }
-                .disabled(!model.canAddNewApp)
+                Toggle(isOn: $model.bookmarkShortcut) {
+                    LabeledContent("Bookmark shortcut", value: bookmarkShortcutLabel)
+                }
+                Toggle("Show a notification when a call is done", isOn: $model.notifications)
+                DisclosureGroup("More: record only the app's audio, start and stop delays", isExpanded: $showMore) {
+                    Toggle("Record only the meeting app's audio, plus your mic", isOn: $model.captureAppAudioOnly)
+                    Stepper(value: $model.startDebounceSeconds, in: 3...60, step: 1) {
+                        LabeledContent("Start once the app has used the mic for",
+                                       value: "\(Int(model.startDebounceSeconds)) s")
+                    }
+                    Stepper(value: $model.stopGraceSeconds, in: 10...300, step: 5) {
+                        LabeledContent("Stop once the mic has been released for",
+                                       value: "\(Int(model.stopGraceSeconds)) s")
+                    }
+                    if #available(macOS 26, *) {
+                        Toggle("Listen for questions for you all through the call", isOn: $model.liveListenAllCall)
+                        Toggle("Show earlier meetings about what's being discussed", isOn: $model.liveRecall)
+                    }
+                }
             } header: {
-                Text("Add another app")
+                Text("During a call")
             } footer: {
-                Text("Find an app's bundle ID in Terminal: osascript -e 'id of app \"AppName\"'")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .textSelection(.enabled)
+                footnote("The caption language and translation are chosen in the Live Captions panel's options.")
+            }
+
+            Section {
+                Toggle("Use my calendar", isOn: $model.useCalendar)
+                Toggle("Before a meeting I've had before, show a brief", isOn: $model.meetingReminders)
+                    .disabled(!model.useCalendar)
+                Toggle("Show what happened last time when a call starts", isOn: $model.briefAtCallStart)
+                Toggle("Weekly digest on Friday afternoon", isOn: $model.weeklyDigest)
+                Toggle(isOn: $model.quickAskShortcut) {
+                    LabeledContent("Ask My Meetings shortcut", value: quickAskShortcutLabel)
+                }
+            } header: {
+                Text("Before and after calls")
+            } footer: {
+                footnote("Reads the Calendar app on this Mac for meeting names, who was invited and the Today page. "
+                         + "Nothing leaves your Mac.")
             }
         }
         .formStyle(.grouped)
     }
 }
 
-struct TranscriptionTab: View {
+/// "Add App…" opens two fields: the app's name and its bundle ID.
+struct AddAppRow: View {
     @ObservedObject var model: SettingsModel
+    @State private var adding = false
+
+    var body: some View {
+        if adding {
+            TextField("Name", text: $model.newAppName, prompt: Text("e.g. GoTo Meeting"))
+            TextField("Bundle ID", text: $model.newAppBundleID, prompt: Text("e.g. com.logmein.GoToMeeting"))
+            HStack {
+                footnote("Find it in Terminal: osascript -e 'id of app \"AppName\"'").textSelection(.enabled)
+                Spacer()
+                Button("Cancel") { adding = false }
+                Button("Add") {
+                    model.addNewApp()
+                    adding = false
+                }
+                .disabled(!model.canAddNewApp)
+            }
+        } else {
+            HStack {
+                Spacer()
+                Button("Add App…") { adding = true }
+            }
+        }
+    }
+}
+
+/// Shown while ownscribe's settings are read, or if they couldn't be.
+struct TranscriptionGate<Content: View>: View {
+    @ObservedObject var model: SettingsModel
+    @ViewBuilder var content: () -> Content
 
     var body: some View {
         if let error = model.transcriptionError {
@@ -480,40 +466,59 @@ struct TranscriptionTab: View {
         } else if !model.transcriptionLoaded {
             ProgressView("Loading…").frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
+            content()
+        }
+    }
+}
+
+struct PeopleLanguageTab: View {
+    @ObservedObject var model: SettingsModel
+
+    var body: some View {
+        TranscriptionGate(model: model) {
             Form {
-                Section("Speaker labels") {
+                Section("You") {
                     TextField("Your name", text: $model.myName, prompt: Text(model.myNamePlaceholder))
-                    TextField("Everyone else", text: $model.theirLabel, prompt: Text("Them"))
                 }
                 Section {
-                    Toggle("Tell the other people apart by voice", isOn: $model.splitThem)
-                    Toggle("Remember voices I name", isOn: $model.rememberVoices)
-                        .disabled(!model.splitThem)
-                    Button("Forget All Remembered Voices…") { model.forgetAllVoices?() }
+                    Toggle(isOn: $model.splitThem) {
+                        Text("Tell voices apart")
+                        Text("Labels them Speaker 1, Speaker 2… to name after the call.")
+                    }
+                    Toggle(isOn: $model.rememberVoices) {
+                        Text("Remember voices I name")
+                        Text("Keeps a voiceprint on this Mac and labels them next time.")
+                    }
+                    .disabled(!model.splitThem)
+                    TextField("Label for everyone else", text: $model.theirLabel, prompt: Text("Them"))
+                        .disabled(model.splitThem)
+                    HStack {
+                        Text("Remembered voices")
+                        Spacer()
+                        Button("Forget All…") { model.forgetAllVoices?() }
+                    }
                 } header: {
                     Text("Other people on the call")
                 } footer: {
-                    Text("Voices are labeled Speaker 1, Speaker 2… and you can name them after the call "
-                         + "(Name Speakers… in the menu). With Remember voices on, TeamsWatcher keeps a "
-                         + "voiceprint of each person you name, only on this Mac, and labels them in later "
-                         + "calls. Voiceprints are biometric data: tell people, and follow your company's rules.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    footnote("Voiceprints are biometric data and stay on this Mac. Tell people, and follow your "
+                             + "company's rules.")
                 }
                 Section {
                     Toggle("English", isOn: $model.english)
                     Toggle("Spanish", isOn: $model.spanish)
-                    TextField("Other languages", text: $model.otherLanguages, prompt: Text("codes, e.g. pt, fr"))
-                    Toggle("Add an English translation under lines in other languages", isOn: $model.translateToEnglish)
+                    TextField("Others", text: $model.otherLanguages, prompt: Text("codes, e.g. pt, fr"))
+                    Toggle("Add an English translation under other languages", isOn: $model.translateToEnglish)
                 } header: {
-                    Text("Languages spoken in your calls")
+                    Text("Languages spoken")
                 } footer: {
-                    Text(model.languagesFooter)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    footnote(model.languagesFooter)
                 }
-                Section("Accuracy") {
-                    Picker("Whisper model", selection: $model.model) {
+                Section("Spell these correctly") {
+                    TextField("Names and terms", text: $model.vocabulary,
+                              prompt: Text("Product, system and client names"), axis: .vertical)
+                        .lineLimit(3...6)
+                    TextField("Key terms", text: $model.hotwords, prompt: Text("comma-separated"))
+                    Picker("Accuracy", selection: $model.model) {
                         ForEach(knownWhisperModels) { option in
                             Text(option.label).tag(option.tag)
                         }
@@ -521,17 +526,6 @@ struct TranscriptionTab: View {
                             Text(model.model).tag(model.model)
                         }
                     }
-                }
-                Section {
-                    TextField("Vocabulary", text: $model.vocabulary, axis: .vertical)
-                        .lineLimit(3...6)
-                    TextField("Key terms", text: $model.hotwords, prompt: Text("comma-separated"))
-                } header: {
-                    Text("Vocabulary hints")
-                } footer: {
-                    Text("Names and terms to spell correctly, such as product, system and client names.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
                 }
             }
             .formStyle(.grouped)
@@ -541,28 +535,23 @@ struct TranscriptionTab: View {
 
 struct NotesTab: View {
     @ObservedObject var model: SettingsModel
+    var tidy: () -> Void
 
     var body: some View {
-        if !model.transcriptionLoaded {
-            ProgressView("Loading…").frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else {
+        TranscriptionGate(model: model) {
             Form {
                 Section {
-                    FolderRow(title: "Recordings folder", path: $model.outputDir)
-                    Toggle("Title recordings from what was said", isOn: $model.titlesFromTranscript)
+                    FolderRow(title: "Folder", path: $model.outputDir)
+                    Toggle("Name recordings after the meeting's window title", isOn: $model.useWindowTitles)
+                    Toggle("Otherwise title them from what was said", isOn: $model.titlesFromTranscript)
                 } header: {
-                    Text("Where recordings are saved")
+                    Text("Recordings")
                 } footer: {
-                    Text("Recordings are grouped by year and month, one folder each, like "
-                         + "2026 › 2026-10 October › 2026-10-19 Mon 14.05 – Spec handoff, with Notes.md, "
-                         + "Transcript.md and Summary.md inside. The title is the meeting's name from Teams; "
-                         + "without one, the local model writes a title from what was said (once it's downloaded).")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    footnote("2026 › 2026-10 October › 2026-10-19 Mon 14.05 – Spec handoff")
                 }
                 Section("Notes file") {
                     Toggle("Write a notes file in each recording's folder", isOn: $model.writeNotes)
-                    Toggle("Include the transcript in the notes file", isOn: $model.includeTranscript)
+                    Toggle("Include the transcript", isOn: $model.includeTranscript)
                         .disabled(!model.writeNotes)
                     Picker("Also copy notes to", selection: $model.copyMode) {
                         Text("Nowhere").tag(CopyMode.none)
@@ -573,10 +562,16 @@ struct NotesTab: View {
                     if model.copyMode == .folder {
                         FolderRow(title: "Copy to", path: $model.copyFolder)
                     }
-                    if model.copyMode == .oneDrive {
-                        Text("OneDrive syncs these notes to your company's cloud storage.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                }
+                ProjectsSection(model: model)
+                Section("Older recordings") {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Tidy the recordings folder")
+                            footnote("Moves older recordings into year and month folders. You see every change first.")
+                        }
+                        Spacer()
+                        Button("Tidy…", action: tidy)
                     }
                 }
             }
@@ -585,34 +580,56 @@ struct NotesTab: View {
     }
 }
 
-struct AdvancedTab: View {
+struct AboutTab: View {
+    var checkForUpdates: () -> Void
+    var openLogs: () -> Void
+    var logAudioProcesses: () -> Void
     var openTeamsWatcherFile: () -> Void
     var openTranscriptionFile: () -> Void
     var reload: () -> Void
-    @State private var showFiles = false
+
+    private var version: String {
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
+    }
+
+    private var lastChecked: String {
+        guard let date = UserDefaults.standard.object(forKey: "lastUpdateCheck") as? Date else { return "Not checked yet." }
+        let when = Calendar.current.isDateInToday(date) ? "today"
+            : DateFormatter.localizedString(from: date, dateStyle: .medium, timeStyle: .none)
+        return "Checked \(when). Checks weekly on its own."
+    }
 
     var body: some View {
         Form {
-            Section {
-                Button("Open Logs") {
-                    NSWorkspace.shared.open(URL(fileURLWithPath: logDirectory, isDirectory: true))
+            Section("TeamsWatcher \(version)") {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Updates")
+                        footnote(lastChecked)
+                    }
+                    Spacer()
+                    Button("Check Now", action: checkForUpdates)
                 }
-            } header: {
-                Text("Troubleshooting")
-            } footer: {
-                Text("Every setting is in this window; you don't need to edit any files. "
-                     + "If something goes wrong, the logs show what happened.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             }
-            Section {
-                DisclosureGroup("Settings files", isExpanded: $showFiles) {
-                    Button("Open TeamsWatcher settings file", action: openTeamsWatcherFile)
-                    Button("Open transcription settings file", action: openTranscriptionFile)
-                    Button("Reload settings files", action: reload)
-                    Text("Only for support. After editing a file by hand, choose Reload.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+            Section("Troubleshooting") {
+                HStack {
+                    Text("Logs")
+                    Spacer()
+                    Button("Open Logs", action: openLogs)
+                    Button("Log Audio Processes", action: logAudioProcesses)
+                }
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Settings files")
+                        footnote("For settings not shown here. Reload after editing by hand.")
+                    }
+                    Spacer()
+                    Menu("Open…") {
+                        Button("TeamsWatcher Settings File", action: openTeamsWatcherFile)
+                        Button("Transcription Settings File", action: openTranscriptionFile)
+                    }
+                    .fixedSize()
+                    Button("Reload", action: reload)
                 }
             }
         }
@@ -622,6 +639,19 @@ struct AdvancedTab: View {
 
 // MARK: - Window content
 
+enum SettingsPage: String, CaseIterable, Identifiable {
+    case recording = "Recording", people = "People & Language", notes = "Notes", about = "About"
+    var id: String { rawValue }
+    var symbol: String {
+        switch self {
+        case .recording: return "record.circle"
+        case .people: return "person.wave.2"
+        case .notes: return "doc.text"
+        case .about: return "info.circle"
+        }
+    }
+}
+
 struct SettingsView: View {
     @ObservedObject var model: SettingsModel
     var onSave: () -> Void
@@ -629,22 +659,55 @@ struct SettingsView: View {
     var openTeamsWatcherFile: () -> Void
     var openTranscriptionFile: () -> Void
     var reload: () -> Void
+    var tidy: () -> Void = {}
+    var checkForUpdates: () -> Void = {}
+    var openLogs: () -> Void = {}
+    var logAudioProcesses: () -> Void = {}
+    @State private var page: SettingsPage = .recording
 
     var body: some View {
         VStack(spacing: 0) {
-            TabView {
-                GeneralTab(model: model).tabItem { Text("General") }
-                AppsTab(model: model).tabItem { Text("Meeting Apps") }
-                ProjectsTab(model: model).tabItem { Text("Projects") }
-                TranscriptionTab(model: model).tabItem { Text("Transcription") }
-                NotesTab(model: model).tabItem { Text("Notes") }
-                AdvancedTab(openTeamsWatcherFile: openTeamsWatcherFile,
-                            openTranscriptionFile: openTranscriptionFile,
-                            reload: reload)
-                    .tabItem { Text("Troubleshooting") }
+            HStack(spacing: 4) {
+                ForEach(SettingsPage.allCases) { item in
+                    Button {
+                        page = item
+                    } label: {
+                        VStack(spacing: 3) {
+                            Image(systemName: item.symbol).font(.system(size: 18)).frame(height: 20)
+                            Text(item.rawValue).font(.system(size: 11))
+                        }
+                        .frame(minWidth: 76)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .foregroundColor(page == item ? .accentColor : .secondary)
+                        .background(RoundedRectangle(cornerRadius: 7)
+                            .fill(page == item ? Color.accentColor.opacity(0.12) : Color.clear))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(page == item ? [.isSelected] : [])
+                }
             }
-            .padding([.top, .horizontal])
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity)
+            .background(.bar)
+            Divider()
 
+            Group {
+                switch page {
+                case .recording: RecordingTab(model: model)
+                case .people: PeopleLanguageTab(model: model)
+                case .notes: NotesTab(model: model, tidy: tidy)
+                case .about:
+                    AboutTab(checkForUpdates: checkForUpdates, openLogs: openLogs,
+                             logAudioProcesses: logAudioProcesses,
+                             openTeamsWatcherFile: openTeamsWatcherFile,
+                             openTranscriptionFile: openTranscriptionFile, reload: reload)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            Divider()
             HStack {
                 if let error = model.saveError {
                     Label(error, systemImage: "exclamationmark.triangle.fill")
@@ -660,17 +723,17 @@ struct SettingsView: View {
                     .keyboardShortcut(.defaultAction)
                     .disabled(model.saving)
             }
-            .padding()
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
         }
-        .frame(width: 640, height: 640)
+        .frame(width: 680, height: 700)
     }
 }
 
-struct ProjectsTab: View {
+struct ProjectsSection: View {
     @ObservedObject var model: SettingsModel
 
     var body: some View {
-        Form {
             Section {
                 if model.projects.isEmpty {
                     Text("No projects yet.").foregroundColor(.secondary)
@@ -701,7 +764,5 @@ struct ProjectsTab: View {
                     .font(.caption)
                     .foregroundColor(.secondary)
             }
-        }
-        .formStyle(.grouped)
     }
 }
