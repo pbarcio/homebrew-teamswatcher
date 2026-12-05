@@ -105,7 +105,16 @@ To install from a git checkout instead (for example, to try changes), clone the 
 
 TeamsWatcher checks once a week and tells you when an update is out; **Check Now** in **Settings › About** checks straight away. If a new release is out, TeamsWatcher offers to install it and restarts if the app itself changed. Updates wait until any call has finished processing.
 
-When the app itself changes, macOS asks for its Microphone and Screen Recording permissions again. If recordings come out silent after an update, see Troubleshooting.
+**Keep permissions across updates:** run this once:
+
+```
+~/src/homebrew-teamswatcher/tools/make-signing-cert.sh
+~/src/homebrew-teamswatcher/install.sh --rebuild
+```
+
+It makes a self-signed certificate called "TeamsWatcher Local Signing" in your login keychain, and every build is then signed with it. macOS recognises each update as the same app and keeps its Accessibility, Microphone, Screen Recording and Calendar permissions. Allow them one last time after that rebuild. The certificate stays on your Mac and only signs TeamsWatcher; delete it in Keychain Access to go back. The first build after making it may ask whether codesign can use the key: choose **Always Allow**.
+
+Without it, each build is signed ad hoc, so whenever the app itself changes macOS asks for its permissions again. If recordings come out silent after an update, see Troubleshooting.
 
 Newer versions of Homebrew won't install anything from a tap until you trust it. If Check for Updates… says so, run `brew trust pbarcio/teamswatcher` once.
 
@@ -211,7 +220,7 @@ These work wherever you are, not just in TeamsWatcher. Turn each one on or off i
 
 **Hold ⌃⌥D: dictation.** Hold the keys, speak, let go: your words are typed where the cursor is, in any app. Tap once (instead of holding) to keep it listening while you think, and tap again to finish. It uses macOS's on-device speech model (the one Live Captions use, macOS 26), in the language set for Live Captions. The first time, macOS asks for the microphone.
 
-**Reading the selection and pasting** need Accessibility permission (**Settings › Recording › Read the selection and paste for you › Allow…**). It's optional. Without it, copy the message (⌘C) before pressing ⌃⇧W, and dictated words are left on the clipboard for you to paste with ⌘V. Each reinstall of TeamsWatcher may need it allowed again, because macOS ties the permission to that exact build.
+**Reading the selection and pasting** need Accessibility permission (**Settings › Recording › Read the selection and paste for you › Allow…**). It's optional. Without it, copy the message (⌘C) before pressing ⌃⇧W, and dictated words are left on the clipboard for you to paste with ⌘V. Updates keep it once you've run `tools/make-signing-cert.sh` (see Updating).
 
 From Terminal: `ownscribe draft --text-file message.txt` (add `--mode rewrite`, `shorten` or `fix`, or `--note "yes, but next week"`).
 

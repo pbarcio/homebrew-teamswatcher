@@ -3,7 +3,7 @@
 #
 #   teamswatcher-setup            install or repair everything
 #   teamswatcher-setup --upgrade  also reinstall ownscribe with the newest dependency versions
-#   teamswatcher-setup --rebuild  reinstall the app even if unchanged (you'll re-grant permissions)
+#   teamswatcher-setup --rebuild  reinstall the app even if unchanged
 #
 # Works from a Homebrew install (brew install teamswatcher) or a git checkout (./install.sh).
 # Safe to re-run: it backs up your ownscribe config before replacing it, and only replaces
@@ -224,6 +224,14 @@ else
   mkdir -p "$APP_DIR"
   rm -rf "$APP_DEST"
   cp -R "$SRC_APP" "$APP_DEST"
+  # The same certificate for every build keeps macOS permissions across updates
+  # (tools/make-signing-cert.sh makes it). Signed here too, for builds made in Homebrew's sandbox.
+  if security find-identity -p codesigning 2>/dev/null | grep -q '"TeamsWatcher Local Signing"'; then
+    codesign --force --sign "TeamsWatcher Local Signing" "$APP_DEST" \
+      || warn "Couldn't sign $APP_NAME with the TeamsWatcher Local Signing certificate; macOS may ask for permissions again."
+  else
+    warn "macOS will ask for TeamsWatcher's permissions again after each update. To stop that, run once: ${SRC_DIR:-~/src/homebrew-teamswatcher}/tools/make-signing-cert.sh"
+  fi
   echo "Installed to $APP_DEST"
   replaced=1
 fi
