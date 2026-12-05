@@ -141,6 +141,10 @@ struct Config: Codable {
     /// Language spoken, for live captions ("en-US"), and the language to translate into ("" = off).
     var liveLanguage = "en-US"
     var liveTranslateTo = ""
+    /// Keep live captions running for the whole call (questions for you, catch-ups, recall).
+    var liveListenAllCall = true
+    /// Show earlier meetings about what's being discussed during a call.
+    var liveRecall = true
     var transcriptsDir = "~/ownscribe"
     var logDir = "~/Library/Logs/TeamsWatcher"
 
@@ -167,6 +171,8 @@ struct Config: Codable {
         if let v = try c.decodeIfPresent(Bool.self, forKey: .liveCaptions) { liveCaptions = v }
         if let v = try c.decodeIfPresent(String.self, forKey: .liveLanguage) { liveLanguage = v }
         if let v = try c.decodeIfPresent(String.self, forKey: .liveTranslateTo) { liveTranslateTo = v }
+        if let v = try c.decodeIfPresent(Bool.self, forKey: .liveListenAllCall) { liveListenAllCall = v }
+        if let v = try c.decodeIfPresent(Bool.self, forKey: .liveRecall) { liveRecall = v }
         if let v = try c.decodeIfPresent(String.self, forKey: .transcriptsDir) { transcriptsDir = v }
         if let v = try c.decodeIfPresent(String.self, forKey: .logDir) { logDir = v }
         // Settings from the Teams-only version.
@@ -677,7 +683,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     /// Shows a notification. With `open`, clicking it opens that file, folder or URL;
     /// with `reveal`, it shows the file selected in its Finder folder instead.
     func notify(_ title: String, _ body: String, open path: String? = nil, reveal: Bool = false,
-                nameSpeakersIn speakersFolder: String? = nil) {
+                nameSpeakersIn speakersFolder: String? = nil, openLive: Bool = false) {
         guard config.notifications else { return }
         guard clickableNotifications else {
             notifyViaAppleScript(title, body)
@@ -688,6 +694,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         content.body = body
         if let path { content.userInfo = ["path": path, "reveal": reveal] }
         if let speakersFolder { content.userInfo["speakers"] = speakersFolder }
+        if openLive { content.userInfo["live"] = true }
         let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
         UNUserNotificationCenter.current().add(request) { error in
             guard let error else { return }
@@ -708,7 +715,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                                 didReceive response: UNNotificationResponse,
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
         let info = response.notification.request.content.userInfo
-        if let folder = info["speakers"] as? String {
+        if info["live"] as? Bool == true {
+            DispatchQueue.main.async { self.openLiveInLibrary() }
+        } else if let folder = info["speakers"] as? String {
             DispatchQueue.main.async { self.openSpeakers(folder: folder) }
         } else if let path = info["path"] as? String {
             let reveal = info["reveal"] as? Bool ?? false
@@ -1308,6 +1317,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             saveConfig(self.config)
         }
         controller.companion.ownscribePath = expand(config.ownscribePath)
+        controller.listenAllCall = config.liveListenAllCall
+        controller.recallEnabled = config.liveRecall
+        let firstName = NSFullUserName().split(separator: " ").first.map(String.init) ?? ""
+        controller.model.myNames = [firstName, NSUserName()].filter { $0.count > 1 }
+        controller.model.onAsk = { [weak self, weak controller] ask in
+            guard let self, let controller, !controller.pageVisible || !NSApp.isActive else { return }
+            self.notify("Asked of you", ask.text, openLive: true)
+        }
+        controller.companion.onOpenMeeting = { [weak self] folder, seconds in
+            self?.openLibrary()
+            self?.libraryModel?.show(meetingID: folder, at: seconds)
+        }
         controller.onOpenFull = { [weak self] in self?.openLiveInLibrary() }
         controller.model.meetingTitle = current?.meetingTitle
         controller.companion.onNote = { [weak self] at, text in
@@ -1627,9 +1648,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         config.liveCaptions = model.liveCaptions
         config.liveLanguage = model.liveLanguage
         config.liveTranslateTo = model.liveTranslateTo
+        config.liveListenAllCall = model.liveListenAllCall
+        config.liveRecall = model.liveRecall
         if #available(macOS 26, *), let controller = liveCaptionsController as? LiveCaptionsController {
             if controller.model.language != model.liveLanguage { controller.model.language = model.liveLanguage }
             if controller.model.translateTo != model.liveTranslateTo { controller.model.translateTo = model.liveTranslateTo }
+            controller.listenAllCall = model.liveListenAllCall
+            controller.recallEnabled = model.liveRecall
         }
         config.startDebounceSeconds = model.startDebounceSeconds
         config.stopGraceSeconds = model.stopGraceSeconds
