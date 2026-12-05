@@ -472,17 +472,28 @@ struct ProjectUpdatePanel: View {
                 .fixedSize()
                 .onChange(of: days) { if !draft.output.isEmpty { start() } }
             }
-            if let status = draft.status {
-                HStack(spacing: 6) {
+            HStack(spacing: 6) {  // always there, so the page doesn't jump as the status comes and goes
+                if let status = draft.status {
                     ProgressView().controlSize(.small)
                     Text(status).foregroundColor(.secondary)
+                } else if let error = draft.error {
+                    Text(error).foregroundColor(.red).lineLimit(2).textSelection(.enabled)
                 }
             }
-            if let error = draft.error { Text(error).foregroundColor(.red).textSelection(.enabled) }
+            .frame(height: 20)
             TextEditor(text: $draft.output)
                 .font(.body)
-                .frame(minHeight: 300)
-                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.primary.opacity(0.12)))
+                .scrollContentBackground(.hidden)
+                .padding(8)
+                .frame(minHeight: 240, maxHeight: .infinity)  // the editor takes the room, nothing else
+                .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.03)))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.primary.opacity(0.12)))
+                .overlay(alignment: .center) {
+                    if draft.output.isEmpty && !draft.busy {
+                        Text("Click Draft Weekly Update to write it.").foregroundColor(.secondary)
+                            .allowsHitTesting(false)
+                    }
+                }
             if !draft.sources.isEmpty {
                 HStack(spacing: 6) {
                     Text("From:").foregroundColor(.secondary)
@@ -496,6 +507,7 @@ struct ProjectUpdatePanel: View {
                             }
                         }
                     }
+                    .frame(height: 20)  // a horizontal scroll view otherwise grows to fill the height
                 }
                 .font(.caption)
             }
