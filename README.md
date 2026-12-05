@@ -115,7 +115,9 @@ From Terminal, the equivalent is `brew update && brew upgrade teamswatcher && te
 
 **Open TeamsWatcher** shows every recorded meeting in one window:
 
-- **Sidebar:** meetings by month, newest first. Under each title, the date and the one thing that needs you: voices to name, open action items, or "no summary". The search box matches titles straight away, and everything said or summarized once the transcripts are read (a second or two).
+- **Right-click a meeting** in the sidebar for **Open Notes**, **Show in Finder**, **Rename…** (the folder and notes get the new name; the date and time stay), **Name Speakers…**, **Create Summary** or **Rewrite Summary**, **Project ›**, **Copy Title** and **Move to Trash…** (also ⌫). Moving to the Trash asks first, and you can put the meeting back from the Trash. From Terminal: `ownscribe rename "<recording folder>" "New title"`.
+- **Group and filter:** the button above the list groups meetings by **Date** (Today, Yesterday, This Week, Last Week, then by month), **Project** or **Type** (calls, in person, voice memos), and shows all meetings or just one type. Click a section's header to collapse it; **Collapse All** and **Expand All** are in the same menu. Each meeting has an icon for its type.
+- **Sidebar:** meetings newest first. Under each title, the date and the one thing that needs you: voices to name, open action items, or "no summary". The search box matches titles straight away, and everything said or summarized once the transcripts are read (a second or two).
 - **Live now:** while a call is being recorded, the top of the sidebar shows it in red with a timer, and opens the live call page (see Live Captions).
 - **Ask All Meetings:** questions across all your transcripts (see Ask My Meetings).
 - **To Review:** meetings with voices to name or no summary yet, each with **Name Speakers…** or **Create Summary**.
