@@ -58,6 +58,7 @@ def test_drop_empty_sections():
 def test_drop_empty_sections_plain_headings_and_gaps():
     from ownscribe.project_update import drop_empty_sections
 
-    text = "What happened\n- Labels fixed.\n\n**Decisions**\n\n*   None.\n\nOpen questions\n- No open questions.\n\nThanks"
+    text = ("What happened\n- Labels fixed.\n\n**Decisions**\n\n*   None.\n\n"
+            "Open questions\n- No open questions.\n\nThanks")
     out = drop_empty_sections(text)
     assert "Decisions" not in out and "Open questions" not in out and "Labels fixed" in out and "Thanks" in out
