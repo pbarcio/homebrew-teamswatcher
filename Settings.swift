@@ -87,6 +87,7 @@ final class SettingsModel: ObservableObject {
     @Published var writeNotes = true
     @Published var includeTranscript = true
     @Published var titlesFromTranscript = true
+    @Published var skipShortCalls = true
     @Published var actionItems = true
     @Published var chapters = true
     @Published var followupEmail = true
@@ -160,6 +161,7 @@ final class SettingsModel: ObservableObject {
         writeNotes = values["export.notes"] as? Bool ?? true
         includeTranscript = values["export.include_transcript"] as? Bool ?? true
         titlesFromTranscript = values["export.titles_from_transcript"] as? Bool ?? true
+        skipShortCalls = values["output.skip_short_calls"] as? Bool ?? true
         actionItems = values["export.action_items"] as? Bool ?? true
         chapters = values["export.chapters"] as? Bool ?? true
         followupEmail = values["export.followup_email"] as? Bool ?? true
@@ -254,6 +256,7 @@ final class SettingsModel: ObservableObject {
             "export.include_transcript": includeTranscript,
             "export.copy_to": copyTo,
             "export.titles_from_transcript": titlesFromTranscript,
+            "output.skip_short_calls": skipShortCalls,
             "export.action_items": actionItems,
             "export.chapters": chapters,
             "export.followup_email": followupEmail,
@@ -594,6 +597,10 @@ struct NotesTab: View {
                     FolderRow(title: "Folder", path: $model.outputDir)
                     Toggle("Name recordings after the meeting's window title", isOn: $model.useWindowTitles)
                     Toggle("Otherwise title them from what was said", isOn: $model.titlesFromTranscript)
+                    Toggle(isOn: $model.skipShortCalls) {
+                        Text("Skip calls under 2 minutes with almost nothing said")
+                        Text("A Teams join that never became a call goes to the Trash instead of your list.")
+                    }
                 } header: {
                     Text("Recordings")
                 } footer: {
@@ -734,7 +741,7 @@ struct SettingsView: View {
     var openLogs: () -> Void = {}
     var logAudioProcesses: () -> Void = {}
     var backfill: BackfillRunner? = nil
-    @State private var page: SettingsPage = .recording
+    @AppStorage("settingsPage") private var page: SettingsPage = .recording
 
     var body: some View {
         VStack(spacing: 0) {
@@ -845,7 +852,7 @@ struct ProjectsSection: View {
 /// or processed (both need the summary model), then carries on.
 final class BackfillRunner: ObservableObject {
     struct Plan: Equatable {
-        var meetings = 0, summaries = 0, actions = 0, chapters = 0, steps = 0
+        var meetings = 0, summaries = 0, actions = 0, chapters = 0, topics = 0, steps = 0
     }
 
     @Published var plan: Plan?
@@ -1019,13 +1026,14 @@ final class BackfillRunner: ObservableObject {
     private static func plan(from event: [String: Any]) -> Plan {
         Plan(meetings: event["meetings"] as? Int ?? 0, summaries: event["summary"] as? Int ?? 0,
              actions: event["actions"] as? Int ?? 0, chapters: event["chapters"] as? Int ?? 0,
-             steps: event["steps"] as? Int ?? 0)
+             topics: event["topic"] as? Int ?? 0, steps: event["steps"] as? Int ?? 0)
     }
 
     static func stepLabel(_ step: String?) -> String {
         switch step {
         case "summary": return "Summary"
         case "actions": return "Action items"
+        case "topic": return "Title"
         default: return "Chapters"
         }
     }
@@ -1089,7 +1097,8 @@ struct BackfillSection: View {
             footnote("Writes what's missing with the local model, newest meetings first, so Decisions, People, "
                      + "Topics, briefs and Ask can use them. It runs in the background (about a minute per meeting) "
                      + "and pauses during calls. Stop any time; it carries on from there next time. Meetings that "
-                     + "only have a generic name, like \"Microsoft Teams call\", get a title from their summary.")
+                     + "only have a generic name, like \"Microsoft Teams call\", get a title from their summary, and a "
+                     + "name many meetings share gets the topic added: \"Teams NRC · Label printing fix\".")
         }
         .onAppear { runner.refreshPlan() }
     }
@@ -1101,6 +1110,7 @@ struct BackfillSection: View {
         if plan.summaries > 0 { parts.append("\(plan.summaries) without a summary") }
         if plan.actions > 0 { parts.append("\(plan.actions) without action items") }
         if plan.chapters > 0 { parts.append("\(plan.chapters) without chapters") }
+        if plan.topics > 0 { parts.append("\(plan.topics) titles to make specific") }
         return "\(plan.meetings) meetings to review: " + parts.joined(separator: ", ") + "."
     }
 }
