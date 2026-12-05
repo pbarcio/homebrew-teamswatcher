@@ -53,6 +53,7 @@ final class SettingsModel: ObservableObject {
     @Published var useCalendar = false
     @Published var meetingReminders = true
     @Published var appearance = "system"
+    @Published var menuBarTimer = false
     @Published var liveCaptionsDark = true
     @Published var projects: [ProjectRule] = []
     @Published var startDebounceSeconds = 10.0
@@ -115,6 +116,7 @@ final class SettingsModel: ObservableObject {
         useCalendar = config.useCalendar
         meetingReminders = config.meetingReminders
         appearance = config.appearance
+        menuBarTimer = config.menuBarTimer
         liveCaptionsDark = config.liveCaptionsDark
         projects = ProjectsFile.load()
         startDebounceSeconds = config.startDebounceSeconds
@@ -382,6 +384,10 @@ struct RecordingTab: View {
                 }
                 Toggle(isOn: $model.bookmarkShortcut) {
                     LabeledContent("Bookmark shortcut", value: bookmarkShortcutLabel)
+                }
+                Toggle(isOn: $model.menuBarTimer) {
+                    Text("Show the call's time in the menu bar")
+                    Text("Off, the menu bar shows only the red microphone. The menu bar appears when you share your whole screen.")
                 }
                 Toggle("Show a notification when a call is done", isOn: $model.notifications)
                 DisclosureGroup("More: record only the app's audio, start and stop delays", isExpanded: $showMore) {

@@ -68,7 +68,7 @@ The menu stays short: the TeamsWatcher window has everything else. The top of th
 | Create Summary / Keep Audio | The two options above. |
 | Settings… (⌘,) / Quit (⌘Q) | |
 
-**During a call**, the call's own controls replace Start and Pause, and the menu bar shows how long it's been recording:
+**During a call**, the call's own controls replace Start and Pause, and the menu bar icon turns red (**Settings › Recording › Show the call's time in the menu bar** adds a timer beside it; it's off because the menu bar shows when you share your whole screen):
 
 | Item | What it does |
 |---|---|
@@ -301,7 +301,7 @@ Everything is set in the app: choose **Settings…** from the menu (or press ⌘
 
 | Tab | What you can change |
 |---|---|
-| **Recording** | **For each call:** create a summary, its style (automatic from the meeting's name, or always general, one-on-one, stand-up, client, project or brief bullets), action items, chapters and a follow-up email draft; keep audio. **Which apps start a recording** (Teams, Zoom, Webex, browsers), and **Add App…** for others. **During a call:** show Live Captions when a recording starts, the ⌃⌥B bookmark shortcut, the notification when a call is done, and under **More**, recording only the meeting app's audio, how long the mic must be in use before recording starts (10 s) and released before it stops (30 s), listening for questions for you, and recalling earlier meetings. **Before and after calls:** your calendar and the brief before meetings, what happened last time when a call starts, the Friday weekly digest, and the ⌃⌥A Ask My Meetings shortcut |
+| **Recording** | **For each call:** create a summary, its style (automatic from the meeting's name, or always general, one-on-one, stand-up, client, project or brief bullets), action items, chapters and a follow-up email draft; keep audio. **Which apps start a recording** (Teams, Zoom, Webex, browsers), and **Add App…** for others. **During a call:** show Live Captions when a recording starts, the ⌃⌥B bookmark shortcut, the call's time in the menu bar (off by default), the notification when a call is done, and under **More**, recording only the meeting app's audio, how long the mic must be in use before recording starts (10 s) and released before it stops (30 s), listening for questions for you, and recalling earlier meetings. **Before and after calls:** your calendar and the brief before meetings, what happened last time when a call starts, the Friday weekly digest, and the ⌃⌥A Ask My Meetings shortcut |
 | **People & Language** | Your name; telling the other voices apart, remembering voices and forgetting them; the label for everyone else when voices aren't told apart; the languages spoken in your calls and the English translation; names and terms to spell correctly; accuracy (the Whisper model) |
 | **Notes** | The recordings folder; naming recordings after the meeting's window title, or from what was said; the notes file, the transcript in it, and an extra copy in your work OneDrive or another folder; your projects and the words in meeting names that put a meeting under each; **Tidy…** for older recordings |
 | **About** | **Appearance:** System (follows your Mac's Light or Dark Mode), Light or Dark, and whether the Live Captions panel stays dark; the version, the weekly update check and **Check Now**; the logs and **Log Audio Processes**; the settings files, for support only |

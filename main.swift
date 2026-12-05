@@ -160,6 +160,9 @@ struct Config: Codable {
     var meetingReminders = true
     var transcriptsDir = "~/ownscribe"
     var logDir = "~/Library/Logs/TeamsWatcher"
+    /// Show how long the call has been recording beside the menu bar icon (off: it shows
+    /// up in screen sharing).
+    var menuBarTimer = false
     /// "system" follows macOS; "light" or "dark" keeps TeamsWatcher that way.
     var appearance = "system"
     /// The Live Captions panel stays dark (readable over a meeting) whatever the appearance.
@@ -200,6 +203,7 @@ struct Config: Codable {
         if let v = try c.decodeIfPresent(String.self, forKey: .transcriptsDir) { transcriptsDir = v }
         if let v = try c.decodeIfPresent(String.self, forKey: .logDir) { logDir = v }
         if let v = try c.decodeIfPresent(String.self, forKey: .appearance) { appearance = v }
+        if let v = try c.decodeIfPresent(Bool.self, forKey: .menuBarTimer) { menuBarTimer = v }
         if let v = try c.decodeIfPresent(Bool.self, forKey: .liveCaptionsDark) { liveCaptionsDark = v }
         // Settings from the Teams-only version.
         let legacy = try decoder.container(keyedBy: LegacyKeys.self)
@@ -957,7 +961,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     func updateClock() {
         guard let button = statusItem?.button else { return }
         if let session = current {
-            let time = elapsed(session)
+            let time = config.menuBarTimer ? elapsed(session) : ""
             if button.title != time { button.title = time }
             updateHeader()
         } else if !button.title.isEmpty {
@@ -2066,6 +2070,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         config.useCalendar = model.useCalendar
         config.meetingReminders = model.meetingReminders
         config.appearance = model.appearance
+        config.menuBarTimer = model.menuBarTimer
         config.liveCaptionsDark = model.liveCaptionsDark
         libraryModel?.calendarEnabled = model.useCalendar
         ProjectsFile.save(model.projects)
