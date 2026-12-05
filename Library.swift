@@ -1148,24 +1148,41 @@ struct LibraryView: View {
                     }
                 }
                 ForEach(groups, id: \.0) { name, items in
-                    Section(isExpanded: Binding(
-                        get: { !collapsed.contains(name) },
-                        set: { open in
-                            var set = collapsed
-                            if open { set.remove(name) } else { set.insert(name) }
-                            collapsedGroups = set.sorted().joined(separator: "\n")
-                        })) {
-                        ForEach(items) { meeting in
-                            MeetingRow(meeting: meeting, duration: model.entry(meeting.id)?.duration)
-                                .tag(meeting.id)
-                                .contextMenu { MeetingContextMenu(model: model, meeting: meeting) }
+                    // The whole header row opens and closes the group, with the arrow always showing on the
+                    // left (the system's own arrow only appears on hover, at the far right, over the count).
+                    let open = !collapsed.contains(name)
+                    Section {
+                        if open {
+                            ForEach(items) { meeting in
+                                MeetingRow(meeting: meeting, duration: model.entry(meeting.id)?.duration)
+                                    .tag(meeting.id)
+                                    .contextMenu { MeetingContextMenu(model: model, meeting: meeting) }
+                            }
                         }
                     } header: {
-                        HStack {
-                            Text(name)
-                            Spacer()
-                            Text("\(items.count)").monospacedDigit()
+                        Button {
+                            var set = collapsed
+                            if NSEvent.modifierFlags.contains(.option) {  // like Finder: all groups at once
+                                set = open ? Set(groups.map(\.0)) : []
+                            } else if open { set.insert(name) } else { set.remove(name) }
+                            withAnimation(.easeInOut(duration: 0.15)) {
+                                collapsedGroups = set.sorted().joined(separator: "\n")
+                            }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 9, weight: .bold))
+                                    .rotationEffect(.degrees(open ? 90 : 0))
+                                    .frame(width: 10)
+                                Text(name)
+                                Spacer()
+                                Text("\(items.count)").monospacedDigit()
+                            }
+                            .padding(.vertical, 3)
+                            .contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
+                        .help(open ? "Collapse \(name) (⌥-click: all)" : "Expand \(name) (⌥-click: all)")
                     }
                 }
                 if !model.searchText.isEmpty && !model.indexReady {
