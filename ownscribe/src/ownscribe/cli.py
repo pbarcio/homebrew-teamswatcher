@@ -784,6 +784,48 @@ def speakers_name(
         raise SystemExit(1)
 
 
+@speakers.command("clues")
+@click.argument("folder", type=click.Path(exists=True, file_okay=False))
+@click.option("--apply", "apply_names", is_flag=True,
+              help="Also name the speakers the conversation shows more than once.")
+@click.option("--undo", "undo_name", default=None, help="Put back a speaker named automatically (give the name).")
+@click.option("--json", "as_json", is_flag=True, help="Print JSON (for apps).")
+@click.pass_context
+def speakers_clues(ctx: click.Context, folder: str, apply_names: bool, undo_name: str | None, as_json: bool) -> None:
+    """Find names the conversation gives away ("hey Mike…" and Mike answers), with the lines that show it.
+
+    Saves them as suggestions in speakers.json. No model needed.
+    """
+    import json
+    from pathlib import Path
+
+    from ownscribe.output.export import resolve_export_dir
+    from ownscribe.speakers.clues import apply_clues, undo_auto
+    from ownscribe.speakers.rename import notes_copy_path
+
+    config = ctx.obj["config"]
+    folder_path = Path(folder).resolve()
+    copy = notes_copy_path(resolve_export_dir(config.export.copy_target), folder_path)
+    extra = [copy] if copy else None
+    if undo_name:
+        ok = undo_auto(folder_path, undo_name, extra_notes=extra)
+        click.echo(json.dumps({"undone": ok}) if as_json else ("Put back." if ok else "Nothing to undo."))
+        if not ok:
+            raise SystemExit(1)
+        return
+    done = apply_clues(folder_path, auto=apply_names, extra_notes=extra)
+    if as_json:
+        click.echo(json.dumps(done, ensure_ascii=False))
+        return
+    for verdict in done.get("verdicts", []):
+        how = "named" if verdict["speaker"] in done["named"] else "suggested"
+        click.echo(f"{verdict['speaker']} → {verdict['name']} ({how}, {verdict['count']} clue(s))")
+        for clue in verdict["clues"]:
+            click.echo(f"    [{int(clue['at']) // 60}:{int(clue['at']) % 60:02d}] {clue['said_by']}: {clue['text']}")
+    if not done.get("verdicts"):
+        click.echo("No names found in the conversation.")
+
+
 @cli.group()
 def actions() -> None:
     """Action items from your meetings (who does what, by when)."""

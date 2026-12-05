@@ -336,7 +336,11 @@ def _suggest_names(summarizer, result, speakers: list) -> None:
     if not unnamed:
         return
     try:
-        guesses = summarizer.suggest_speaker_names(result.speaker_text, [s.label for s in unnamed])
+        from ownscribe.speakers.clues import condensed_for_names
+
+        # Long calls: only the stretches where names are said, so a clue late in the call isn't cut off.
+        text = condensed_for_names(result.speaker_text, 24000)
+        guesses = summarizer.suggest_speaker_names(text, [s.label for s in unnamed])
     except Exception:
         logging.getLogger(__name__).warning("Could not suggest speaker names", exc_info=True)
         return
@@ -1294,17 +1298,36 @@ def _do_transcribe_and_summarize(
     transcript_path = out_dir / transcript_path.name
     summary_path = out_dir / summary_name(ext) if summary is not None else None
 
+    unnamed_left = None
     if speakers_path is not None:
-        from ownscribe.speakers.assign import unnamed_count
+        from ownscribe.speakers.assign import read_record
 
         speakers_path = out_dir / speakers_path.name
+        # Names the conversation gives away ("hey Mike…" and Mike answers): saved as suggestions
+        # with the lines that show it, and applied when the same clue comes up more than once.
+        if not no_speech:
+            try:
+                from ownscribe.output.export import resolve_export_dir
+                from ownscribe.speakers.clues import apply_clues
+                from ownscribe.speakers.rename import notes_copy_path
+
+                copy = notes_copy_path(resolve_export_dir(config.export.copy_target), out_dir)
+                done = apply_clues(out_dir, auto=config.speakers.auto_name,
+                                   extra_notes=[copy] if copy else None)
+                if done["named"]:
+                    click.echo("Named from the conversation: " + ", ".join(done["named"].values()))
+            except Exception:
+                logging.getLogger(__name__).warning("Could not look for names in the conversation", exc_info=True)
+        record = read_record(out_dir) or {}
+        unnamed_left = sum(1 for s in record.get("speakers", [])
+                           if not s.get("named") and s.get("label") != record.get("them"))
     _write_result_file(
         output_dir=out_dir,
         transcript=transcript_path,
         summary=summary_path,
         notes=notes_path,
         speakers=speakers_path,
-        unnamed_speakers=str(unnamed_count(speakers)) if speakers else None,
+        unnamed_speakers=str(unnamed_left) if unnamed_left is not None else None,
         speech="none" if no_speech else None,
         system_audio="silent" if system_silent else None,
     )

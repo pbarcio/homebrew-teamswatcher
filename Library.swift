@@ -1457,15 +1457,48 @@ struct MeetingDetailView: View {
                 }
                 if meeting.unnamed > 0 {
                     HStack(spacing: 12) {
-                        Text(meeting.unnamed == 1 ? "1 voice in this call doesn't have a name yet."
-                                                  : "\(meeting.unnamed) voices in this call don't have names yet.")
+                        if suggested.isEmpty {
+                            Text(meeting.unnamed == 1 ? "1 voice in this call doesn't have a name yet."
+                                                      : "\(meeting.unnamed) voices in this call don't have names yet.")
+                        } else {
+                            Text(suggestedSentence)
+                                .help(suggested.compactMap { $0.clue.map { "“\($0)”" } }.joined(separator: "\n"))
+                        }
                         Spacer()
+                        if !suggested.isEmpty {
+                            Button(suggested.count == 1 ? "Accept" : "Accept All") {
+                                model.run(["speakers", "name", meeting.folder.path]
+                                          + suggested.map { "\($0.label)=\($0.name)" },
+                                          message: "Naming the speakers…")
+                            }
+                            .disabled(model.busyMessage != nil)
+                        }
                         Button("Name Speakers…") { model.speakersSheet = meeting.id }
                     }
                     .font(.callout)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
                     .background(RoundedRectangle(cornerRadius: 8).fill(Color.orange.opacity(0.14)))
+                }
+                if !autoNamed.isEmpty {
+                    HStack(spacing: 10) {
+                        Image(systemName: "person.crop.circle.badge.checkmark").foregroundColor(.accentColor)
+                        Text(ListFormatter.localizedString(byJoining: autoNamed)
+                             + (autoNamed.count == 1 ? " was" : " were")
+                             + " named from the conversation.")
+                        Spacer()
+                        Button("Show Why") { model.speakersSheet = meeting.id }
+                        Button {
+                            UserDefaults.standard.set(true, forKey: "autoSeen|" + meeting.id)
+                            autoNamed = []
+                        } label: { Image(systemName: "xmark") }
+                            .buttonStyle(.borderless)
+                            .help("Dismiss")
+                    }
+                    .font(.callout)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(Color.accentColor.opacity(0.08)))
                 }
                 HStack {
                     Picker("", selection: $model.tab) {
@@ -1515,6 +1548,45 @@ struct MeetingDetailView: View {
             justCut = false
             notice = nil
             load()
+        }
+    }
+
+    // MARK: Speakers from the conversation
+
+    /// Unnamed voices with a suggested name from speakers.json: (label, name, the telling line).
+    @State private var suggested: [(label: String, name: String, clue: String?)] = []
+    /// Voices named automatically from the conversation (shown once, until reviewed).
+    @State private var autoNamed: [String] = []
+
+    private var suggestedSentence: String {
+        let names = suggested.map { "\($0.label) is probably \($0.name)" }
+        return ListFormatter.localizedString(byJoining: names) + "."
+    }
+
+    private func loadSpeakerNotes() {
+        let url = meeting.folder.appendingPathComponent("speakers.json")
+        guard let data = try? Data(contentsOf: url),
+              let record = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let list = record["speakers"] as? [[String: Any]] else {
+            suggested = []
+            autoNamed = []
+            return
+        }
+        suggested = list.compactMap { s in
+            guard !(s["named"] as? Bool ?? false), let label = s["label"] as? String,
+                  let name = s["suggestion"] as? String else { return nil }
+            let clue = (s["clues"] as? [[String: Any]])?.first?["text"] as? String
+            return (label, name, clue)
+        }
+        autoNamed = UserDefaults.standard.bool(forKey: "autoSeen|" + meeting.id) ? []
+            : list.compactMap { s in (s["auto_named"] as? Bool ?? false) ? s["label"] as? String : nil }
+        // Older recordings: look for names in the conversation once (no model, a second or two).
+        if meeting.unnamed > 0, !list.contains(where: { $0["clues"] != nil }),
+           !UserDefaults.standard.bool(forKey: "clues|" + meeting.id) {
+            UserDefaults.standard.set(true, forKey: "clues|" + meeting.id)
+            OwnscribeJSON.run(model.ownscribePath, ["speakers", "clues", meeting.folder.path, "--json"]) { data in
+                if data != nil { loadSpeakerNotes() }
+            }
         }
     }
 
@@ -1637,6 +1709,7 @@ struct MeetingDetailView: View {
             languages = parsed.languages
         }
         summary = MeetingFiles.summary(meeting.folder).flatMap { try? String(contentsOf: $0, encoding: .utf8) }
+        loadSpeakerNotes()
         template = MeetingFiles.template(meeting.folder)
         chapters = MeetingFiles.chapters(meeting.folder)
     }

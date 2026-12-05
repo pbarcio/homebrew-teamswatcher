@@ -22,6 +22,7 @@ EDITABLE: dict[str, type] = {
     "speakers.them": str,
     "speakers.split_them": bool,
     "speakers.remember_voices": bool,
+    "speakers.auto_name": bool,
     "transcription.language": str,
     "transcription.languages": list,
     "transcription.translate_to": str,
