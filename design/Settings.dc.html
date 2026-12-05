@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>TeamsWatcher Settings redesign</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+.grp{background:#fff;border:1px solid rgba(0,0,0,.08);border-radius:10px;display:flex;flex-direction:column}
+.row{display:flex;justify-content:space-between;align-items:center;gap:16px;min-height:44px;padding:8px 14px;box-sizing:border-box;border-top:1px solid rgba(0,0,0,.07);font-size:13px}
+.row:first-child{border-top:none}
+.hint{font-size:12px;color:#5a5a5f;line-height:1.4}
+.sh{font-size:12px;font-weight:600;color:#3a3a3c;margin:0 0 6px 4px}
+.btn{font:inherit;font-size:13px;background:#fff;border:1px solid rgba(0,0,0,.18);border-radius:6px;padding:3px 10px;color:#1d1d1f}
+.fld{font:inherit;font-size:13px;border:1px solid rgba(0,0,0,.18);border-radius:6px;padding:4px 8px;width:220px;box-sizing:border-box}
+input[type=checkbox]{accent-color:#0A64D6;width:16px;height:16px;margin:0}
+.tab{font:inherit;background:none;border:none;border-radius:7px;padding:6px 12px;display:flex;flex-direction:column;align-items:center;gap:3px;font-size:11px;color:#3a3a3c;min-width:76px;cursor:pointer}
+a{color:#0A64D6}a:hover{color:#084ea8}
+</style>
+</helmet>
+<div style="width: 880px; min-height: 960px; box-sizing: border-box; padding: 48px 80px; background: #ECECEF; font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', Inter, sans-serif; color: #1d1d1f">
+  <div style="width: 720px; background: #F3F3F5; border-radius: 12px; border: 1px solid rgba(0,0,0,.14); box-shadow: 0 22px 60px rgba(0,0,0,.22); overflow: hidden">
+    <div style="background: #E8E8EB; border-bottom: 1px solid rgba(0,0,0,.1); padding: 10px 14px 8px; display: flex; flex-direction: column; gap: 6px">
+      <div style="display: flex; align-items: center; gap: 8px">
+        <span style="width: 12px; height: 12px; border-radius: 50%; background: #c9c9cd"></span>
+        <span style="width: 12px; height: 12px; border-radius: 50%; background: #c9c9cd"></span>
+        <span style="width: 12px; height: 12px; border-radius: 50%; background: #c9c9cd"></span>
+        <h1 style="flex: 1; text-align: center; margin: 0 52px 0 0; font-size: 13px; font-weight: 600">{{tabTitle}}</h1>
+      </div>
+      <div style="display: flex; justify-content: center; gap: 4px">
+        <sc-for list="{{tabs}}" as="t" hint-placeholder-count="4">
+          <button class="tab" style="{{t.style}}" onClick="{{t.pick}}">
+            <span style="font-size: 18px; line-height: 20px" aria-hidden="true">{{t.glyph}}</span>
+            <span>{{t.label}}</span>
+          </button>
+        </sc-for>
+      </div>
+    </div>
+
+    <div style="padding: 20px 24px; display: flex; flex-direction: column; gap: 18px">
+      <sc-if value="{{isRecording}}" hint-placeholder-val="{{ true }}">
+        <div>
+          <div class="sh">For each call</div>
+          <div class="grp">
+            <div class="row"><div><div>Create summary</div><div class="hint">Key points, decisions and action items, written on this Mac.</div></div><input type="checkbox" aria-label="Create summary" defaultChecked="{{ true }}"></div>
+            <div class="row"><div><div>Keep audio</div><div class="hint">Otherwise audio is deleted once it’s transcribed.</div></div><input type="checkbox" aria-label="Keep audio"></div>
+          </div>
+        </div>
+        <div>
+          <div class="sh">Record when these apps use the microphone</div>
+          <div class="grp">
+            <div class="row"><span>Microsoft Teams</span><input type="checkbox" aria-label="Microsoft Teams" defaultChecked="{{ true }}"></div>
+            <div class="row"><span>Zoom</span><input type="checkbox" aria-label="Zoom" defaultChecked="{{ true }}"></div>
+            <div class="row"><span>Webex</span><input type="checkbox" aria-label="Webex" defaultChecked="{{ true }}"></div>
+            <div class="row"><div><div>Browsers</div><div class="hint">Any website that uses the mic, such as Google Meet.</div></div><input type="checkbox" aria-label="Browsers"></div>
+            <div class="row" style="justify-content: flex-end"><button class="btn">Add App…</button></div>
+          </div>
+        </div>
+        <div>
+          <div class="sh">During a call</div>
+          <div class="grp">
+            <div class="row"><div><div>Show Live Captions when a recording starts</div><div class="hint">Captions, notes and questions about the call, on this Mac.</div></div><input type="checkbox" aria-label="Live captions on start" defaultChecked="{{ true }}"></div>
+            <div class="row"><span>Bookmark shortcut</span><span style="color: #3a3a3c">⌃⌥B</span></div>
+            <div class="row"><span>Show a notification when a call is done</span><input type="checkbox" aria-label="Notify when done" defaultChecked="{{ true }}"></div>
+            <div class="row"><span>More: record only the app’s audio, start and stop delays</span><button class="btn">Show</button></div>
+          </div>
+        </div>
+      </sc-if>
+
+      <sc-if value="{{isPeople}}" hint-placeholder-val="{{ false }}">
+        <div>
+          <div class="sh">You</div>
+          <div class="grp">
+            <div class="row"><label for="me">Your name</label><input id="me" class="fld" value="Jordan Lee"></div>
+          </div>
+        </div>
+        <div>
+          <div class="sh">Other people on the call</div>
+          <div class="grp">
+            <div class="row"><div><div>Tell voices apart</div><div class="hint">Labels them Speaker 1, Speaker 2… to name after the call.</div></div><input type="checkbox" aria-label="Tell voices apart" defaultChecked="{{ true }}"></div>
+            <div class="row"><div><div>Remember voices I name</div><div class="hint">Keeps a voiceprint on this Mac and labels them next time.</div></div><input type="checkbox" aria-label="Remember voices"></div>
+            <div class="row"><span>3 people remembered</span><span style="display: flex; gap: 8px"><button class="btn">Manage…</button><button class="btn">Forget All…</button></span></div>
+          </div>
+        </div>
+        <div>
+          <div class="sh">Languages spoken</div>
+          <div class="grp">
+            <div class="row"><span>English</span><input type="checkbox" aria-label="English" defaultChecked="{{ true }}"></div>
+            <div class="row"><span>Spanish</span><input type="checkbox" aria-label="Spanish"></div>
+            <div class="row"><label for="oth">Others</label><input id="oth" class="fld" placeholder="codes, e.g. pt, fr"></div>
+            <div class="row"><span>Add an English translation under other languages</span><input type="checkbox" aria-label="Translate to English" defaultChecked="{{ true }}"></div>
+          </div>
+        </div>
+        <div>
+          <div class="sh">Spell these correctly</div>
+          <div class="grp">
+            <div class="row" style="align-items: flex-start"><label for="voc" style="padding-top: 4px">Names and terms</label><textarea id="voc" class="fld" rows="3" style="width: 320px; resize: none" placeholder="Product, system and client names"></textarea></div>
+            <div class="row"><span>Accuracy</span><span style="color: #3a3a3c">Large v3 Turbo (recommended) ⌄</span></div>
+          </div>
+        </div>
+      </sc-if>
+
+      <sc-if value="{{isNotes}}" hint-placeholder-val="{{ false }}">
+        <div>
+          <div class="sh">Recordings</div>
+          <div class="grp">
+            <div class="row"><div><div>Folder</div><div class="hint">2026 › 2026-10 October › 2026-10-19 Mon 14.05 – Spec handoff</div></div><span style="display: flex; gap: 8px; align-items: center"><span style="color: #3a3a3c">~/ownscribe</span><button class="btn">Change…</button></span></div>
+            <div class="row"><span>Name recordings after the meeting’s window title</span><input type="checkbox" aria-label="Window titles" defaultChecked="{{ true }}"></div>
+            <div class="row"><span>Otherwise title them from what was said</span><input type="checkbox" aria-label="Titles from transcript" defaultChecked="{{ true }}"></div>
+          </div>
+        </div>
+        <div>
+          <div class="sh">Notes file</div>
+          <div class="grp">
+            <div class="row"><span>Include the transcript</span><input type="checkbox" aria-label="Include transcript" defaultChecked="{{ true }}"></div>
+            <div class="row"><span>Also copy notes to</span><span style="color: #3a3a3c">Work OneDrive › Meeting Notes ⌄</span></div>
+          </div>
+        </div>
+        <div>
+          <div class="sh">Older recordings</div>
+          <div class="grp">
+            <div class="row"><div><div>12 recordings use the old layout</div><div class="hint">Moves them into year and month folders. You see every change first.</div></div><button class="btn">Tidy…</button></div>
+          </div>
+        </div>
+      </sc-if>
+
+      <sc-if value="{{isAbout}}" hint-placeholder-val="{{ false }}">
+        <div>
+          <div class="sh">TeamsWatcher [VERSION]</div>
+          <div class="grp">
+            <div class="row"><div><div>Up to date</div><div class="hint">Checked today. Checks weekly on its own.</div></div><button class="btn">Check Now</button></div>
+          </div>
+        </div>
+        <div>
+          <div class="sh">Troubleshooting</div>
+          <div class="grp">
+            <div class="row"><span>Logs</span><span style="display: flex; gap: 8px"><button class="btn">Open Logs</button><button class="btn">Log Audio Processes</button></span></div>
+            <div class="row"><div><div>Settings files</div><div class="hint">For settings not shown here. Reload after editing by hand.</div></div><span style="display: flex; gap: 8px"><button class="btn">Open…</button><button class="btn">Reload</button></span></div>
+          </div>
+        </div>
+      </sc-if>
+    </div>
+
+    <div style="border-top: 1px solid rgba(0,0,0,.1); padding: 12px 24px; display: flex; justify-content: flex-end; gap: 8px">
+      <button class="btn">Cancel</button>
+      <button class="btn" style="background: #0A64D6; color: #fff; border-color: #0A64D6">Save</button>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":880,"height":960}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { tab: 'recording' };
+  }
+  renderVals() {
+    const defs = [
+      { id: 'recording', label: 'Recording', glyph: '●' },
+      { id: 'people', label: 'People & Language', glyph: '◐' },
+      { id: 'notes', label: 'Notes', glyph: '▤' },
+      { id: 'about', label: 'About', glyph: 'ⓘ' }
+    ];
+    const tab = this.state.tab;
+    const current = defs.find((d) => d.id === tab) || defs[0];
+    return {
+      tabs: defs.map((d) => ({
+        ...d,
+        style: d.id === tab ? 'background: rgba(10,100,214,.12); color: #0A64D6' : '',
+        pick: () => this.setState({ tab: d.id })
+      })),
+      tabTitle: current.label,
+      isRecording: tab === 'recording',
+      isPeople: tab === 'people',
+      isNotes: tab === 'notes',
+      isAbout: tab === 'about'
+    };
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Live Captions panel redesign</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+.ib{font:inherit;background:none;border:none;border-radius:6px;width:28px;height:28px;display:flex;align-items:center;justify-content:center;padding:0;color:#e8e8ea;cursor:pointer}
+.who{font-size:12px;font-weight:700;margin-bottom:2px}
+.ln{font-size:16px;line-height:1.45;color:#f5f5f7;margin:0}
+.tr{font-size:14px;line-height:1.4;color:#b8b8bd;font-style:italic;margin:2px 0 0}
+.seg{font:inherit;font-size:12px;border:none;background:none;padding:4px 12px;border-radius:5px;color:#e8e8ea;cursor:pointer}
+.chip{font:inherit;font-size:12px;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.18);color:#f5f5f7;border-radius:12px;padding:4px 10px;cursor:pointer}
+a{color:#7fb2ff}a:hover{color:#a9cbff}
+</style>
+</helmet>
+<div style="width: 880px; min-height: 900px; box-sizing: border-box; padding: 48px 60px; background: #ECECEF; font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', Inter, sans-serif; color: #1d1d1f; display: flex; flex-direction: column; gap: 20px">
+  <div>
+    <h1 style="margin: 0; font-size: 26px; font-weight: 700">Live Captions, one panel for the whole call</h1>
+    <p style="margin: 6px 0 0; font-size: 14px; color: #3a3a3c; line-height: 1.5">Floats over the meeting app. Language and text size move behind one button; notes and questions share one box.</p>
+  </div>
+  <div style="flex: 1; background: #3a3d44; border-radius: 12px; padding: 40px; display: flex; justify-content: flex-end; align-items: flex-start; min-height: 700px; box-sizing: border-box">
+    <div style="width: 440px; background: rgba(28,28,30,.94); border-radius: 14px; box-shadow: 0 20px 50px rgba(0,0,0,.45); border: 1px solid rgba(255,255,255,.1); display: flex; flex-direction: column; overflow: hidden">
+      <div style="display: flex; align-items: center; gap: 8px; padding: 10px 10px 10px 14px; border-bottom: 1px solid rgba(255,255,255,.08)">
+        <span style="width: 8px; height: 8px; border-radius: 50%; background: #FF5A4E"></span>
+        <span style="font-size: 13px; color: #f5f5f7; font-weight: 600; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">12:34 · Weekly cutover sync</span>
+        <button class="ib" aria-label="Bookmark this moment"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4z"></path></svg></button>
+        <button class="ib" aria-label="Caption options" onClick="{{toggleOptions}}"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"></path><circle cx="16" cy="7" r="2"></circle><circle cx="10" cy="17" r="2"></circle></svg></button>
+      </div>
+      <sc-if value="{{showOptions}}" hint-placeholder-val="{{ false }}">
+        <div style="padding: 12px 14px; background: rgba(255,255,255,.05); display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; font-size: 12px; color: #d8d8dc">
+          <div>Spoken<div style="color: #fff; font-size: 13px">Spanish ⌄</div></div>
+          <div>Translate to<div style="color: #fff; font-size: 13px">English ⌄</div></div>
+          <div>Text size<div style="color: #fff; font-size: 13px">A− · A+</div></div>
+          <div>Show first<div style="color: #fff; font-size: 13px">Translation ⌄</div></div>
+        </div>
+      </sc-if>
+      <div style="padding: 14px; display: flex; flex-direction: column; gap: 14px; height: 340px; overflow: hidden; box-sizing: border-box">
+        <div><div class="who" style="color: #7fb2ff">You</div><p class="ln">Can we lock the cutover date today?</p></div>
+        <div><div class="who" style="color: #FFB86B">Sarah</div><p class="ln">Sí, si el equipo de datos termina la migración el jueves.</p><p class="tr">Yes, if the data team finishes the migration on Thursday.</p></div>
+        <div><div class="who" style="color: #C7A8FF">Speaker 2</div><p class="ln">Thursday works. I’ll confirm with them after this.</p></div>
+        <div><div class="who" style="color: #FFB86B">Sarah</div><p class="ln" style="color: #c8c8cd">Entonces el lunes podemos…</p></div>
+      </div>
+      <sc-if value="{{hasAnswer}}" hint-placeholder-val="{{ false }}">
+        <div style="margin: 0 14px 10px; background: rgba(255,255,255,.07); border-radius: 10px; padding: 10px 12px; font-size: 13px; line-height: 1.45; color: #f5f5f7">
+          <div style="font-weight: 600; margin-bottom: 4px">What did I miss?</div>
+          Sarah agreed to the cutover date if the migration ends Thursday. Speaker 2 is confirming with the data team.
+        </div>
+      </sc-if>
+      <div style="border-top: 1px solid rgba(255,255,255,.08); padding: 10px 14px 12px; display: flex; flex-direction: column; gap: 8px">
+        <div style="display: flex; align-items: center; justify-content: space-between">
+          <div style="display: inline-flex; background: rgba(255,255,255,.08); border-radius: 7px; padding: 2px">
+            <sc-for list="{{modes}}" as="m" hint-placeholder-count="2">
+              <button class="seg" style="{{m.style}}" onClick="{{m.pick}}">{{m.label}}</button>
+            </sc-for>
+          </div>
+          <button class="chip" onClick="{{catchUp}}">What did I miss?</button>
+        </div>
+        <label for="box" style="position: absolute; left: -9999px">{{boxLabel}}</label>
+        <input id="box" placeholder="{{placeholder}}" style="font: inherit; font-size: 13px; background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.16); border-radius: 8px; padding: 7px 10px; color: #fff">
+        <div style="font-size: 11px; color: #a8a8ad">{{footnote}}</div>
+      </div>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":880,"height":900}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { mode: 'note', options: false, answer: true };
+  }
+  renderVals() {
+    const mode = this.state.mode;
+    const defs = [{ id: 'note', label: 'Note' }, { id: 'ask', label: 'Ask' }];
+    return {
+      modes: defs.map((d) => ({
+        ...d,
+        style: d.id === mode ? 'background: rgba(255,255,255,.2); font-weight: 600' : '',
+        pick: () => this.setState({ mode: d.id })
+      })),
+      placeholder: mode === 'note' ? 'A note for this moment' : 'Ask about this call, e.g. what did they just ask me?',
+      boxLabel: mode === 'note' ? 'Note' : 'Question',
+      footnote: mode === 'note' ? 'Return saves it to the transcript at this time. 2 notes so far.' : 'Answered by the local model from the call so far.',
+      showOptions: this.state.options,
+      toggleOptions: () => this.setState({ options: !this.state.options }),
+      hasAnswer: this.state.answer,
+      catchUp: () => this.setState({ answer: !this.state.answer })
+    };
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>People and topics</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+.pan{background:#fff;border-radius:14px;border:1px solid rgba(0,0,0,.1);padding:24px 26px;display:flex;flex-direction:column;gap:16px;box-sizing:border-box;height:740px}
+.lab{font-size:11px;font-weight:700;letter-spacing:.06em;color:#5a5a5f;margin-bottom:4px}
+.row{display:flex;justify-content:space-between;gap:12px;padding:7px 0;border-top:1px solid rgba(0,0,0,.07);font-size:14px;line-height:1.4}
+.sub{font-size:12px;color:#5a5a5f;white-space:nowrap}
+.ev{display:grid;grid-template-columns:70px 14px minmax(0,1fr);gap:10px;font-size:14px;line-height:1.45}
+.dot{width:10px;height:10px;border-radius:50%;margin-top:5px}
+a{color:#0A64D6}a:hover{color:#084ea8}
+</style>
+</helmet>
+<div style="width: 1440px; min-height: 860px; box-sizing: border-box; padding: 48px 80px; background: #ECECEF; font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', Inter, sans-serif; color: #1d1d1f; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 32px">
+  <div class="pan">
+    <div style="display: flex; gap: 14px; align-items: center">
+      <div style="width: 52px; height: 52px; border-radius: 50%; background: #FFE2C4; color: #7a4a00; font-weight: 700; font-size: 20px; display: flex; align-items: center; justify-content: center">SK</div>
+      <div><h1 style="margin: 0; font-size: 22px">Sarah Kim</h1><div class="sub">12 meetings together · last Oct 19 · voice remembered</div></div>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px">
+      <div><div class="lab">YOU OWE SARAH</div><div class="row"><span>Rollback plan</span><span class="sub" style="color: #A1251B">today</span></div><div class="row"><span>Migration scripts</span><span class="sub">next week</span></div></div>
+      <div><div class="lab">SARAH OWES YOU</div><div class="row"><span>Import format</span><span class="sub" style="color: #8a5a00">asked twice</span></div></div>
+    </div>
+    <div><div class="lab">WHAT SHE CARES ABOUT</div><div style="font-size: 14px; line-height: 1.5; color: #2c2c2e">The vendor’s data format, keeping the old export working, and Thursday as a hard deadline for the data team.</div></div>
+    <div><div class="lab">DECISIONS WITH SARAH</div>
+      <div class="row"><span>Ship the read-only view first</span><span class="sub">Oct 19</span></div>
+      <div class="row"><span>Code freeze moves to Wednesday</span><span class="sub">Oct 16</span></div>
+    </div>
+    <div><div class="lab">RECENT MEETINGS</div>
+      <div class="row"><span>Spec handoff</span><span class="sub">Oct 19 · 48 min</span></div>
+      <div class="row"><span>Weekly cutover sync</span><span class="sub">Oct 16 · 30 min</span></div>
+      <div class="row"><span>Go-live planning</span><span class="sub">Oct 12 · 55 min</span></div>
+    </div>
+  </div>
+
+  <div class="pan">
+    <div>
+      <div class="lab" style="color: #0A64D6">TOPIC</div>
+      <h1 style="margin: 0; font-size: 22px">Import format</h1>
+      <div class="sub">Mentioned in 4 meetings over 2 weeks · not decided yet</div>
+    </div>
+    <div style="display: flex; flex-direction: column; gap: 16px; position: relative">
+      <div style="position: absolute; left: 84px; top: 8px; bottom: 8px; width: 2px; background: #E2E2E6"></div>
+      <div class="ev"><span class="sub">Oct 5</span><span class="dot" style="background: #9aa0aa"></span><div><b>Raised</b> in Vendor kickoff: the vendor asked for CSV. <a href="#">at 22:10</a></div></div>
+      <div class="ev"><span class="sub">Oct 12</span><span class="dot" style="background: #E08A00"></span><div><b>Debated</b> in Go-live planning: JSON keeps nested fields; no decision. <a href="#">at 14:02</a></div></div>
+      <div class="ev"><span class="sub">Oct 16</span><span class="dot" style="background: #E08A00"></span><div><b>Blocking</b>: Dev can’t start the migration scripts without it. <a href="#">at 7:45</a></div></div>
+      <div class="ev"><span class="sub">Oct 19</span><span class="dot" style="background: #0A64D6"></span><div><b>Owner set</b>: Sarah decides by Friday. <a href="#">at 12:40</a></div></div>
+    </div>
+    <div style="background: #FFF4E0; border-radius: 10px; padding: 12px 14px; font-size: 14px; line-height: 1.5">Raised 4 times without a decision. It will show up in the brief for Sarah’s next meeting and in Friday’s digest.</div>
+    <div class="sub" style="margin-top: auto; white-space: normal">Topics are found from what keeps coming up across meetings, or pinned by you. Click any line to jump to that moment.</div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":860}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>
