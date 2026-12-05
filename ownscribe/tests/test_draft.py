@@ -117,3 +117,11 @@ def test_summarizer_uses_vocabulary():
     model = Echo(SummarizationConfig())
     model.vocabulary = ["Teva"]
     assert model.summarize("hello").endswith("Spell them exactly like this: Teva.")
+
+
+def test_polish_mode(capsys):
+    model = FakeModel("Hi Ana, thanks for the notes.")
+    assert draft(Config(), "um hi ana uh thanks for the the notes", mode="polish", as_json=True,
+                 summarizer=model) == 0
+    assert "dictated" in model.prompts[0][1]
+    assert "Hi Ana, thanks" in capsys.readouterr().out

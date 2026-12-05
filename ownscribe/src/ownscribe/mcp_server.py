@@ -83,7 +83,133 @@ TOOLS = [
         },
         "annotations": {"readOnlyHint": True},
     },
+    {
+        "name": "list_decisions",
+        "description": "What meetings decided (and, optionally, left open), newest first, each with its "
+                       "meeting id, date, title and time into the recording.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "since": _DATE,
+                "until": _DATE,
+                "project": {"type": "string", "description": "Only meetings in this project."},
+                "query": {"type": "string", "description": "Only decisions containing this text."},
+                "include_questions": {"type": "boolean", "description": "Also the open questions (default false)."},
+                "limit": {"type": "integer", "description": "At most this many (default 50)."},
+            },
+        },
+        "annotations": {"readOnlyHint": True},
+    },
+    {
+        "name": "list_people",
+        "description": "People who spoke in meetings: how many meetings, when last, their projects and "
+                       "open action items. With a name, that person's recent meetings too.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "Only people whose name contains this text."},
+                "since": _DATE,
+            },
+        },
+        "annotations": {"readOnlyHint": True},
+    },
+    {
+        "name": "list_topics",
+        "description": "Topics (chapter titles) that came up across meetings, most frequent first, with the "
+                       "meetings each came up in.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "since": _DATE,
+                "project": {"type": "string"},
+                "query": {"type": "string", "description": "Only topics containing this text."},
+                "limit": {"type": "integer", "description": "At most this many topics (default 40)."},
+            },
+        },
+        "annotations": {"readOnlyHint": True},
+    },
+    {
+        "name": "project_status",
+        "description": "Where a project stands: its recent meetings, decisions, open questions and open "
+                       "action items by owner. Without a project, lists the projects.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "project": {"type": "string"},
+                "days": {"type": "integer", "description": "Meetings from the last this many days (default 30)."},
+            },
+        },
+        "annotations": {"readOnlyHint": True},
+    },
+    {
+        "name": "weekly_digest",
+        "description": "One week of meetings: meetings, hours, people, decisions, open questions and "
+                       "action items.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "week": {"type": "string", "description": "2026-W49, any date in the week, or empty for this week."},
+            },
+        },
+        "annotations": {"readOnlyHint": True},
+    },
+    {
+        "name": "meeting_brief",
+        "description": "What to know before a meeting, from earlier meetings with the same name: when it "
+                       "last met, what was decided, what's still open, open action items, who comes.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "title": {"type": "string", "description": "The upcoming meeting's title."},
+            },
+            "required": ["title"],
+        },
+        "annotations": {"readOnlyHint": True},
+    },
 ]
+
+PROMPTS = [
+    {
+        "name": "brief",
+        "title": "Brief me before a meeting",
+        "description": "What to know before a meeting, from the earlier ones in the series.",
+        "arguments": [{"name": "title", "description": "The meeting's title", "required": True}],
+    },
+    {
+        "name": "recall",
+        "title": "What did we say about…",
+        "description": "Find what was said about a topic across meetings, with dates and quotes.",
+        "arguments": [{"name": "topic", "description": "The topic or question", "required": True}],
+    },
+    {
+        "name": "week",
+        "title": "My week in meetings",
+        "description": "A short recap of this week's meetings: decisions, open items, what I owe.",
+        "arguments": [],
+    },
+]
+
+
+def prompt_messages(name: str, args: dict) -> dict:
+    """The text of one of PROMPTS, as MCP prompts/get returns it."""
+    if name == "brief":
+        title = args.get("title") or "my next meeting"
+        text = (f"I have a meeting called \"{title}\" coming up. Use the meeting_brief tool with that title "
+                "(and get_meeting on the last one if you need more), then give me a short brief: when we last "
+                "met and with whom, what was decided, what's still open, and the action items, mine first. "
+                "Cite each point with the meeting's date.")
+    elif name == "recall":
+        topic = args.get("topic") or ""
+        text = (f"What have my meetings said about: {topic}\n\nUse search_meetings (try a couple of phrasings) "
+                "and get_meeting for context. Answer briefly, quote the key lines with who said them, and cite "
+                "each with the meeting's date, title and time.")
+    elif name == "week":
+        text = ("Use weekly_digest for this week and list_action_items, then recap my week in meetings: the main "
+                "decisions, what's still open, and what I owe people, by when. Keep it short.")
+    else:
+        raise ValueError(f"Unknown prompt: {name}")
+    return {"description": next(p["description"] for p in PROMPTS if p["name"] == name),
+            "messages": [{"role": "user", "content": {"type": "text", "text": text}}]}
 
 
 class MeetingTools:
@@ -205,6 +331,142 @@ class MeetingTools:
         return {"action_items": rows, "count": len(rows)}
 
 
+    # -- the index (decisions, people, topics, projects) -------------------------
+
+    def _entries(self):
+        from ownscribe.meetings_index import build_index
+
+        # build_index keeps its own cache: only meetings that changed are read again.
+        return build_index(self.root, self.config.speakers.me_label, self.config.speakers.them_label)
+
+    def _ref(self, e) -> dict:
+        return {"meeting_id": self._id(Path(e.folder)), "date": e.started[:10], "title": e.title}
+
+    def _filtered(self, since=None, until=None, project=None):
+        out = []
+        for e in self._entries():
+            if not self._in_range(e.started_at, since, until):
+                continue
+            if project and project.lower() not in (e.project or "").lower():
+                continue
+            out.append(e)
+        return sorted(out, key=lambda e: e.started, reverse=True)
+
+    def list_decisions(self, since=None, until=None, project=None, query=None, include_questions=False,
+                       limit=50) -> dict:
+        rows = []
+        for e in self._filtered(since, until, project):
+            items = [("decision", d) for d in e.decisions]
+            if include_questions:
+                items += [("open_question", q) for q in e.questions]
+            for kind, item in items:
+                if query and query.lower() not in item.text.lower():
+                    continue
+                rows.append({"kind": kind, "text": item.text, "at": item.at, **self._ref(e)})
+        return {"decisions": rows[: int(limit or 50)], "count": len(rows)}
+
+    def list_people(self, name=None, since=None) -> dict:
+        people: dict[str, dict] = {}
+        for e in self._filtered(since):
+            for person in e.people:
+                if name and name.lower() not in person.lower():
+                    continue
+                p = people.setdefault(person, {"name": person, "meetings": 0, "last": e.started[:10],
+                                               "projects": [], "open_actions": [], "recent": []})
+                p["meetings"] += 1
+                if e.project and e.project not in p["projects"]:
+                    p["projects"].append(e.project)
+                if len(p["recent"]) < 5:
+                    p["recent"].append(self._ref(e))
+                for a in e.actions:
+                    owner = (a.get("owner") or "").lower()
+                    if not a.get("done") and owner and owner.split()[0] == person.lower().split()[0] \
+                            and len(p["open_actions"]) < 10 and a.get("text") not in \
+                            [x["text"] for x in p["open_actions"]]:
+                        p["open_actions"].append({"text": a.get("text"), "due": a.get("due_date") or a.get("due"),
+                                                  **self._ref(e)})
+        rows = sorted(people.values(), key=lambda p: (-p["meetings"], p["name"]))
+        if not name:
+            for p in rows:
+                p.pop("recent")
+        return {"people": rows[:60], "count": len(rows)}
+
+    def list_topics(self, since=None, project=None, query=None, limit=40) -> dict:
+        topics: dict[str, dict] = {}
+        for e in self._filtered(since, None, project):
+            for chapter in e.chapters:
+                title = (chapter.get("title") or "").strip()
+                if not title or (query and query.lower() not in title.lower()):
+                    continue
+                t = topics.setdefault(title.lower(), {"topic": title, "count": 0, "meetings": []})
+                t["count"] += 1
+                if len(t["meetings"]) < 6:
+                    t["meetings"].append({**self._ref(e), "at": chapter.get("start")})
+        rows = sorted(topics.values(), key=lambda t: -t["count"])
+        return {"topics": rows[: int(limit or 40)], "count": len(rows)}
+
+    def project_status(self, project=None, days=30) -> dict:
+        from datetime import timedelta
+
+        entries = self._entries()
+        if not project:
+            counts: dict[str, int] = {}
+            for e in entries:
+                if e.project:
+                    counts[e.project] = counts.get(e.project, 0) + 1
+            return {"projects": [{"name": n, "meetings": c} for n, c in sorted(counts.items())]}
+        since = (date.today() - timedelta(days=int(days or 30))).isoformat()
+        recent = self._filtered(since, None, project)
+        everything = self._filtered(None, None, project)
+        if not everything:
+            raise ValueError(f"No meetings in a project called {project!r}. Call project_status with no project "
+                             "to list them.")
+        by_owner: dict[str, list] = {}
+        for e in everything[:40]:
+            for a in e.actions:
+                if not a.get("done"):
+                    by_owner.setdefault(a.get("owner") or "No owner", []).append(
+                        {"text": a.get("text"), "due": a.get("due_date") or a.get("due"), **self._ref(e)})
+        return {
+            "project": everything[0].project,
+            "days": int(days or 30),
+            "meetings": [{**self._ref(e), "minutes": round(e.duration / 60)} for e in recent],
+            "decisions": [{"text": d.text, **self._ref(e)} for e in recent for d in e.decisions],
+            "open_questions": [{"text": q.text, **self._ref(e)} for e in recent for q in e.questions],
+            "open_actions_by_owner": by_owner,
+            "last_meeting": self._ref(everything[0]),
+        }
+
+    def weekly_digest(self, week=None) -> dict:
+        from ownscribe.briefing import digest, week_of
+
+        d = digest(self._entries(), week_of(week or None))
+        return _with_ids(self, d)
+
+    def meeting_brief(self, title) -> dict:
+        from ownscribe.briefing import brief
+
+        b = brief(self._entries(), title)
+        if b is None:
+            return {"title": title, "new": True, "note": "No earlier meeting with this name."}
+        return _with_ids(self, b)
+
+
+def _with_ids(tools: MeetingTools, value):
+    """Swaps absolute "folder" paths for meeting ids, all the way down."""
+    if isinstance(value, dict):
+        out = {}
+        for k, v in value.items():
+            if k == "folder" and isinstance(v, str):
+                out["meeting_id"] = tools._id(Path(v))
+            else:
+                out[k] = _with_ids(tools, v)
+        return out
+    if isinstance(value, list):
+        return [_with_ids(tools, v) for v in value]
+    return value
+
+
 def handle(tools: MeetingTools, message: dict) -> dict | None:
     """The response to one JSON-RPC message, or None for notifications."""
     method = message.get("method")
@@ -220,16 +482,25 @@ def handle(tools: MeetingTools, message: dict) -> dict | None:
         asked = params.get("protocolVersion")
         return ok({
             "protocolVersion": asked if asked in _PROTOCOLS else _PROTOCOLS[0],
-            "capabilities": {"tools": {}},
+            "capabilities": {"tools": {}, "prompts": {}},
             "serverInfo": {"name": "ownscribe", "version": SERVER_VERSION},
             "instructions": "Read-only access to the user's recorded meetings (TeamsWatcher/ownscribe). "
                             "Use search_meetings to find where something was said, get_meeting to read one "
-                            "meeting, and list_action_items for open tasks. Cite meetings by date and title.",
+                            "meeting, list_action_items for open tasks, list_decisions, list_people and "
+                            "list_topics across meetings, project_status for a project, weekly_digest for a "
+                            "week and meeting_brief before a meeting. Cite meetings by date and title.",
         })
     if method == "ping":
         return ok({})
     if method == "tools/list":
         return ok({"tools": TOOLS})
+    if method == "prompts/list":
+        return ok({"prompts": PROMPTS})
+    if method == "prompts/get":
+        try:
+            return ok(prompt_messages(params.get("name"), params.get("arguments") or {}))
+        except ValueError as e:
+            return {"jsonrpc": "2.0", "id": msg_id, "error": {"code": -32602, "message": str(e)}}
     if method == "tools/call":
         name = params.get("name")
         args = params.get("arguments") or {}

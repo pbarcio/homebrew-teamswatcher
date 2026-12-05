@@ -43,7 +43,8 @@ def test_handshake_and_tools(tmp_path):
     assert [r["id"] for r in replies] == [1, 2, 3]
     assert replies[0]["result"]["protocolVersion"] == "2025-03-26"
     assert {t["name"] for t in replies[1]["result"]["tools"]} == {
-        "list_meetings", "search_meetings", "get_meeting", "list_action_items"}
+        "list_meetings", "search_meetings", "get_meeting", "list_action_items", "list_decisions",
+        "list_people", "list_topics", "project_status", "weekly_digest", "meeting_brief"}
     assert replies[2]["error"]["code"] == -32601
 
 
@@ -71,3 +72,38 @@ def test_tools_read_the_library(tmp_path):
     assert items[0]["meeting_id"] == meeting_id and len(items[0]["id"]) == 8
     assert results[5]["isError"]
     assert results[6]["code"] == -32602
+
+
+def test_index_tools_and_prompts(tmp_path, monkeypatch):
+    monkeypatch.setattr("ownscribe.meetings_index._cache_path", lambda: tmp_path / "index-cache.json")
+    config, folder = _library(tmp_path)
+    (folder / "Summary.md").write_text("# Meeting Summary\n\n## Decisions\n- Cutover moves to November 9th\n\n"
+                                       "## Open Questions\n- Who signs off?\n")
+    (folder / "meeting.json").write_text(json.dumps({"project": "Teva"}))
+    replies = _run(
+        config,
+        _call(1, "list_decisions", include_questions=True),
+        _call(2, "project_status"),
+        _call(3, "project_status", project="teva", days=100000),
+        _call(4, "weekly_digest", week="2026-12-04"),
+        _call(5, "meeting_brief", title="Vendor sync"),
+        _call(6, "list_topics"),
+        _call(7, "list_people"),
+        {"jsonrpc": "2.0", "id": 8, "method": "prompts/list"},
+        {"jsonrpc": "2.0", "id": 9, "method": "prompts/get", "params": {"name": "recall",
+                                                                        "arguments": {"topic": "cutover"}}},
+        _call(10, "project_status", project="nothing"),
+    )
+    result = {r["id"]: r["result"].get("structuredContent", r["result"]) for r in replies}
+    texts = [(d["kind"], d["text"]) for d in result[1]["decisions"]]
+    assert texts == [("decision", "Cutover moves to November 9th"), ("open_question", "Who signs off?")]
+    assert result[1]["decisions"][0]["meeting_id"].endswith("Vendor sync")
+    assert result[2]["projects"] == [{"name": "Teva", "meetings": 1}]
+    assert result[3]["decisions"][0]["text"].startswith("Cutover")
+    assert "Pierce" in result[3]["open_actions_by_owner"]
+    assert len(result[4]["meetings"]) == 1 and "folder" not in result[4]["meetings"][0]
+    assert result[5]["times"] == 1 and result[5]["last"]["meeting_id"].endswith("Vendor sync")
+    assert result[6]["topics"] == [] and "people" in result[7]
+    assert {p["name"] for p in result[8]["prompts"]} == {"brief", "recall", "week"}
+    assert "cutover" in result[9]["messages"][0]["content"]["text"]
+    assert replies[-1]["result"]["isError"] is True
