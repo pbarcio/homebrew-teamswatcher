@@ -208,8 +208,12 @@ Put meetings under a client, team or piece of work:
 - **Settings → Projects:** give each project a name and the words that appear in its meetings' names (for example "northwind, cutover"). With no words, the project's own name is used.
 - **On a meeting's page:** the folder button next to the title picks a project, makes a new one, or sets **No Project**. Later meetings with the same name (ignoring dates) follow it.
 - **Then:** **All meetings ▾** at the top of the sidebar shows one project's meetings and narrows the Decisions, People and Topics pages; **Ask My Meetings** can search just one project.
-- **Project Status** (in the sidebar, once you have a project): one page per project with its open action items by owner (yours first), the decisions and open questions from its recent meetings, and the meetings themselves, over the last 7, 30 or 90 days.
-- **Draft Weekly Update** on that page: the local model writes this week's (or two weeks') status email for the client from the project's meetings: what happened, decisions, next steps with who and when, open questions. Edit it, then **Copy** or **Open as Email**. Nothing is sent by TeamsWatcher. It takes 10 to 30 seconds.
+- **Project Status** (in the sidebar, once you have a project): a page per project laid out like a meeting's summary. Pick the project from its name at the top and the period (7, 30 or 90 days, or all time). Chips under the name show the meetings, hours, people, when it last met, and what's open. Tabs:
+  - **Overview:** "Where it stands" from the latest meeting, then cards for decisions, open questions, action items, meetings, people and topics, each with **See all**.
+  - **Decisions** and **Open Questions:** grouped by meeting, with a filter box; click a time to hear where it was said.
+  - **Action Items:** a card per person (yours first). Tick items off here; **All** shows the done ones too.
+  - **Meetings:** each meeting with the start of its summary and what it decided and left open.
+  - **Weekly Update:** **Draft Weekly Update** has the local model write this week's (or two weeks') status email for the client: what happened, decisions, next steps with who and when, open questions. Edit it, then **Copy** or **Open as Email**. Nothing is sent by TeamsWatcher. It takes 10 to 30 seconds.
 
 From Terminal: `ownscribe project "<recording folder>" Northwind` (`--none`, `--auto`), `ownscribe ask --project Northwind "what's still open?"`, `ownscribe update --project Northwind --days 7`.
 
