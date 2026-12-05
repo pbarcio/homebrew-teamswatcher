@@ -286,8 +286,7 @@ enum ActionsFile {
 
 final class LibraryModel: ObservableObject {
     enum Tab: String, CaseIterable, Identifiable {
-        case summary = "Summary", transcript = "Transcript", actions = "Action Items", followup = "Follow-up Email"
-        case speakers = "Speakers", ask = "Ask"
+        case summary = "Summary", transcript = "Transcript", followup = "Follow-up Email", ask = "Ask"
         var id: String { rawValue }
     }
 
@@ -298,6 +297,8 @@ final class LibraryModel: ObservableObject {
     static let topicsID = "__topics__"
     static let digestID = "__digest__"
     static let todayID = "__today__"
+    static let askAllID = "__ask__"
+    static let reviewID = "__review__"
 
     @Published var meetings: [MeetingItem] = []
     @Published var selection: String?
@@ -325,6 +326,14 @@ final class LibraryModel: ObservableObject {
     var eventKit = CalendarLink()
     var calendarEnabled = true
     var calendar: CalendarLink? { calendarEnabled ? eventKit : nil }
+    /// The meeting whose speakers are being named, shown as a sheet over the window.
+    @Published var speakersSheet: String?
+    /// Questions across every meeting (the sidebar's Ask All Meetings).
+    lazy var askAll: AskModel = {
+        let model = AskModel()
+        model.ownscribePath = ownscribePath
+        return model
+    }()
     /// Show only this project's meetings ("" = meetings in no project; nil = all).
     @Published var projectFilter: String?
     private var insightsWatcher: AnyCancellable?
@@ -452,6 +461,16 @@ final class LibraryModel: ObservableObject {
     }
 
     var openActionCount: Int { actions.filter { !$0.done }.count }
+
+    /// Meetings that need something from you: voices to name, or no summary yet.
+    var toReview: [MeetingItem] { meetings.filter { $0.unnamed > 0 || !$0.hasSummary } }
+    var unnamedVoiceCount: Int { meetings.reduce(0) { $0 + $1.unnamed } }
+
+    /// Opens a meeting with its Name Speakers sheet.
+    func nameSpeakers(meetingID: String) {
+        selection = meetingID
+        speakersSheet = meetingID
+    }
 
     /// Meetings in the index, in the project chosen in the sidebar.
     var visibleEntries: [IndexEntry] {
@@ -644,21 +663,30 @@ struct LibraryView: View {
     var body: some View {
         NavigationSplitView {
             List(selection: $model.selection) {
-                if model.calendar != nil {
-                    Label("Today", systemImage: "sun.max").tag(LibraryModel.todayID)
-                }
                 if model.liveActive, model.liveView != nil {
-                    Section {
-                        Label {
-                            Text(model.liveTitle.map { "Live now · \($0)" } ?? "Live now").lineLimit(1)
-                        } icon: {
-                            Image(systemName: "record.circle").foregroundColor(.red)
-                                .symbolEffect(.pulse, options: .repeating)
+                    Label {
+                        HStack {
+                            Text(model.liveTitle.map { "Live now · \($0)" } ?? "Live now")
+                                .fontWeight(.semibold).lineLimit(1)
+                            Spacer()
+                            if let started = model.liveStarted {
+                                Text(timerInterval: started...Date.distantFuture, countsDown: false)
+                                    .monospacedDigit().font(.caption)
+                            }
                         }
-                        .tag(LibraryModel.liveID)
+                        .foregroundColor(.red)
+                    } icon: {
+                        Image(systemName: "record.circle").foregroundColor(.red)
+                            .symbolEffect(.pulse, options: .repeating)
                     }
+                    .tag(LibraryModel.liveID)
+                    .listRowBackground(RoundedRectangle(cornerRadius: 6).fill(Color.red.opacity(0.12)).padding(.horizontal, 8))
                 }
                 Section {
+                    if model.calendar != nil {
+                        Label("Today", systemImage: "sun.max").tag(LibraryModel.todayID)
+                    }
+                    Label("Ask All Meetings", systemImage: "sparkle.magnifyingglass").tag(LibraryModel.askAllID)
                     Label {
                         HStack {
                             Text("Action Items")
@@ -671,6 +699,25 @@ struct LibraryView: View {
                         Image(systemName: "checklist")
                     }
                     .tag(LibraryModel.actionsID)
+                    Label {
+                        HStack {
+                            Text("To Review")
+                            Spacer()
+                            if !model.toReview.isEmpty {
+                                Text("\(model.toReview.count)")
+                                    .font(.caption.weight(.semibold)).monospacedDigit()
+                                    .foregroundColor(Color(red: 0.48, green: 0.29, blue: 0))
+                                    .padding(.horizontal, 7)
+                                    .background(Capsule().fill(Color(red: 1, green: 0.91, blue: 0.76)))
+                            }
+                        }
+                    } icon: {
+                        Image(systemName: "tray")
+                    }
+                    .tag(LibraryModel.reviewID)
+                    .help("Voices to name and meetings without a summary")
+                }
+                Section {
                     Label("Decisions", systemImage: "checkmark.seal").tag(LibraryModel.decisionsID)
                     Label("People", systemImage: "person.2").tag(LibraryModel.peopleID)
                     Label("Topics", systemImage: "number").tag(LibraryModel.topicsID)
@@ -713,6 +760,14 @@ struct LibraryView: View {
                 }
             } else if model.selection == LibraryModel.actionsID {
                 ActionItemsView(model: model)
+            } else if model.selection == LibraryModel.askAllID {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("Ask All Meetings").font(.title2.bold()).padding(16)
+                    Divider()
+                    AskView(model: model.askAll)
+                }
+            } else if model.selection == LibraryModel.reviewID {
+                ToReviewView(model: model)
             } else if model.selection == LibraryModel.decisionsID {
                 DecisionsView(model: model, insights: model.insights)
             } else if model.selection == LibraryModel.peopleID {
@@ -819,23 +874,26 @@ struct MeetingRow: View {
         return f
     }()
 
+    /// "Mon 19 · 2:05 PM · 2 voices to name": the one thing that needs you, if any.
+    static func subtitle(_ meeting: MeetingItem) -> String {
+        var parts = [format.string(from: meeting.started)]
+        if meeting.unnamed > 0 {
+            parts.append(meeting.unnamed == 1 ? "1 voice to name" : "\(meeting.unnamed) voices to name")
+        } else if meeting.openActions > 0 {
+            parts.append(meeting.openActions == 1 ? "1 action item" : "\(meeting.openActions) action items")
+        } else if !meeting.hasSummary {
+            parts.append("no summary")
+        }
+        return parts.joined(separator: " · ")
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(meeting.title).lineLimit(1)
-            HStack(spacing: 6) {
-                Text(Self.format.string(from: meeting.started))
-                if meeting.hasSummary { Image(systemName: "text.alignleft").help("Has a summary") }
-                if meeting.openActions > 0 {
-                    Label("\(meeting.openActions)", systemImage: "checklist").help("Open action items")
-                }
-                if meeting.unnamed > 0 {
-                    Label("\(meeting.unnamed)", systemImage: "person.crop.circle.badge.questionmark")
-                        .help("Voices to name")
-                }
-            }
-            .font(.caption)
-            .foregroundColor(.secondary)
-            .labelStyle(.titleAndIcon)
+            Text(Self.subtitle(meeting))
+                .font(.caption)
+                .foregroundColor(.secondary)
+                .lineLimit(1)
         }
         .padding(.vertical, 2)
     }
@@ -862,20 +920,34 @@ struct MeetingDetailView: View {
         return f
     }()
 
-    var tabs: [LibraryModel.Tab] {
-        LibraryModel.Tab.allCases.filter { $0 != .speakers || meeting.hasSpeakers }
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(meeting.title).font(.title2.bold()).textSelection(.enabled)
-                Text([Self.format.string(from: meeting.started), duration, languageNames].compactMap { $0 }
-                        .joined(separator: " · "))
-                    .foregroundColor(.secondary)
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .top, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(meeting.title).font(.title2.bold()).textSelection(.enabled)
+                        Text([Self.format.string(from: meeting.started), duration, languageNames].compactMap { $0 }
+                                .joined(separator: " · "))
+                            .foregroundColor(.secondary)
+                    }
+                    Spacer()
+                    headerButtons
+                }
+                if meeting.unnamed > 0 {
+                    HStack(spacing: 12) {
+                        Text(meeting.unnamed == 1 ? "1 voice in this call doesn't have a name yet."
+                                                  : "\(meeting.unnamed) voices in this call don't have names yet.")
+                        Spacer()
+                        Button("Name Speakers…") { model.speakersSheet = meeting.id }
+                    }
+                    .font(.callout)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(Color.orange.opacity(0.14)))
+                }
                 HStack {
                     Picker("", selection: $model.tab) {
-                        ForEach(tabs) { Text($0.rawValue).tag($0) }
+                        ForEach(LibraryModel.Tab.allCases) { Text($0.rawValue).tag($0) }
                     }
                     .pickerStyle(.segmented)
                     .labelsHidden()
@@ -885,34 +957,26 @@ struct MeetingDetailView: View {
                         ProgressView().controlSize(.small)
                         Text(message).font(.caption).foregroundColor(.secondary)
                     }
-                    if audio.playing, audio.folder == meeting.folder {
-                        Button { audio.toggle() } label: { Image(systemName: "pause.fill") }.help("Pause")
-                    }
-                    ProjectPicker(model: model, insights: model.insights, meeting: meeting)
-                    ShareMenu(model: model, meeting: meeting, summary: summary, chapters: chapters)
-                    Button { model.openNotes?(meeting.id) } label: { Image(systemName: "doc.text") }
-                        .help("Open the notes file")
-                    Button { NSWorkspace.shared.activateFileViewerSelecting([meeting.folder]) } label: {
-                        Image(systemName: "folder")
-                    }
-                    .help("Show in Finder")
                 }
             }
-            .padding(16)
+            .padding(.horizontal, 20)
+            .padding(.top, 16)
+            .padding(.bottom, 12)
             Divider()
             switch model.tab {
             case .summary: summaryView
             case .transcript: transcriptView
-            case .actions: ActionList(model: model, entries: model.actions.filter { $0.meetingID == meeting.id },
-                                      showMeeting: false)
             case .followup: FollowUpView(model: model, meeting: meeting)
-            case .speakers:
-                SpeakersView(model: model.speakersModel(for: meeting),
-                             openNotes: { model.openNotes?(meeting.id) },
-                             chooseRecording: {},
-                             close: { model.tab = .summary })
             case .ask: AskView(model: model.askModel(for: meeting))
             }
+        }
+        .sheet(isPresented: Binding(get: { model.speakersSheet == meeting.id },
+                                    set: { if !$0 { model.speakersSheet = nil } })) {
+            SpeakersView(model: model.speakersModel(for: meeting),
+                         openNotes: { model.openNotes?(meeting.id) },
+                         chooseRecording: {},
+                         close: { model.speakersSheet = nil })
+                .frame(width: 600, height: 620)
         }
         .onAppear(perform: load)
         .onChange(of: meeting.hasSummary) { _, _ in load() }
@@ -922,6 +986,52 @@ struct MeetingDetailView: View {
             notice = nil
             load()
         }
+    }
+
+    @ViewBuilder private var headerButtons: some View {
+        HStack(spacing: 6) {
+            if let audioURL = MeetingFiles.audio(meeting.folder) {
+                let mine = audio.folder == meeting.folder
+                Button {
+                    if mine { audio.toggle() } else { audio.play(audioURL, at: 0) }
+                } label: {
+                    Image(systemName: mine && audio.playing ? "pause.fill" : "play.fill")
+                }
+                .help(mine && audio.playing ? "Pause" : "Play the recording")
+            }
+            if meeting.hasSpeakers {
+                Button { model.speakersSheet = meeting.id } label: { Image(systemName: "person.2") }
+                    .help("Name the speakers in this call")
+            }
+            ProjectPicker(model: model, insights: model.insights, meeting: meeting)
+            ShareMenu(model: model, meeting: meeting, summary: summary, chapters: chapters)
+            Button { model.openNotes?(meeting.id) } label: { Image(systemName: "doc.text") }
+                .help("Open the notes file")
+            Button { NSWorkspace.shared.activateFileViewerSelecting([meeting.folder]) } label: {
+                Image(systemName: "folder")
+            }
+            .help("Show in Finder")
+        }
+    }
+
+    /// This meeting's action items, shown beside the summary.
+    private var meetingActions: [ActionEntry] { model.actions.filter { $0.meetingID == meeting.id } }
+
+    @ViewBuilder private var actionsColumn: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Action items").font(.headline).padding(.bottom, 6)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(meetingActions) { entry in
+                        Divider()
+                        CompactActionRow(model: model, entry: entry).padding(.vertical, 9)
+                    }
+                }
+            }
+        }
+        .padding(.top, 16)
+        .padding(.trailing, 20)
+        .frame(width: 320)
     }
 
     private var languageNames: String? {
@@ -943,7 +1053,6 @@ struct MeetingDetailView: View {
         summary = MeetingFiles.summary(meeting.folder).flatMap { try? String(contentsOf: $0, encoding: .utf8) }
         template = MeetingFiles.template(meeting.folder)
         chapters = MeetingFiles.chapters(meeting.folder)
-        if model.tab == .speakers && !meeting.hasSpeakers { model.tab = .summary }
     }
 
     @ViewBuilder private var summaryView: some View {
@@ -977,13 +1086,16 @@ struct MeetingDetailView: View {
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 6)
-                DocumentText(text: text, contentKey: "summary|\(meeting.id)|\(summary.count)|\(chapters.count)|\(query)",
-                             onLink: { url in
-                                 guard url.scheme == "tw-chapter",
-                                       let seconds = Double(url.absoluteString.dropFirst("tw-chapter:".count))
-                                 else { return }
-                                 model.show(meetingID: meeting.id, at: seconds)
-                             })
+                HStack(alignment: .top, spacing: 16) {
+                    DocumentText(text: text, contentKey: "summary|\(meeting.id)|\(summary.count)|\(chapters.count)|\(query)",
+                                 onLink: { url in
+                                     guard url.scheme == "tw-chapter",
+                                           let seconds = Double(url.absoluteString.dropFirst("tw-chapter:".count))
+                                     else { return }
+                                     model.show(meetingID: meeting.id, at: seconds)
+                                 })
+                    if !meetingActions.isEmpty { actionsColumn }
+                }
             }
         } else {
             VStack(alignment: .leading, spacing: 10) {
@@ -1438,7 +1550,7 @@ struct ActionList: View {
                         if showMeeting, let first = items.first {
                             Button("\(Self.format.string(from: first.started)) · \(first.meetingTitle)") {
                                 model.selection = meetingID
-                                model.tab = .actions
+                                model.tab = .summary
                             }
                             .buttonStyle(.link)
                         }
@@ -1480,6 +1592,105 @@ struct ActionList: View {
                 .font(.caption)
                 .foregroundColor(.secondary)
             }
+        }
+        .padding(.vertical, 2)
+    }
+}
+
+/// An action item in the column beside a meeting's summary: checkbox, text, then
+/// "owner · due · at 12:40".
+struct CompactActionRow: View {
+    @ObservedObject var model: LibraryModel
+    let entry: ActionEntry
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Toggle("", isOn: Binding(get: { entry.done }, set: { model.setDone(entry, $0) }))
+                .toggleStyle(.checkbox)
+                .labelsHidden()
+            VStack(alignment: .leading, spacing: 2) {
+                Text(entry.text)
+                    .strikethrough(entry.done)
+                    .foregroundColor(entry.done ? .secondary : .primary)
+                    .textSelection(.enabled)
+                HStack(spacing: 0) {
+                    let details = [entry.owner, entry.dueDate ?? entry.due].compactMap { $0 }
+                    Text(details.joined(separator: " · "))
+                    if let at = entry.at {
+                        if !details.isEmpty { Text(" · ") }
+                        Button("at \(clockString(at))") { model.show(meetingID: entry.meetingID, at: at) }
+                            .buttonStyle(.link)
+                            .help("Show this moment in the transcript")
+                    }
+                }
+                .font(.caption)
+                .foregroundColor(.secondary)
+            }
+        }
+        .font(.callout)
+    }
+}
+
+/// Meetings that need something from you: voices to name, summaries not written yet.
+struct ToReviewView: View {
+    @ObservedObject var model: LibraryModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("To Review").font(.title2.bold()).padding(16)
+            Divider()
+            let unnamed = model.meetings.filter { $0.unnamed > 0 }
+            let unsummarized = model.meetings.filter { !$0.hasSummary && MeetingFiles.transcript($0.folder) != nil }
+            if unnamed.isEmpty && unsummarized.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Nothing to review.").font(.headline)
+                    Text("Every voice has a name and every meeting has a summary.").foregroundColor(.secondary)
+                }
+                .padding(18)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            } else {
+                List {
+                    if !unnamed.isEmpty {
+                        Section("Voices to name") {
+                            ForEach(unnamed) { meeting in
+                                row(meeting) {
+                                    Button("Name Speakers…") { model.nameSpeakers(meetingID: meeting.id) }
+                                }
+                            }
+                        }
+                    }
+                    if !unsummarized.isEmpty {
+                        Section("No summary") {
+                            ForEach(unsummarized) { meeting in
+                                row(meeting) {
+                                    Button("Create Summary") {
+                                        guard let transcript = MeetingFiles.transcript(meeting.folder) else { return }
+                                        model.run(["summarize", transcript.path], message: "Summarizing \(meeting.title)…")
+                                    }
+                                    .disabled(model.busyMessage != nil)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func row(_ meeting: MeetingItem, @ViewBuilder action: () -> some View) -> some View {
+        HStack {
+            Button {
+                model.selection = meeting.id
+                model.tab = .summary
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(meeting.title)
+                    Text(MeetingRow.subtitle(meeting)).font(.caption).foregroundColor(.secondary)
+                }
+            }
+            .buttonStyle(.plain)
+            Spacer()
+            action()
         }
         .padding(.vertical, 2)
     }
