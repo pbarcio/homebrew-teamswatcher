@@ -696,6 +696,11 @@ struct AboutTab: View {
                     Spacer()
                     Button("Check Now", action: checkForUpdates)
                 }
+                HStack {
+                    Text("Welcome tour")
+                    Spacer()
+                    Button("Show Again") { NotificationCenter.default.post(name: .twShowWelcome, object: nil) }
+                }
             }
             Section("Troubleshooting") {
                 HStack {
