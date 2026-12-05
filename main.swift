@@ -750,6 +750,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     var searchHotKey: HotKey?
     var draftHotKey: HotKey?
     var dictationHotKey: HotKey?
+    let welcome = WelcomeController()
     var polishHotKey: HotKey?
     lazy var quickSearch = QuickSearchController()
     lazy var drafter = DraftController()
@@ -811,6 +812,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         setUpNotifications()
         MyName.refresh(expand(config.ownscribePath))
         if config.useCalendar { eventKit.requestCalendar() }
+        NotificationCenter.default.addObserver(forName: .twShowWelcome, object: nil, queue: .main) { [weak self] _ in
+            self?.welcome.show { self?.openLibrary() }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            self?.welcome.showOnce { self?.openLibrary() }
+        }
         log("TeamsWatcher started. Config: \(configPath)")
         let watched = config.meetingApps.filter { $0.enabled }.map { $0.name }
         log("Watching: \(watched.joined(separator: ", "))")
