@@ -71,6 +71,8 @@ final class SpeakersModel: ObservableObject {
     @Published var saving = false
     @Published var error: String?
     @Published var message: String?
+    /// People invited to the meeting (from the calendar), offered as names.
+    @Published var attendees: [String] = []
     var ownscribePath = ""
     var onSaved: ((String) -> Void)?
     /// Each row is its own ObservableObject; forward their edits so the window (and the
@@ -87,6 +89,11 @@ final class SpeakersModel: ObservableObject {
         self.folder = folder
         error = nil
         message = nil
+        attendees = []
+        if let data = try? Data(contentsOf: URL(fileURLWithPath: folder).appendingPathComponent("meeting.json")),
+           let info = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            attendees = (info["attendees"] as? [String]) ?? []
+        }
         let url = URL(fileURLWithPath: folder).appendingPathComponent("speakers.json")
         guard let data = try? Data(contentsOf: url),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -207,7 +214,9 @@ struct SpeakersView: View {
                         Text(model.title).font(.headline)
                     }
                     ForEach(model.speakers) { entry in
-                        SpeakerRow(entry: entry)
+                        SpeakerRow(entry: entry, attendees: model.attendees.filter { name in
+                            !model.speakers.contains { $0 !== entry && $0.name == name }
+                        })
                     }
                     Section {
                         if model.canRemember {
@@ -251,6 +260,7 @@ struct SpeakersView: View {
 
 struct SpeakerRow: View {
     @ObservedObject var entry: SpeakerEntry
+    var attendees: [String] = []
 
     var body: some View {
         Section {
@@ -267,6 +277,16 @@ struct SpeakerRow: View {
             HStack {
                 TextField("Name", text: $entry.name, prompt: Text(entry.label))
                     .textFieldStyle(.roundedBorder)
+                if !attendees.isEmpty {
+                    Menu("Invited") {
+                        ForEach(attendees, id: \.self) { name in
+                            Button(name) { entry.name = name }
+                        }
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .help("People invited to this meeting, from your calendar")
+                }
                 if let suggestion = entry.suggestion, entry.name != suggestion {
                     Button("Use “\(suggestion)”") { entry.name = suggestion }
                         .help(entry.suggestionNote ?? "")

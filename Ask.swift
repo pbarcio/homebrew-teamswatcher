@@ -42,6 +42,8 @@ final class AskModel: ObservableObject {
     var ownscribePath = ""
     /// When set, questions are about this one meeting's folder.
     var folder: String?
+    /// When set (and there's no folder), only this project's meetings are searched.
+    @Published var project = ""
     private var process: Process?
 
     static let examples = [
@@ -86,7 +88,8 @@ final class AskModel: ObservableObject {
 
         let process = Process()
         process.executableURL = URL(fileURLWithPath: ownscribePath)
-        process.arguments = ["ask", "--json"] + (folder.map { ["--folder", $0] } ?? []) + [question]
+        let scope = folder.map { ["--folder", $0] } ?? (project.isEmpty ? [] : ["--project", project])
+        process.arguments = ["ask", "--json"] + scope + [question]
         var env = ProcessInfo.processInfo.environment
         env["PATH"] = shellPath
         env["PYTHONUNBUFFERED"] = "1"
@@ -210,6 +213,18 @@ struct AskView: View {
                     .buttonStyle(.borderless)
                     .disabled(model.busy)
                     .help("Clear these questions")
+                }
+                if model.folder == nil {
+                    let projects = ProjectsFile.names
+                    if !projects.isEmpty {
+                        Picker("", selection: $model.project) {
+                            Text("All meetings").tag("")
+                            ForEach(projects, id: \.self) { Text($0).tag($0) }
+                        }
+                        .labelsHidden()
+                        .fixedSize()
+                        .help("Search all your meetings, or just one project's")
+                    }
                 }
                 TextField("Ask about your meetings…", text: $model.input, axis: .vertical)
                     .textFieldStyle(.roundedBorder)

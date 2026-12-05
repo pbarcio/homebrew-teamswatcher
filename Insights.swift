@@ -100,6 +100,10 @@ struct IndexEntry: Codable, Identifiable {
     let actions: [IndexAction]
     let people: [String]
     let duration: Double
+    let attendees: [String]?
+    /// Set by hand ("" = no project), or nil when worked out from the name.
+    let manual_project: String?
+    let project: String?
 
     var id: String { folder }
     var date: Date { parseIndexDate(started) }
@@ -145,7 +149,9 @@ final class InsightsModel: ObservableObject {
     }
 
     /// Everyone named in a meeting, most met first.
-    var people: [Person] {
+    var people: [Person] { peopleOf(entries) }
+
+    func peopleOf(_ entries: [IndexEntry]) -> [Person] {
         var order: [String] = []
         var byKey: [String: (String, [IndexEntry])] = [:]
         for entry in entries {
@@ -285,7 +291,7 @@ struct DecisionsView: View {
     }
 
     private var groups: [(IndexEntry, [IndexItem])] {
-        insights.entries.compactMap { entry in
+        model.visibleEntries.compactMap { entry in
             let items = (showQuestions ? entry.questions : entry.decisions)
                 .filter { matches(query, $0.text, entry.title) }
             return items.isEmpty ? nil : (entry, items)
@@ -318,11 +324,12 @@ struct PeopleView: View {
     @State private var query = ""
 
     var body: some View {
-        let people = insights.people.filter { matches(query, $0.name) }
+        let everyone = insights.peopleOf(model.visibleEntries)
+        let people = everyone.filter { matches(query, $0.name) }
         VStack(alignment: .leading, spacing: 0) {
             PageHeader(title: "People", subtitle: "Who you meet, and what's open with them.") { EmptyView() }
             Divider()
-            if insights.people.isEmpty {
+            if everyone.isEmpty {
                 EmptyNote(title: insights.loading && !insights.loaded ? "Reading your meetings…" : "No names yet.",
                           detail: "People appear once their voices are named in a meeting (Speakers tab), or when "
                             + "an action item is given to them.")
@@ -343,7 +350,7 @@ struct PeopleView: View {
                     }
                     .frame(width: 230)
                     Divider()
-                    if let person = insights.people.first(where: { $0.name == selected }) ?? people.first {
+                    if let person = everyone.first(where: { $0.name == selected }) ?? people.first {
                         PersonDetail(model: model, person: person)
                             .id(person.name)
                     } else {
@@ -478,7 +485,7 @@ struct TopicsView: View {
     private var topics: [Topic] {
         var order: [String] = []
         var map: [String: Topic] = [:]
-        for entry in insights.entries {
+        for entry in model.visibleEntries {
             for chapter in entry.chapters where matches(query, chapter.title, chapter.gist ?? "", entry.title) {
                 let key = chapter.title.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted)
                     .filter { !$0.isEmpty }.joined(separator: " ")
