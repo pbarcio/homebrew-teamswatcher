@@ -98,8 +98,8 @@ def _projects_by_folder(output_dir: Path, me: str) -> dict[str, str]:
 
 def all_commitments(output_dir: Path, me_label: str, open_only: bool = False,
                     projects: dict[str, str] | None = None) -> list[dict]:
-    """Every commitment, from meetings and typed in, each with "direction", "source" and
-    "project". Meeting items come newest meeting first, then typed items newest first."""
+    """Every commitment, from meetings, emails and typed in, each with "direction", "source"
+    (meeting, email or typed) and "project". Meetings first (newest first), then emails, then typed."""
     output_dir = Path(output_dir)
     mine = my_names(me_label)
     if projects is None:
@@ -108,6 +108,14 @@ def all_commitments(output_dir: Path, me_label: str, open_only: bool = False,
     for row in all_actions(output_dir, open_only=open_only):
         row["source"] = "meeting"
         row["project"] = row.get("project") if row.get("project") is not None else projects.get(row["folder"], "")
+        row["direction"] = direction(row.get("owner"), mine)
+        rows.append(row)
+    from ownscribe.emails import email_actions
+
+    for row in email_actions(output_dir, open_only=open_only):
+        row["source"] = "email"
+        row["project"] = row["project"] if row.get("project") is not None else row.pop("email_project", "")
+        row.pop("email_project", None)
         row["direction"] = direction(row.get("owner"), mine)
         rows.append(row)
     folder = typed_folder(output_dir)

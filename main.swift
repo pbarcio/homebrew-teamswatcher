@@ -635,6 +635,8 @@ final class Session {
     /// The calendar event going on when recording started.
     var calendarTitle: String?
     var attendees: [String] = []
+    /// The calendar invite's text (agenda), for the summary.
+    var invite = ""
     /// Discard This Call: ownscribe deletes the recording instead of transcribing it.
     var discard = false
 
@@ -661,6 +663,7 @@ final class Session {
         if discard { options["discard"] = true }
         if let title = meetingTitle { options["title"] = title }
         if !attendees.isEmpty { options["attendees"] = attendees }
+        if !invite.isEmpty { options["invite"] = invite }
         if !bookmarks.isEmpty { options["bookmarks"] = bookmarks.map { $0.timeIntervalSince1970 } }
         if !notes.isEmpty {
             options["notes"] = notes.map { ["at": $0.0.timeIntervalSince1970, "text": $0.1] as [String: Any] }
@@ -1381,6 +1384,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         if kind == "call", config.useCalendar, let event = eventKit.meeting(at: Date()) {
             session.calendarTitle = event.title
             session.attendees = event.attendees
+            session.invite = event.notes
             log("Calendar: \(event.title) with \(event.attendees.count) invited")
         }
         session.writeOptions(saveRecording: config.saveRecording, createSummary: config.createSummary)

@@ -1076,7 +1076,7 @@ def commitments_list(ctx: click.Context, open_only: bool, which: str | None, pro
         return
     for row in rows:
         box = "[x]" if row["done"] else "[ ]"
-        source = f"{row['meeting']}, {row['started'][:10]}" if row["source"] == "meeting" else "typed"
+        source = "typed" if row["source"] == "typed" else f"{row['meeting']}, {(row['started'] or '')[:10]}"
         extra = ", ".join(x for x in (row.get("owner"), row.get("due_date") or row.get("due"), row["project"]) if x)
         click.echo(f"{box} {row['text']}" + (f" ({extra})" if extra else "") + f"  · {source}")
 
@@ -1129,6 +1129,79 @@ def commitments_set(folder: str, item_id: str, owner, project, due_date, done, d
     if not update(Path(folder), item_id, **fields):
         click.echo(f"Error: no item {item_id} in {folder}", err=True)
         raise SystemExit(1)
+
+
+@cli.group()
+def email() -> None:
+    """Emails as a source of commitments (drag them into TeamsWatcher, or import .eml files)."""
+
+
+@email.command("import")
+@click.argument("files", nargs=-1, required=True, type=click.Path(exists=True, dir_okay=False))
+@click.option("--project", default=None, help="File them under this project.")
+@click.option("--meeting", default=None, type=click.Path(exists=True, file_okay=False),
+              help="A meeting folder they belong to.")
+@click.option("--extract/--no-extract", default=True, help="Find commitments with the local model.")
+@click.option("--json", "as_json", is_flag=True, help="One JSON line per file.")
+@click.pass_context
+def email_import(ctx: click.Context, files: tuple[str, ...], project: str | None, meeting: str | None,
+                 extract: bool, as_json: bool) -> None:
+    """Copy .eml files in. The same email twice is skipped; a copy under a new id is reported."""
+    import json
+    from pathlib import Path
+
+    from ownscribe.emails import import_email
+
+    config = ctx.obj["config"]
+    summarizer = None
+    if extract and config.summarization.enabled:
+        from ownscribe.pipeline import create_summarizer
+
+        summarizer = create_summarizer(config)
+        if not summarizer.is_available():
+            summarizer.close()
+            summarizer = None
+            click.echo("The summary model isn't available: emails are filed without commitments.", err=True)
+    try:
+        for path in files:
+            if not path.lower().endswith(".eml"):
+                result = {"status": "unsupported", "file": path, "subject": Path(path).name}
+            else:
+                try:
+                    result = import_email(config.output.resolved_dir, Path(path), project=project, meeting=meeting,
+                                          summarizer=summarizer, me=config.speakers.me_label)
+                except Exception as exc:  # one bad file shouldn't stop the rest
+                    result = {"status": "failed", "error": str(exc), "subject": Path(path).name}
+                result["file"] = path
+            if as_json:
+                click.echo(json.dumps(result, ensure_ascii=False), nl=True)
+            else:
+                notes = {"added": f"added ({result.get('items', 0)} commitments)", "duplicate": "already in (same email)",
+                         "copy": "looks like a copy of one already in", "unsupported": "not an .eml file",
+                         "failed": "failed: " + result.get("error", "")}
+                click.echo(f"{result.get('subject')}: {notes.get(result['status'], result['status'])}")
+    finally:
+        if summarizer is not None:
+            summarizer.close()
+
+
+@email.command("list")
+@click.option("--project", default=None)
+@click.pass_context
+def email_list(ctx: click.Context, project: str | None) -> None:
+    """Imported emails as JSON, newest first."""
+    import json
+
+    from ownscribe.actions import read_actions
+    from ownscribe.emails import all_emails
+
+    rows = []
+    for folder, info in all_emails(ctx.obj["config"].output.resolved_dir):
+        if project is not None and (info.get("project") or "") != project:
+            continue
+        items = [i for i in read_actions(folder) if not i.dismissed]
+        rows.append({**info, "folder": str(folder), "items": len(items), "open": sum(not i.done for i in items)})
+    click.echo(json.dumps(rows, ensure_ascii=False))
 
 
 @cli.command("mcp")

@@ -18,6 +18,8 @@ struct CalendarMeeting: Identifiable, Hashable {
     let attendees: [String]
     let location: String
     let isOnline: Bool
+    /// The event's description: the agenda, or the Outlook invite's text.
+    var notes: String = ""
 }
 
 final class CalendarLink {
@@ -99,7 +101,20 @@ final class CalendarLink {
             .contains { text.contains($0) }
         return CalendarMeeting(id: "\(event.calendarItemIdentifier)|\(event.startDate.timeIntervalSince1970)",
                                title: event.title ?? "Meeting", start: event.startDate, end: event.endDate,
-                               attendees: attendees, location: event.location ?? "", isOnline: online)
+                               attendees: attendees, location: event.location ?? "", isOnline: online,
+                               notes: Self.inviteText(event.notes ?? ""))
+    }
+
+    /// The invite's own words: without the Teams or Zoom join block that Outlook adds at the end.
+    static func inviteText(_ notes: String) -> String {
+        var lines: [String] = []
+        for line in notes.components(separatedBy: .newlines) {
+            let lower = line.lowercased()
+            if lower.contains("microsoft teams meeting") || lower.contains("join zoom meeting")
+                || lower.contains("join the meeting now") || lower.hasPrefix("_____") { break }
+            lines.append(line)
+        }
+        return lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// "Sarah Lee", or "sarah.lee" from sarah.lee@example.com when there's no name.
@@ -127,6 +142,7 @@ final class CalendarLink {
             reminder.calendar = list
             reminder.title = item.text
             var notes = item.isTyped ? "Added in TeamsWatcher, \(Self.day.string(from: item.started))"
+                : item.isEmail ? "From the email “\(item.meetingTitle)” (\(item.sender ?? "")), \(Self.day.string(from: item.started))"
                 : "From “\(item.meetingTitle)”, \(Self.day.string(from: item.started))"
             if let owner = item.owner { notes += "\nOwner: \(owner)" }
             if let due = item.due { notes += "\nDue: \(due)" }
@@ -417,10 +433,7 @@ struct TodayView: View {
                             .foregroundColor(.secondary)
                             .padding(.leading, 26)
                     } else {
-                        Button("from \(entry.meetingTitle) · \(Self.day.string(from: entry.started))") {
-                            if let at = entry.at { model.show(meetingID: entry.meetingID, at: at) }
-                            else { model.selection = entry.meetingID; model.tab = .summary }
-                        }
+                        Button("from " + model.sourceLabel(entry, format: Self.day)) { model.openSource(entry) }
                         .buttonStyle(.link)
                         .font(.caption)
                         .padding(.leading, 26)

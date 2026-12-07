@@ -7,7 +7,7 @@ import SwiftUI
 struct ProjectStatusView: View {
     enum Tab: String, CaseIterable, Identifiable {
         case overview = "Overview", decisions = "Decisions", questions = "Open Questions",
-             actions = "Action Items", meetings = "Meetings", update = "Weekly Update"
+             actions = "Action Items", meetings = "Meetings", update = "Weekly Update", email = "Email"
         var id: String { rawValue }
     }
 
@@ -54,6 +54,7 @@ struct ProjectStatusView: View {
                     model.selection = folder
                 }
                 .id(project)
+                case .email: EmailsPage(model: model, project: project)
                 }
             }
         }
@@ -389,11 +390,12 @@ struct ProjectStatusView: View {
                 HStack(spacing: 6) {
                     if !showMeeting, let owner = entry.owner, !owner.isEmpty { Text(owner) }
                     if let due = entry.dueDate ?? entry.due { Text(due).foregroundColor(.orange) }
-                    Button(showMeeting ? "\(shortDay.string(from: entry.started)) · \(entry.meetingTitle)" : "Open") {
-                        if let at = entry.at { model.show(meetingID: entry.meetingID, at: at) }
-                        else { model.selection = entry.meetingID }
+                    if entry.isTyped {
+                        Text("added by you")
+                    } else {
+                        Button(showMeeting ? model.sourceLabel(entry, format: shortDay) : "Open") { model.openSource(entry) }
+                            .buttonStyle(.link)
                     }
-                    .buttonStyle(.link)
                 }
                 .font(.caption)
                 .foregroundColor(.secondary)
