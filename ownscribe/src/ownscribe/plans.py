@@ -1,5 +1,5 @@
 """Project plans: milestones, risks and issues, people and their roles, scope changes and
-resources, all set by hand in TeamsWatcher (Project › Plan).
+resources, all set by hand in TeamsWatcher (Project > Plan).
 
 One file for every project, in the notes folder: ``<notes folder>/.projects/plans.json``::
 

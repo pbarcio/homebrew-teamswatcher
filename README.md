@@ -76,7 +76,9 @@ Calls under two minutes with almost nothing said (test calls, dropped joins) go 
 
 ## Commitments: I Owe and Waiting On
 
-Everything someone promised, from calls, emails or typed in, in two lists across every project:
+Everything someone promised, from calls, emails or typed in, in two lists across every project.
+
+![I Owe: commitments grouped by due date, with a Looks done? suggestion and a blocked item](docs/images/commitments.png)
 
 - **I Owe:** yours, plus items nobody has been given yet.
 - **Waiting On:** what others owe you.
@@ -92,6 +94,8 @@ Group by project, person, due date or source, or show one project. Every row say
 Nothing is ever ticked off or closed for you.
 
 ## Home and Today
+
+![Home: every project ranked by what's overdue and due, with the status you set](docs/images/home.png)
 
 **Home** shows every project on one page, ranked by facts: overdue first, then what's due soonest. Each row shows what you owe, what's overdue, what you're waiting on and for how long, the next due date and milestone, and the last meeting. Tiles at the top count what you owe, what's due today and what you're waiting on. **Export** writes the projects as Markdown (see [Projects](#projects)).
 

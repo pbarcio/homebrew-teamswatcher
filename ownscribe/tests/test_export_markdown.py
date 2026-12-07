@@ -13,7 +13,8 @@ def _meeting(root, name):
     folder = root / "2026" / "2026-03 March" / name
     folder.mkdir(parents=True)
     (folder / "Transcript.md").write_text("# Transcript\n\n**Pierce** (00:01): hello\n")
-    (folder / "Summary.md").write_text("## Summary\nCutover planning.\n\n## Decisions\n- Cutover moves to Friday night\n")
+    (folder / "Summary.md").write_text(
+        "## Summary\nCutover planning.\n\n## Decisions\n- Cutover moves to Friday night\n")
     return folder
 
 
@@ -23,7 +24,8 @@ def test_export_writes_a_file_per_project(tmp_path):
     from ownscribe.meeting_info import update_info
 
     update_info(folder, project="Northwind")
-    write_actions(folder, [ActionItem("Send the revised SOW", owner="Pierce", due_date="2026-03-06", project="Northwind"),
+    write_actions(folder, [ActionItem("Send the revised SOW", owner="Pierce", due_date="2026-03-06",
+                                      project="Northwind"),
                            ActionItem("Sign off the test plan", owner="Dana", project="Northwind")])
     add(notes, "Call the billing team", owner="Pierce")  # no project
     save(notes, "Northwind", {

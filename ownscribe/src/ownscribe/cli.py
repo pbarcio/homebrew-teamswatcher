@@ -1167,7 +1167,8 @@ def commitments_suggest(ctx: click.Context, days: int, as_json: bool) -> None:
         click.echo(json.dumps(rows, ensure_ascii=False))
         return
     for row in rows:
-        click.echo(f"Looks done? {row['text']}\n  “{row['evidence']}” ({row['source_title']}, {row['source_date'][:10]})")
+        source = f"{row['source_title']}, {row['source_date'][:10]}"
+        click.echo(f"Looks done? {row['text']}\n  “{row['evidence']}” ({source})")
     if not rows:
         click.echo("No suggestions.")
 
@@ -1229,7 +1230,8 @@ def email_import(ctx: click.Context, files: tuple[str, ...], project: str | None
             if as_json:
                 click.echo(json.dumps(result, ensure_ascii=False), nl=True)
             else:
-                notes = {"added": f"added ({result.get('items', 0)} commitments)", "duplicate": "already in (same email)",
+                notes = {"added": f"added ({result.get('items', 0)} commitments)",
+                         "duplicate": "already in (same email)",
                          "copy": "looks like a copy of one already in", "unsupported": "not an .eml file",
                          "failed": "failed: " + result.get("error", "")}
                 click.echo(f"{result.get('subject')}: {notes.get(result['status'], result['status'])}")
