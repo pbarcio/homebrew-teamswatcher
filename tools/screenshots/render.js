@@ -16,7 +16,7 @@ try { pw = require('playwright'); } catch { pw = require('playwright-core'); }
   const page = await browser.newPage({ viewport: { width: 1400, height: 900 }, deviceScaleFactor: 2 });
   await page.goto('file://' + path.join(__dirname, 'screens.html'));
   await page.evaluate(() => document.fonts.ready);
-  for (const id of ['meetings', 'project', 'search', 'transcript', 'live', 'followup', 'settings', 'menu']) {
+  for (const id of ['meetings', 'home', 'commitments', 'project', 'search', 'transcript', 'live', 'followup', 'settings', 'menu']) {
     await page.locator('#' + id).screenshot({ path: path.join(root, 'docs', 'images', id + '.png') });
     console.log('docs/images/' + id + '.png');
   }

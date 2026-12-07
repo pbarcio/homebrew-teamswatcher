@@ -18,6 +18,8 @@ struct CalendarMeeting: Identifiable, Hashable {
     let attendees: [String]
     let location: String
     let isOnline: Bool
+    /// The event's description: the agenda, or the Outlook invite's text.
+    var notes: String = ""
 }
 
 final class CalendarLink {
@@ -99,7 +101,20 @@ final class CalendarLink {
             .contains { text.contains($0) }
         return CalendarMeeting(id: "\(event.calendarItemIdentifier)|\(event.startDate.timeIntervalSince1970)",
                                title: event.title ?? "Meeting", start: event.startDate, end: event.endDate,
-                               attendees: attendees, location: event.location ?? "", isOnline: online)
+                               attendees: attendees, location: event.location ?? "", isOnline: online,
+                               notes: Self.inviteText(event.notes ?? ""))
+    }
+
+    /// The invite's own words: without the Teams or Zoom join block that Outlook adds at the end.
+    static func inviteText(_ notes: String) -> String {
+        var lines: [String] = []
+        for line in notes.components(separatedBy: .newlines) {
+            let lower = line.lowercased()
+            if lower.contains("microsoft teams meeting") || lower.contains("join zoom meeting")
+                || lower.contains("join the meeting now") || lower.hasPrefix("_____") { break }
+            lines.append(line)
+        }
+        return lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// "Sarah Lee", or "sarah.lee" from sarah.lee@example.com when there's no name.
@@ -126,7 +141,9 @@ final class CalendarLink {
             let reminder = EKReminder(eventStore: store)
             reminder.calendar = list
             reminder.title = item.text
-            var notes = "From “\(item.meetingTitle)”, \(Self.day.string(from: item.started))"
+            var notes = item.isTyped ? "Added in TeamsWatcher, \(Self.day.string(from: item.started))"
+                : item.isEmail ? "From the email “\(item.meetingTitle)” (\(item.sender ?? "")), \(Self.day.string(from: item.started))"
+                : "From “\(item.meetingTitle)”, \(Self.day.string(from: item.started))"
             if let owner = item.owner { notes += "\nOwner: \(owner)" }
             if let due = item.due { notes += "\nDue: \(due)" }
             reminder.notes = notes
@@ -175,9 +192,9 @@ enum RemindersAdded {
 
 // MARK: - Today
 
-/// The Today page: works without the calendar. What you recorded today, what happened on the
-/// last day with meetings (each meeting's summary), and every open action item with the meeting
-/// it came from. With the calendar on, today's calendar meetings come first.
+/// The Today page: works without the calendar. What you owe today and overdue, new items from
+/// the last day's calls to sort, what others owe you that has gone quiet, then today's and the
+/// last day's meetings with their summaries. With the calendar on, today's calendar comes first.
 struct TodayView: View {
     @ObservedObject var model: LibraryModel
     @State private var calendarMeetings: [CalendarMeeting] = []
@@ -208,10 +225,6 @@ struct TodayView: View {
         return (day, meetings.sorted { $0.started < $1.started })
     }
 
-    private var openActions: [ActionEntry] {
-        model.actions.filter { !$0.done }
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 4) {
@@ -223,6 +236,10 @@ struct TodayView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
                     if model.calendar != nil { calendarSection }
+                    dueSection
+                    looksDoneSection
+                    newSection
+                    quietSection
                     if !today.isEmpty {
                         section("Recorded today", "record.circle") {
                             ForEach(today.sorted { $0.started < $1.started }) { meetingRow($0) }
@@ -233,8 +250,7 @@ struct TodayView: View {
                             ForEach(meetings) { meetingRow($0) }
                         }
                     }
-                    promisedSection
-                    actionsSection
+                    linksSection
                     if model.toReview.count > 0 {
                         Button {
                             model.selection = LibraryModel.reviewID
@@ -329,43 +345,98 @@ struct TodayView: View {
         }
     }
 
-    /// Your own open action items: what you said you'd do, oldest promise first.
-    @ViewBuilder private var promisedSection: some View {
-        let mine = openActions.filter { MyName.owns($0.owner) }
-            .sorted { ($0.dueDate ?? "9999", $0.started) < ($1.dueDate ?? "9999", $1.started) }
-        if !mine.isEmpty {
-            section("You promised (\(mine.count))", "hand.raised") {
-                group(nil, Array(mine.prefix(12)), color: .secondary)
-                if mine.count > 12 {
-                    Button("All \(mine.count) in Action Items, grouped by person") {
-                        UserDefaults.standard.set("person", forKey: "actionGrouping")
-                        model.selection = LibraryModel.actionsID
+    private var todayString: String { DigestModel.dayString(Date()) }
+
+    private func daysOld(_ entry: ActionEntry) -> Int {
+        calendar.dateComponents([.day], from: calendar.startOfDay(for: entry.started),
+                                to: calendar.startOfDay(for: Date())).day ?? 0
+    }
+
+    /// What you owe today, and what's overdue.
+    @ViewBuilder private var dueSection: some View {
+        let mine = model.iOwe.filter { !$0.done }
+        let overdue = mine.filter { ($0.dueDate ?? "9999") < todayString }.sorted { ($0.dueDate ?? "") < ($1.dueDate ?? "") }
+        let dueToday = mine.filter { $0.dueDate == todayString }
+        section(overdue.isEmpty && dueToday.isEmpty ? "Nothing due today" : "You owe today", "hand.raised") {
+            if !overdue.isEmpty { group("Overdue", overdue, color: .red) }
+            if !dueToday.isEmpty { group("Due today", dueToday, color: .orange) }
+            if overdue.isEmpty && dueToday.isEmpty {
+                Text("Nothing you owe has today's date or an earlier one.").foregroundColor(.secondary)
+            }
+        }
+    }
+
+    /// Open items a later meeting or email seems to settle: confirm or say no, one click each.
+    @ViewBuilder private var looksDoneSection: some View {
+        let pending = model.actions.compactMap { entry in model.suggestion(for: entry).map { (entry, $0) } }
+        if !pending.isEmpty {
+            section("Looks done? (\(pending.count))", "questionmark.circle") {
+                Text("A later meeting or email seems to settle these. Nothing is ticked off until you say so.")
+                    .font(.caption).foregroundColor(.secondary)
+                ForEach(pending.prefix(10), id: \.0) { entry, suggestion in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(entry.text).font(.body.weight(.medium))
+                        LooksDoneRow(model: model, entry: entry, suggestion: suggestion)
                     }
-                    .buttonStyle(.link)
                 }
             }
         }
     }
 
-    @ViewBuilder private var actionsSection: some View {
-        let open = openActions.filter { !MyName.owns($0.owner) }
-        let todayString = DigestModel.dayString(Date())
-        let overdue = open.filter { ($0.dueDate ?? "9999") < todayString }
-        let soonLimit = DigestModel.dayString(Date().addingTimeInterval(7 * 86400))
-        let soon = open.filter { d in d.dueDate.map { $0 >= todayString && $0 <= soonLimit } ?? false }
-        let rest = open.filter { a in !overdue.contains(a) && !soon.contains(a) }
-        let label = MyName.value.isEmpty ? "Open action items" : "Everyone else's open items"
-        section(open.isEmpty ? "No other open action items" : "\(label) (\(open.count))", "checklist") {
-            if !overdue.isEmpty { group("Overdue", overdue, color: .red) }
-            if !soon.isEmpty { group("Due this week", soon, color: .orange) }
-            if !rest.isEmpty {
-                group(overdue.isEmpty && soon.isEmpty ? nil : "Everything else", Array(rest.prefix(25)), color: .secondary)
-                if rest.count > 25 {
-                    Button("All \(open.count) in Action Items") { model.selection = LibraryModel.actionsID }
+    /// Items from the last day's calls, to sort while they're fresh: yours, someone else's, or not one at all.
+    @ViewBuilder private var newSection: some View {
+        let ids = Set((lastDay?.1 ?? []).map(\.id))
+        let fresh = model.actions.filter { !$0.done && ids.contains($0.meetingID) }
+        if !fresh.isEmpty, let (day, _) = lastDay {
+            section("New from \(calendar.isDateInYesterday(day) ? "yesterday's" : Self.day.string(from: day)) calls (\(fresh.count))",
+                    "sparkles") {
+                Text("Check the owner while it's fresh. Nothing here is closed for you.")
+                    .font(.caption).foregroundColor(.secondary)
+                ForEach(fresh.prefix(15), id: \.self) { entry in
+                    HStack(alignment: .firstTextBaseline) {
+                        CompactActionRow(model: model, entry: entry)
+                        Spacer()
+                        if model.owed(entry) != .mine {
+                            Button("Mine") { model.setOwner(entry, model.myName) }
+                                .buttonStyle(.link)
+                                .help("Put your name on it")
+                        }
+                        Button("Not a commitment") { model.dismissItem(entry) }
+                            .buttonStyle(.link)
+                            .foregroundColor(.secondary)
+                    }
+                }
+            }
+        }
+    }
+
+    /// What others owe you that has gone quiet for a week or more, oldest first.
+    @ViewBuilder private var quietSection: some View {
+        let quiet = model.waitingOn.filter { !$0.done && daysOld($0) >= 7 }.sorted { $0.started < $1.started }
+        if !quiet.isEmpty {
+            section("Waiting on, a week or more (\(quiet.count))", "hourglass") {
+                ForEach(quiet.prefix(8), id: \.self) { entry in
+                    HStack(alignment: .firstTextBaseline) {
+                        CompactActionRow(model: model, entry: entry)
+                        Spacer()
+                        Text("\(daysOld(entry)) days").font(.caption.monospacedDigit()).foregroundColor(.orange)
+                    }
+                }
+                if quiet.count > 8 {
+                    Button("All \(quiet.count) in Waiting On") { model.selection = LibraryModel.waitingID }
                         .buttonStyle(.link)
                 }
             }
         }
+    }
+
+    private var linksSection: some View {
+        HStack(spacing: 16) {
+            Button("Everything you owe (\(model.openIOweCount))") { model.selection = LibraryModel.actionsID }
+            Button("Everything you're waiting on (\(model.openWaitingCount))") { model.selection = LibraryModel.waitingID }
+            Button("All projects") { model.selection = LibraryModel.homeID }
+        }
+        .buttonStyle(.link)
     }
 
     private func group(_ title: String?, _ items: [ActionEntry], color: Color) -> some View {
@@ -374,13 +445,17 @@ struct TodayView: View {
             ForEach(items, id: \.self) { entry in
                 VStack(alignment: .leading, spacing: 2) {
                     CompactActionRow(model: model, entry: entry)
-                    Button("from \(entry.meetingTitle) · \(Self.day.string(from: entry.started))") {
-                        if let at = entry.at { model.show(meetingID: entry.meetingID, at: at) }
-                        else { model.selection = entry.meetingID; model.tab = .summary }
+                    if entry.isTyped {
+                        Text("added by you · \(Self.day.string(from: entry.started))")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                            .padding(.leading, 26)
+                    } else {
+                        Button("from " + model.sourceLabel(entry, format: Self.day)) { model.openSource(entry) }
+                        .buttonStyle(.link)
+                        .font(.caption)
+                        .padding(.leading, 26)
                     }
-                    .buttonStyle(.link)
-                    .font(.caption)
-                    .padding(.leading, 26)
                 }
             }
         }

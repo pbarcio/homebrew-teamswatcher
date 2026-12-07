@@ -603,7 +603,22 @@ class RuntimeExtras:
     bookmarks: list[float] = field(default_factory=list)  # Unix times the user marked
     notes: list[tuple[float, str]] = field(default_factory=list)  # (Unix time, text) typed during the call
     attendees: list[str] = field(default_factory=list)  # invited, from the calendar event
+    invite: str = ""  # the calendar event's description (agenda, Outlook invite text)
     discard: bool = False  # the user threw the call away: delete it, transcribe nothing
+
+
+def with_invite(folder: Path, transcript_text: str) -> str:
+    """The transcript with the calendar invite's text (agenda) above it, when the meeting has one."""
+    from ownscribe.meeting_info import read_info
+
+    try:
+        invite = str(read_info(folder).get("invite") or "").strip()
+    except OSError:
+        invite = ""
+    if not invite:
+        return transcript_text
+    return ("Calendar invite for this meeting (context only, not part of the conversation):\n"
+            + invite[:3000] + "\n\nTranscript:\n" + transcript_text)
 
 
 def _apply_runtime_options(config: Config) -> RuntimeExtras:
@@ -639,6 +654,8 @@ def _apply_runtime_options(config: Config) -> RuntimeExtras:
         ]
     if isinstance(data.get("attendees"), list):
         extras.attendees = [a.strip() for a in data["attendees"] if isinstance(a, str) and a.strip()]
+    if isinstance(data.get("invite"), str):
+        extras.invite = data["invite"].strip()[:6000]
     if isinstance(data.get("notes"), list):
         for note in data["notes"]:
             if not isinstance(note, dict):
@@ -843,11 +860,16 @@ def run_pipeline(config: Config) -> None:
         _check_audio_silence(audio_path)
 
     # 2. Transcribe
-    if extras.attendees:
+    if extras.attendees or extras.invite:
         from ownscribe.meeting_info import update_info
 
+        values = {}
+        if extras.attendees:
+            values["attendees"] = extras.attendees
+        if extras.invite:
+            values["invite"] = extras.invite
         with contextlib.suppress(OSError):
-            update_info(out_dir, attendees=extras.attendees)
+            update_info(out_dir, **values)
     _do_transcribe_and_summarize(config, audio_path, out_dir, meeting_title=extras.title, bookmarks=bookmarks,
                                  skip_short=config.kind == "call" and config.output.skip_short_calls)
 
@@ -1245,6 +1267,7 @@ def _do_transcribe_and_summarize(
                             summary_input = annotated_speaker_text(result, bookmarks, config.speakers.me_label)
                         else:
                             summary_input = result.speaker_text
+                        summary_input = with_invite(out_dir, summary_input)
                         from ownscribe.meeting_info import update_info
                         from ownscribe.summarization.prompts import pick_template
 
