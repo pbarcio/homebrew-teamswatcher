@@ -1,6 +1,6 @@
 # Backlog mockups
 
-Generator for the "TeamsWatcher: Project Spaces mockup" design canvas: the parked
+Generator for the "TeamsWatcher: app mockups" design canvas: the parked
 backlog ideas, the commitments ("what I owe") screens, design direction B in dark
 and light, and the project management screens. Nothing here is built in the app.
 

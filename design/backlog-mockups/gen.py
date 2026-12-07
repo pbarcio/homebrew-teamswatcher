@@ -1,5 +1,6 @@
 import json, os
-OUT = os.path.join(os.path.dirname(__file__), "project")
+OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "project")
+os.makedirs(OUT, exist_ok=True)
 INK, SUB, ACC, SEL, LINE, SIDE = "#1d1d1f", "#5f6368", "#0a64d6", "#d4e3fb", "#e3e2e8", "#f3f2f7"
 P = {
  "folder": '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
@@ -77,7 +78,7 @@ right = (
  + "".join(f'<div style="padding:7px 0;border-top:1px solid #efeef3"><div style="font-weight:500">{a}</div><div style="color:{SUB};font-size:12px">{b}</div></div>' for a,b in (("Cutover runbook","Tue standup · 12:40"),("Status board","Tue standup · 04:10"),("Statement of work","Mar 3 review · 31:02")))
 )
 body1 = win(side() + f'<div style="flex:1;min-width:0;display:flex;flex-direction:column">{head("Resources")}<div style="flex:1;display:flex;gap:24px;padding:16px 24px;min-height:0"><div style="flex:1;min-width:0">{left}</div><div style="width:250px;flex:none">{right}</div></div></div>')
-add("Main.dc.html", "Resources", body1, 0, 0)
+add("Main.dc.html", "Project resources: links, snippets, notes", body1, 0, 0)
 
 # 2 Tasks list
 def task(t, pri, labels, done=False, src=""):
@@ -756,17 +757,47 @@ det6 = (panelT(T9,"WHAT CHANGED",f'<div style="font-weight:600;margin-bottom:8px
   + panelT(T9,"IMPACT",kvT(T9,(("Milestones moved","1"),("Commitments to update","3"),("People to tell","Dana, Priya, Sam")))+f'<div style="display:flex;gap:8px;margin-top:10px">{btnT(T9,"Add to update",True)}{btnT(T9,"Update milestone")}</div>'))
 b6 = pm_win(T9,"Northwind",pills+f'<div style="display:flex;gap:14px"><div style="flex:1;min-width:0">{panelT(T9,"DECISIONS AND SCOPE CHANGES",dl_,"",12 and "8px 8px")}</div><div style="width:290px;flex:none">{det6}</div></div>',"Decisions")
 add("PM-decisions.dc.html","PM: decision and scope-change log",b6,2320,840)
-canvas = {"v":3,"createdOnFiles":{"v":1,"at":"2026-12-06T12:00:00Z"},"title":"TeamsWatcher: Project Spaces mockup","launch":{"view":"canvas"},"pages":[],
+canvas = {"v":3,"createdOnFiles":{"v":1,"at":"2026-12-06T12:00:00Z"},"title":"TeamsWatcher: app mockups","launch":{"view":"canvas"},"pages":[],
  "boards":boards,"order":list(boards),"notes":{"t":{"x":0,"y":-260,"text":"Project Spaces, sketched on the project page","kind":"title1","maxW":2240},"t2":{"x":0,"y":2260,"text":"Eight more ideas from other apps","kind":"title1","maxW":3400},"t3":{"x":0,"y":5100,"text":"Softer card style, borrowed from a task app","kind":"title1","maxW":3400},"t4":{"x":0,"y":6120,"text":"Dropping emails in: sorting and duplicates","kind":"title1","maxW":3400},"t5":{"x":0,"y":7140,"text":"Email in daily use: projects, briefs, people, reminders","kind":"title1","maxW":3400},"t6":{"x":0,"y":9000,"text":"The central brain: what I owe, across every project","kind":"title1","maxW":3400},"t7":{"x":0,"y":10880,"text":"Punching up the look: three directions for Home","kind":"title1","maxW":3400}},"designSystems":[]}
-canvas["pages"]=[{"id":"ideas","name":"Ideas and flows"},{"id":"look","name":"Design directions"},{"id":"b","name":"Direction B in depth"},{"id":"pm","name":"Project management"}]
-for _i,_k in enumerate(["Punch-editorial.dc.html","Punch-dark.dc.html","Punch-colour.dc.html"]):
-    canvas["boards"][_k].update(page="look",x=_i*1160,y=0)
-canvas["notes"]["t7"].update(page="look",y=-260)
-for _k,_v in canvas["boards"].items():
-    if _k.startswith("B-"): _v["page"]="b"
-    if _k.startswith("PM-"): _v["page"]="pm"
-canvas["notes"]["t8"]={"x":0,"y":-260,"text":"Direction B in depth: dark and light","kind":"title1","maxW":2240,"page":"b"}
-canvas["notes"]["t9"]={"x":0,"y":-260,"text":"Project management tools, status set by you","kind":"title1","maxW":3400,"page":"pm"}
+# ---------- pages: one per area of the app, plus an archive ----------
+PAGES = [
+ ("home", "Home and commitments", "Home, I owe, owed to me, today and quick add", [
+   "B-home-light.dc.html","B-home-dark.dc.html","Day-today.dc.html",
+   "B-owe-light.dc.html","B-owe-dark.dc.html","Waiting-on-cards.dc.html",
+   "Commit-detail.dc.html","Commit-quick-add.dc.html","Search.dc.html"]),
+ ("projects", "Projects", "A project page and its project management tools", [
+   "B-proj-light.dc.html","B-proj-dark.dc.html","PM-update.dc.html",
+   "PM-milestones.dc.html","PM-risks.dc.html","PM-stakeholders.dc.html",
+   "PM-blocked.dc.html","PM-decisions.dc.html","Main.dc.html"]),
+ ("meetings", "Meetings and people", "Before, during and after a call, and the people in it", [
+   "Day-brief.dc.html","Live-call.dc.html","Day-ask.dc.html","Day-person.dc.html"]),
+ ("email", "Email and Outlook", "Email as a source of commitments, reminders and notifications", [
+   "Day-project-email.dc.html","Day-notifications.dc.html","Email-duplicates.dc.html"]),
+ ("settings", "Settings", "Settings pages", ["Markdown-export.dc.html"]),
+ ("design", "Design system", "Direction B: light by default, dark as an option", ["B-tokens.dc.html","B-components.dc.html"]),
+ ("archive", "Archive", "Parked ideas and earlier looks, kept for reference", [
+   "Commit-home.dc.html","Commit-i-owe.dc.html","Waiting-on.dc.html",
+   "Tasks-list.dc.html","Tasks-board.dc.html","Tasks-cards.dc.html",
+   "Project-health.dc.html","Project-health-cards.dc.html","Backlinks.dc.html",
+   "Snippet-placeholders.dc.html","Relationship-cadence.dc.html","Resurfacing.dc.html",
+   "Automation.dc.html","Email-import-summary.dc.html","Email-review.dc.html",
+   "Punch-editorial.dc.html","Punch-dark.dc.html","Punch-colour.dc.html"]),
+]
+_seen = [f for p in PAGES for f in p[3]]
+assert sorted(_seen) == sorted(boards), (set(boards) ^ set(_seen))
+canvas["pages"] = [{"id": i, "name": n} for i, n, _, _ in PAGES]
+canvas["launch"] = {"view": "canvas", "page": "home"}
+canvas["notes"] = {}
+canvas["order"] = _seen
+for pid, name, sub, fs in PAGES:
+    y = 0
+    for r in range(0, len(fs), 3):
+        row = fs[r:r+3]
+        for c, f in enumerate(row):
+            boards[f].update(page=pid, x=c*1160, y=y)
+        y += max(boards[f]["h"] for f in row) + 120
+    canvas["notes"]["title_" + pid] = {"x": 0, "y": -260, "text": name + ": " + sub, "kind": "title1", "maxW": 3400, "page": pid}
+canvas["boards"] = boards
 for n,c in files.items(): open(os.path.join(OUT,n),"w").write(c)
 open(os.path.join(OUT,"canvas.json"),"w").write(json.dumps(canvas,indent=1))
 print(list(files))
