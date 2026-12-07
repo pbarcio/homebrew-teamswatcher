@@ -126,7 +126,8 @@ final class CalendarLink {
             let reminder = EKReminder(eventStore: store)
             reminder.calendar = list
             reminder.title = item.text
-            var notes = "From “\(item.meetingTitle)”, \(Self.day.string(from: item.started))"
+            var notes = item.isTyped ? "Added in TeamsWatcher, \(Self.day.string(from: item.started))"
+                : "From “\(item.meetingTitle)”, \(Self.day.string(from: item.started))"
             if let owner = item.owner { notes += "\nOwner: \(owner)" }
             if let due = item.due { notes += "\nDue: \(due)" }
             reminder.notes = notes

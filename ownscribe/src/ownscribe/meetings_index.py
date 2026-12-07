@@ -126,6 +126,7 @@ def read_meeting(folder: Path, title: str, started: datetime, me: str, them: str
         {"id": a.id, "text": a.text, "owner": a.owner, "due": a.due, "due_date": a.due_date, "at": a.at,
          "done": a.done}
         for a in read_actions(folder)
+        if not a.dismissed
     ]
     record = read_record(folder) or {}
     names = [str(s.get("label")) for s in record.get("speakers", []) if isinstance(s, dict) and s.get("named")]

@@ -100,7 +100,7 @@ At the top of the sidebar:
 - **Live now:** the call being recorded (see [Live Captions](#live-captions)).
 - **Today:** meetings recorded today, yesterday's summaries, **You promised** (action items you own), every open action item, and today's calendar if it's on.
 - **Ask All Meetings:** questions across all your transcripts (see [Ask My Meetings](#ask-my-meetings)).
-- **Action Items:** open items from every meeting, grouped by meeting, person or due date. Right-click to set a due date or owner.
+- **I Owe** and **Waiting On:** your commitments across every project. Action items from calls go to I Owe when they're yours (or nobody's yet) and to Waiting On when someone else owes you. Items you typed in are listed too. Group by project, person, due date or source, or show one project. Every row shows where it came from. Right-click to set the owner, project or due date, add it to Reminders, or choose **Not a Commitment** to hide it for good. Nothing is ticked off or closed for you.
 - **To Review:** meetings with voices to name or no summary yet. It also spots two recordings that look like one call (Teams dropped and rejoined) and offers to **Join** them.
 - **Decisions, People, Topics, Weekly Digest:** pages across all your meetings (see [Across meetings](#across-meetings)).
 - **Project Status:** see [Projects](#projects).
@@ -160,6 +160,8 @@ These work wherever you are and never show up when you share your screen. Turn e
 - The last row sends your words to Ask My Meetings. It also runs commands: "record", "stop", "bookmark", "today", "digest", "settings".
 
 **⌃⌥A: Ask My Meetings** from anywhere.
+
+**⌃⌥T: add a commitment.** From any app, type what you owe (or what someone owes you, with their name), pick a project and optionally a date, and press Return. It goes to I Owe or Waiting On. Typed items are kept in `.commitments/actions.json` in your notes folder; from Terminal: `ownscribe commitments list|add|set`.
 
 **⌃⇧W: draft a reply.** Select a message in Outlook or Teams and press ⌃⇧W. The local model drafts a reply from what was actually agreed in your meetings, and lists the meetings it used. If no meeting covers it, the draft says you'll check. Type a hint ("yes, but next week") to redraft. The same panel can **Rewrite**, **Shorten**, **Fix spelling** or **Clean up rough notes** in your own text, and **Paste into Outlook** (⌘↩) puts it back.
 

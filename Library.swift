@@ -58,7 +58,46 @@ struct ActionEntry: Identifiable, Hashable {
     let meetingID: String
     let meetingTitle: String
     let started: Date
+    /// Set by hand on the item; nil means "the meeting's project".
+    var project: String? = nil
+    /// "meeting", or "typed" for items added with quick add.
+    var source = "meeting"
+
+    var isTyped: Bool { source == "typed" }
 }
+
+/// Commitments typed in by hand, kept like a meeting's actions.json in a hidden folder of the
+/// notes folder (`.commitments/actions.json`), so ownscribe reads them too.
+enum TypedCommitments {
+    static let folderName = ".commitments"
+    static func folder(_ root: URL) -> URL { root.appendingPathComponent(folderName, isDirectory: true) }
+
+    /// Adds one item and returns its id (nil if it couldn't be saved).
+    @discardableResult
+    static func add(root: URL, text: String, owner: String?, project: String?, dueDate: String?) -> String? {
+        let dir = Self.folder(root)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = ActionsFile.url(dir)
+        var object: [String: Any] = ["version": 1, "items": []]
+        if let data = try? Data(contentsOf: url),
+           let existing = try? JSONSerialization.jsonObject(with: data) as? [String: Any] { object = existing }
+        var items = object["items"] as? [[String: Any]] ?? []
+        let id = String(UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased().prefix(8))
+        var item: [String: Any] = ["id": id, "text": text, "done": false, "dismissed": false,
+                                   "created": DigestModel.dayString(Date())]
+        if let owner, !owner.isEmpty { item["owner"] = owner }
+        if let project, !project.isEmpty { item["project"] = project }
+        if let dueDate { item["due_date"] = dueDate }
+        items.append(item)
+        object["items"] = items
+        guard let out = try? JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys]),
+              (try? out.write(to: url)) != nil else { return nil }
+        return id
+    }
+}
+
+/// Who an item is owed by, from its owner: you, someone else, or nobody yet.
+enum Owed { case mine, theirs, nobody }
 
 /// A topic of the meeting and where it starts (chapters.json).
 struct ChapterItem: Identifiable, Hashable {
@@ -329,7 +368,9 @@ final class LibraryModel: ObservableObject {
         var id: String { rawValue }
     }
 
+    /// I Owe (the old Action Items page's ID, so links to it still work) and Waiting On.
     static let actionsID = "__actions__"
+    static let waitingID = "__waiting__"
     static let liveID = "__live__"
     static let decisionsID = "__decisions__"
     static let peopleID = "__people__"
@@ -402,7 +443,7 @@ final class LibraryModel: ObservableObject {
         let root = URL(fileURLWithPath: rootPath)
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let found = Self.scan(root)
-            let actions = Self.loadActions(found)
+            let actions = Self.loadActions(found, root: root)
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.meetings = found
@@ -460,22 +501,34 @@ final class LibraryModel: ObservableObject {
             }
             items.append(MeetingItem(id: folder.path, folder: folder, title: title ?? "Recording", started: date,
                                      hasSummary: summary != nil, hasSpeakers: hasSpeakers,
-                                     openActions: actions.filter { !($0["done"] as? Bool ?? false) }.count,
+                                     openActions: actions.filter { !($0["done"] as? Bool ?? false) && !($0["dismissed"] as? Bool ?? false) }.count,
                                      unnamed: unnamed, kind: kind, dismissed: dismissed))
         }
         return items.sorted { $0.started > $1.started }
     }
 
-    static func loadActions(_ meetings: [MeetingItem]) -> [ActionEntry] {
-        meetings.flatMap { meeting in
-            ActionsFile.read(meeting.folder).compactMap { raw -> ActionEntry? in
-                guard let text = raw["text"] as? String, let id = raw["id"] as? String else { return nil }
+    static func loadActions(_ meetings: [MeetingItem], root: URL) -> [ActionEntry] {
+        func entries(_ folder: URL, meetingID: String, title: String, started: Date, source: String) -> [ActionEntry] {
+            ActionsFile.read(folder).compactMap { raw -> ActionEntry? in
+                guard let text = raw["text"] as? String, let id = raw["id"] as? String,
+                      !(raw["dismissed"] as? Bool ?? false) else { return nil }
+                let created = (raw["created"] as? String).flatMap { DigestModel.parseDay($0) }
                 return ActionEntry(id: id, text: text, owner: raw["owner"] as? String, due: raw["due"] as? String,
                                    dueDate: raw["due_date"] as? String, at: (raw["at"] as? NSNumber)?.doubleValue,
-                                   done: raw["done"] as? Bool ?? false, meetingID: meeting.id,
-                                   meetingTitle: meeting.title, started: meeting.started)
+                                   done: raw["done"] as? Bool ?? false, meetingID: meetingID,
+                                   meetingTitle: title, started: created ?? started,
+                                   project: raw["project"] as? String, source: source)
             }
         }
+        let fromMeetings = meetings.flatMap { meeting in
+            entries(meeting.folder, meetingID: meeting.id, title: meeting.title, started: meeting.started,
+                    source: "meeting")
+        }
+        let typedFolder = TypedCommitments.folder(root)
+        let typed = entries(typedFolder, meetingID: typedFolder.path, title: "Added by you", started: Date(),
+                            source: "typed")
+            .sorted { $0.started > $1.started }
+        return typed + fromMeetings
     }
 
     private func buildIndexIfNeeded() {
@@ -749,6 +802,71 @@ final class LibraryModel: ObservableObject {
         if let i = actions.firstIndex(where: { $0.id == entry.id && $0.meetingID == entry.meetingID }) {
             actions[i].owner = owner
         }
+    }
+
+    // MARK: Commitments
+
+    /// Names that mean "me" as an owner: your name from Settings › Recording (or your Mac
+    /// account's), its first word, and the words the model uses for the person recording.
+    var myNames: Set<String> {
+        var names: Set<String> = ["me", "you", "i", "myself"]
+        let configured = (UserDefaults.standard.string(forKey: "myName") ?? "").trimmingCharacters(in: .whitespaces)
+        for name in [configured, NSFullUserName()] where !name.isEmpty {
+            names.insert(name.lowercased())
+            if let first = name.split(separator: " ").first { names.insert(first.lowercased()) }
+        }
+        return names
+    }
+
+    /// The name to put on things you owe.
+    var myName: String { Self.myName }
+    static var myName: String {
+        let configured = (UserDefaults.standard.string(forKey: "myName") ?? "").trimmingCharacters(in: .whitespaces)
+        if !configured.isEmpty { return configured }
+        return NSFullUserName().split(separator: " ").first.map(String.init) ?? "Me"
+    }
+
+    func owed(_ entry: ActionEntry) -> Owed {
+        let owner = (entry.owner ?? "").trimmingCharacters(in: .whitespaces).lowercased()
+        if owner.isEmpty { return .nobody }
+        return myNames.contains(owner) ? .mine : .theirs
+    }
+
+    /// The item's project: set on it by hand, else its meeting's ("" = none).
+    func projectOf(_ entry: ActionEntry) -> String {
+        if let project = entry.project { return project }
+        return entry.isTyped ? "" : (self.entry(entry.meetingID)?.project ?? "")
+    }
+
+    /// What you owe (including items nobody has been given yet), and what others owe you.
+    var iOwe: [ActionEntry] { actions.filter { owed($0) != .theirs } }
+    var waitingOn: [ActionEntry] { actions.filter { owed($0) == .theirs } }
+    var openIOweCount: Int { iOwe.filter { !$0.done }.count }
+    var openWaitingCount: Int { waitingOn.filter { !$0.done }.count }
+
+    /// Moves an item to a project ("" = no project) for this item only.
+    func setItemProject(_ entry: ActionEntry, _ project: String) {
+        guard ActionsFile.setField(folder(entry.meetingID), id: entry.id, "project", project) else { return }
+        if let i = actions.firstIndex(where: { $0.id == entry.id && $0.meetingID == entry.meetingID }) {
+            actions[i].project = project
+        }
+    }
+
+    /// "Not a commitment": hidden everywhere, and kept hidden when the meeting's list is written again.
+    func dismissItem(_ entry: ActionEntry) {
+        guard ActionsFile.setField(folder(entry.meetingID), id: entry.id, "dismissed", true) else { return }
+        actions.removeAll { $0.id == entry.id && $0.meetingID == entry.meetingID }
+        if let m = meetings.firstIndex(where: { $0.id == entry.meetingID }) {
+            meetings[m].openActions = actions.filter { $0.meetingID == entry.meetingID && !$0.done }.count
+        }
+    }
+
+    /// Adds a typed commitment, then reloads the lists.
+    func addTyped(text: String, owner: String?, project: String?, dueDate: String?) {
+        let root = URL(fileURLWithPath: rootPath)
+        guard TypedCommitments.add(root: root, text: text, owner: owner, project: project, dueDate: dueDate) != nil
+        else { NSSound.beep(); return }
+        reload()
     }
 
     /// Everyone action items have been given to, most items first.
@@ -1110,16 +1228,30 @@ struct LibraryView: View {
                     Label("Ask All Meetings", systemImage: "sparkle.magnifyingglass").tag(LibraryModel.askAllID)
                     Label {
                         HStack {
-                            Text("Action Items")
+                            Text("I Owe")
                             Spacer()
-                            if model.openActionCount > 0 {
-                                Text("\(model.openActionCount)").foregroundColor(.secondary).monospacedDigit()
+                            if model.openIOweCount > 0 {
+                                Text("\(model.openIOweCount)").foregroundColor(.secondary).monospacedDigit()
                             }
                         }
                     } icon: {
                         Image(systemName: "checklist")
                     }
                     .tag(LibraryModel.actionsID)
+                    .help("What you owe, from calls and typed in (⌃⌥T adds one)")
+                    Label {
+                        HStack {
+                            Text("Waiting On")
+                            Spacer()
+                            if model.openWaitingCount > 0 {
+                                Text("\(model.openWaitingCount)").foregroundColor(.secondary).monospacedDigit()
+                            }
+                        }
+                    } icon: {
+                        Image(systemName: "hourglass")
+                    }
+                    .tag(LibraryModel.waitingID)
+                    .help("What other people owe you")
                     Label {
                         HStack {
                             Text("To Review")
@@ -1217,7 +1349,9 @@ struct LibraryView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             } else if model.selection == LibraryModel.actionsID {
-                ActionItemsView(model: model)
+                ActionItemsView(model: model, mode: .mine)
+            } else if model.selection == LibraryModel.waitingID {
+                ActionItemsView(model: model, mode: .theirs)
             } else if model.selection == LibraryModel.askAllID {
                 VStack(alignment: .leading, spacing: 0) {
                     Text("Ask All Meetings").font(.title2.bold()).padding(16)
@@ -2401,19 +2535,47 @@ struct FollowUpView: View {
     }
 }
 
+/// I Owe and Waiting On: commitments from calls and typed in, across projects.
 struct ActionItemsView: View {
+    enum Mode { case mine, theirs }
+
     @ObservedObject var model: LibraryModel
-    @AppStorage("actionGrouping") private var grouping = "meeting"
+    let mode: Mode
+    @AppStorage("oweGrouping") private var oweGrouping = "project"
+    @AppStorage("waitingGrouping") private var waitingGrouping = "person"
+    /// "*" = every project, "" = no project.
+    @AppStorage("commitmentProject") private var projectChoice = "*"
+    @State private var adding = false
+
+    private var grouping: Binding<String> { mode == .mine ? $oweGrouping : $waitingGrouping }
+
+    private var entries: [ActionEntry] {
+        let all = mode == .mine ? model.iOwe : model.waitingOn
+        guard projectChoice != "*" else { return all }
+        return all.filter { model.projectOf($0) == projectChoice }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 12) {
-                Text("Action Items").font(.title2.bold())
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(mode == .mine ? "I Owe" : "Waiting On").font(.title2.bold())
+                    Text(mode == .mine ? "What you owe, from calls and typed in" : "What other people owe you")
+                        .font(.callout).foregroundColor(.secondary)
+                }
                 Spacer()
-                Picker("Group by", selection: $grouping) {
-                    Text("Meeting").tag("meeting")
+                Picker("Project", selection: $projectChoice) {
+                    Text("All Projects").tag("*")
+                    Divider()
+                    ForEach(model.knownProjects, id: \.self) { Text($0).tag($0) }
+                    Text("No Project").tag("")
+                }
+                .fixedSize()
+                Picker("Group by", selection: grouping) {
+                    Text("Project").tag("project")
                     Text("Person").tag("person")
                     Text("Due date").tag("due")
+                    Text("Source").tag("meeting")
                 }
                 .fixedSize()
                 Picker("", selection: $model.showDoneActions) {
@@ -2423,10 +2585,185 @@ struct ActionItemsView: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .fixedSize()
+                Button {
+                    adding = true
+                } label: {
+                    Label("Add", systemImage: "plus")
+                }
+                .help("Add a commitment by hand (⌃⌥T from any app)")
             }
             .padding(16)
             Divider()
-            ActionList(model: model, entries: model.actions, showMeeting: true, grouping: grouping)
+            ActionList(model: model, entries: entries, showMeeting: true, grouping: grouping.wrappedValue,
+                       emptyTitle: mode == .mine ? "Nothing you owe yet" : "Nobody owes you anything yet",
+                       emptyDetail: mode == .mine
+                           ? "Action items from your calls show up here once the local model lists them. "
+                               + "Press ⌃⌥T in any app to add one by hand."
+                           : "When someone on a call says they'll do something for you, it shows up here, "
+                               + "grouped by person.")
+        }
+        .sheet(isPresented: $adding) {
+            QuickAddForm(projects: model.knownProjects, myName: model.myName,
+                         initialProject: projectChoice == "*" ? "" : projectChoice,
+                         waiting: mode == .theirs,
+                         save: { text, owner, project, due in
+                             model.addTyped(text: text, owner: owner, project: project, dueDate: due)
+                             adding = false
+                         },
+                         cancel: { adding = false })
+        }
+    }
+}
+
+/// The quick add form, in the window (Add) and in the ⌃⌥T panel.
+struct QuickAddForm: View {
+    let projects: [String]
+    let myName: String
+    var initialProject = ""
+    var waiting = false
+    /// text, owner, project ("" = none), due date (YYYY-MM-DD or nil)
+    let save: (String, String?, String, String?) -> Void
+    let cancel: () -> Void
+
+    @State private var text = ""
+    @State private var owner = ""
+    @State private var project = ""
+    @State private var due = "none"
+    @State private var pickedDate = Date()
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(waiting ? "Someone owes you" : "Add a commitment").font(.headline)
+            TextField(waiting ? "What they'll do for you" : "What you owe", text: $text)
+                .textFieldStyle(.roundedBorder)
+                .font(.title3)
+                .focused($focused)
+                .onSubmit(commit)
+            HStack(spacing: 12) {
+                TextField("Who owes it", text: $owner, prompt: Text(waiting ? "Their name" : "\(myName) (you)"))
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 170)
+                Picker("Project", selection: $project) {
+                    Text("No Project").tag("")
+                    ForEach(projects, id: \.self) { Text($0).tag($0) }
+                }
+                .fixedSize()
+                Picker("Due", selection: $due) {
+                    Text("No date").tag("none")
+                    Text("Today").tag("today")
+                    Text("Tomorrow").tag("tomorrow")
+                    Text("Next Monday").tag("monday")
+                    Text("In a week").tag("week")
+                    Text("Choose…").tag("pick")
+                }
+                .fixedSize()
+                if due == "pick" {
+                    DatePicker("", selection: $pickedDate, displayedComponents: .date).labelsHidden()
+                }
+            }
+            HStack {
+                Text("Dated items can go to Reminders from their right-click menu.")
+                    .font(.caption).foregroundColor(.secondary)
+                Spacer()
+                Button("Cancel", action: cancel).keyboardShortcut(.cancelAction)
+                Button("Add", action: commit)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(text.trimmingCharacters(in: .whitespaces).isEmpty
+                              || (waiting && owner.trimmingCharacters(in: .whitespaces).isEmpty))
+            }
+        }
+        .padding(18)
+        .frame(width: 560)
+        .onAppear {
+            project = projects.contains(initialProject) ? initialProject : ""
+            focused = true
+        }
+    }
+
+    private var dueDate: String? {
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: Date())
+        let date: Date?
+        switch due {
+        case "today": date = today
+        case "tomorrow": date = calendar.date(byAdding: .day, value: 1, to: today)
+        case "monday": date = calendar.nextDate(after: today, matching: DateComponents(weekday: 2), matchingPolicy: .nextTime)
+        case "week": date = calendar.date(byAdding: .day, value: 7, to: today)
+        case "pick": date = pickedDate
+        default: date = nil
+        }
+        return date.map { DigestModel.dayString($0) }
+    }
+
+    private func commit() {
+        let line = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let who = owner.trimmingCharacters(in: .whitespaces)
+        guard !line.isEmpty, !(waiting && who.isEmpty) else { NSSound.beep(); return }
+        save(line, who.isEmpty ? myName : who, project, dueDate)
+        text = ""
+        owner = ""
+        due = "none"
+    }
+}
+
+/// ⌃⌥T: a small floating panel to add a commitment from any app, then back to that app.
+final class QuickAddController: NSObject, NSWindowDelegate {
+    var rootPath = ""
+    var projects: () -> [String] = { [] }
+    var myName: () -> String = { "Me" }
+    /// Called after an item is saved (the window's lists reload).
+    var added: (() -> Void)?
+    private var panel: NSPanel?
+    private var previousApp: NSRunningApplication?
+
+    func toggle() {
+        if let panel, panel.isVisible { close(); return }
+        let front = NSWorkspace.shared.frontmostApplication
+        previousApp = front?.bundleIdentifier == Bundle.main.bundleIdentifier ? nil : front
+        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 560, height: 170),
+                            styleMask: [.titled, .closable, .utilityWindow],
+                            backing: .buffered, defer: false)
+        panel.title = "Add a Commitment"
+        panel.isFloatingPanel = true
+        panel.hidesOnDeactivate = false
+        panel.isReleasedWhenClosed = false
+        panel.sharingType = .none
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        panel.delegate = self
+        let root = URL(fileURLWithPath: rootPath)
+        panel.contentView = NSHostingView(rootView: QuickAddForm(
+            projects: projects(), myName: myName(),
+            save: { [weak self] text, owner, project, due in
+                if TypedCommitments.add(root: root, text: text, owner: owner, project: project, dueDate: due) == nil {
+                    NSSound.beep()
+                    return
+                }
+                NSSound(named: "Tink")?.play()
+                self?.added?()
+                self?.close()
+            },
+            cancel: { [weak self] in self?.close() }))
+        panel.setContentSize(panel.contentView?.fittingSize ?? NSSize(width: 560, height: 170))
+        if let screen = NSScreen.main {
+            let frame = screen.visibleFrame
+            let size = panel.frame.size
+            panel.setFrameOrigin(NSPoint(x: frame.midX - size.width / 2, y: frame.maxY - size.height - frame.height * 0.2))
+        }
+        self.panel = panel
+        NSApp.activate()
+        panel.makeKeyAndOrderFront(nil)
+    }
+
+    func close() {
+        panel?.close()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        panel = nil
+        if let app = previousApp {
+            previousApp = nil
+            app.activate()
         }
     }
 }
@@ -2435,8 +2772,11 @@ struct ActionList: View {
     @ObservedObject var model: LibraryModel
     let entries: [ActionEntry]
     let showMeeting: Bool
-    /// "meeting", "person" or "due".
+    /// "project", "meeting" (source), "person" or "due".
     var grouping = "meeting"
+    var emptyTitle = "No action items yet"
+    var emptyDetail = "They're listed after each call by the local model. For older meetings, use "
+        + "Settings › Notes › Review Older Meetings."
     @State private var picking: ActionEntry?
     @State private var pickedDate = Date()
 
@@ -2453,12 +2793,10 @@ struct ActionList: View {
     var body: some View {
         if visible.isEmpty {
             if entries.isEmpty {
-                EmptyState(symbol: "checklist", title: "No action items yet",
-                           detail: "They're listed after each call by the local model. For older meetings, use "
-                               + "Settings › Notes › Review Older Meetings.")
+                EmptyState(symbol: "checklist", title: emptyTitle, detail: emptyDetail)
             } else {
                 EmptyState(symbol: "checkmark.circle", title: "Nothing open",
-                           detail: "Every action item is done. Choose All to see them again.")
+                           detail: "Everything here is done. Choose All to see it again.")
             }
         } else {
             List {
@@ -2500,7 +2838,9 @@ struct ActionList: View {
     }
 
     @ViewBuilder private func header(_ group: (key: String, title: String, items: [ActionEntry])) -> some View {
-        if grouping == "meeting", showMeeting, let first = group.items.first {
+        if grouping == "meeting", showMeeting, let first = group.items.first, first.isTyped {
+            Text("Added by you")
+        } else if grouping == "meeting", showMeeting, let first = group.items.first {
             Button("\(Self.format.string(from: first.started)) · \(first.meetingTitle)") {
                 model.selection = group.key
                 model.tab = .summary
@@ -2518,6 +2858,16 @@ struct ActionList: View {
 
     private var groups: [(key: String, title: String, items: [ActionEntry])] {
         switch grouping {
+        case "project":
+            let byProject = Dictionary(grouping: visible) { model.projectOf($0) }
+            return byProject.sorted { a, b in
+                if a.key.isEmpty != b.key.isEmpty { return !a.key.isEmpty }
+                return a.key.localizedCaseInsensitiveCompare(b.key) == .orderedAscending
+            }
+            .map { pair in
+                (pair.key.isEmpty ? "~none" : pair.key, pair.key.isEmpty ? "No project" : pair.key,
+                 pair.value.sorted { a, b in (a.dueDate ?? "9999") < (b.dueDate ?? "9999") })
+            }
         case "person":
             let byOwner = Dictionary(grouping: visible) { ($0.owner ?? "").trimmingCharacters(in: .whitespaces) }
             return byOwner.sorted { a, b in
@@ -2561,7 +2911,16 @@ struct ActionList: View {
                     .foregroundColor(entry.done ? .secondary : .primary)
                     .textSelection(.enabled)
                 HStack(spacing: 8) {
-                    if let owner = entry.owner, !owner.isEmpty { Label(owner, systemImage: "person") }
+                    if let owner = entry.owner, !owner.isEmpty {
+                        Label(owner, systemImage: "person")
+                    } else if showMeeting {
+                        Button("No owner yet · Mine") { model.setOwner(entry, model.myName) }
+                            .buttonStyle(.link)
+                            .help("Put your name on it. Right-click › Owner for someone else.")
+                    }
+                    if grouping != "project", showMeeting, !model.projectOf(entry).isEmpty {
+                        Label(model.projectOf(entry), systemImage: "folder")
+                    }
                     if let due = entry.dueDate ?? entry.due {
                         Label(due, systemImage: "calendar")
                             .foregroundColor(isOverdue(entry) ? .red : .secondary)
@@ -2571,7 +2930,9 @@ struct ActionList: View {
                             .buttonStyle(.link)
                             .help("Show this moment in the transcript")
                     }
-                    if showMeeting && grouping != "meeting" {
+                    if showMeeting && grouping != "meeting" && entry.isTyped {
+                        Label("Added by you · \(Self.format.string(from: entry.started))", systemImage: "keyboard")
+                    } else if showMeeting && grouping != "meeting" {
                         Button("\(entry.meetingTitle) · \(Self.format.string(from: entry.started))") {
                             model.selection = entry.meetingID
                             model.tab = .summary
@@ -2615,6 +2976,8 @@ struct ActionList: View {
             }
         }
         Menu("Owner") {
+            Button("Me (\(model.myName))") { model.setOwner(entry, model.myName) }
+            Divider()
             ForEach(model.actionOwners.prefix(12), id: \.self) { name in
                 Button {
                     model.setOwner(entry, name)
@@ -2627,15 +2990,34 @@ struct ActionList: View {
                 Button("No One") { model.setOwner(entry, nil) }
             }
         }
+        Menu("Project") {
+            let current = model.projectOf(entry)
+            ForEach(model.knownProjects, id: \.self) { name in
+                Button {
+                    model.setItemProject(entry, name)
+                } label: {
+                    if name == current { Label(name, systemImage: "checkmark") } else { Text(name) }
+                }
+            }
+            Divider()
+            Button("No Project") { model.setItemProject(entry, "") }
+        }
+        if entry.dueDate != nil, !entry.done, !RemindersAdded.contains(entry) {
+            Button("Add to Reminders") { model.addToReminders([entry]) }
+        }
         Divider()
         if let at = entry.at {
             Button("Show in Transcript") { model.show(meetingID: entry.meetingID, at: at) }
         }
-        Button("Open Meeting") { model.selection = entry.meetingID; model.tab = .summary }
+        if !entry.isTyped {
+            Button("Open Meeting") { model.selection = entry.meetingID; model.tab = .summary }
+        }
         Button("Copy") {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(entry.text, forType: .string)
         }
+        Divider()
+        Button(entry.isTyped ? "Delete" : "Not a Commitment") { model.dismissItem(entry) }
     }
 }
 
