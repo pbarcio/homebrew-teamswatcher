@@ -141,7 +141,6 @@ final class SettingsModel: ObservableObject {
     func loadTranscription(_ values: [String: Any]) {
         loadedTranscription = values
         myName = values["speakers.me"] as? String ?? ""
-        UserDefaults.standard.set(myName, forKey: "myName")  // for I Owe and Waiting On
         if let fallback = values["speakers.default_me"] as? String, !fallback.isEmpty {
             myNamePlaceholder = fallback
         }
@@ -243,7 +242,6 @@ final class SettingsModel: ObservableObject {
             return .failure(SettingsProblem("Choose a folder for recordings."))
         }
 
-        UserDefaults.standard.set(myName.trimmingCharacters(in: .whitespaces), forKey: "myName")
         let wanted: [String: Any] = [
             "speakers.me": myName.trimmingCharacters(in: .whitespaces),
             "speakers.them": theirLabel.trimmingCharacters(in: .whitespaces).isEmpty ? "Them" : theirLabel,
