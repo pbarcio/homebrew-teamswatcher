@@ -806,30 +806,20 @@ final class LibraryModel: ObservableObject {
 
     // MARK: Commitments
 
-    /// Names that mean "me" as an owner: your name from Settings › Recording (or your Mac
-    /// account's), its first word, and the words the model uses for the person recording.
-    var myNames: Set<String> {
-        var names: Set<String> = ["me", "you", "i", "myself"]
-        let configured = (UserDefaults.standard.string(forKey: "myName") ?? "").trimmingCharacters(in: .whitespaces)
-        for name in [configured, NSFullUserName()] where !name.isEmpty {
-            names.insert(name.lowercased())
-            if let first = name.split(separator: " ").first { names.insert(first.lowercased()) }
-        }
-        return names
-    }
-
-    /// The name to put on things you owe.
+    /// The name to put on things you owe: your name from Settings › Recording (or your Mac account's).
     var myName: String { Self.myName }
     static var myName: String {
-        let configured = (UserDefaults.standard.string(forKey: "myName") ?? "").trimmingCharacters(in: .whitespaces)
-        if !configured.isEmpty { return configured }
+        let me = MyName.value.trimmingCharacters(in: .whitespaces)
+        if !me.isEmpty { return me }
         return NSFullUserName().split(separator: " ").first.map(String.init) ?? "Me"
     }
 
+    /// Yours (MyName.owns, or "you"), someone else's, or nobody's yet.
     func owed(_ entry: ActionEntry) -> Owed {
-        let owner = (entry.owner ?? "").trimmingCharacters(in: .whitespaces).lowercased()
+        let owner = (entry.owner ?? "").trimmingCharacters(in: .whitespaces)
         if owner.isEmpty { return .nobody }
-        return myNames.contains(owner) ? .mine : .theirs
+        if MyName.owns(owner) || owner.lowercased() == "you" || owner == Self.myName { return .mine }
+        return .theirs
     }
 
     /// The item's project: set on it by hand, else its meeting's ("" = none).
