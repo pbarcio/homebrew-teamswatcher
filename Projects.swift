@@ -78,6 +78,7 @@ struct ProjectStatusView: View {
                 } else {
                     Text(project.isEmpty ? "Project" : project).font(.title2.bold())
                 }
+                if !project.isEmpty { StatusChip(project: project) }
                 Spacer()
                 Picker("", selection: $days) {
                     Text("Last 7 days").tag(7)
@@ -562,5 +563,349 @@ struct ProjectUpdatePanel: View {
         components.scheme = "mailto"
         components.queryItems = [URLQueryItem(name: "subject", value: subject), URLQueryItem(name: "body", value: body)]
         if let url = components.url { NSWorkspace.shared.open(url) }
+    }
+}
+
+// MARK: - Project status, set by you
+
+/// A project's status. Only ever set by hand: the app shows facts beside it, never a verdict.
+enum ProjectHealth: String, CaseIterable, Identifiable {
+    case onTrack = "on_track", atRisk = "at_risk", stalled = "stalled"
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .onTrack: return "On track"
+        case .atRisk: return "At risk"
+        case .stalled: return "Stalled"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .onTrack: return Color(red: 0.06, green: 0.46, blue: 0.43)
+        case .atRisk: return Color(red: 0.76, green: 0.25, blue: 0.05)
+        case .stalled: return Color(red: 0.63, green: 0.38, blue: 0.03)
+        }
+    }
+}
+
+struct StatusRecord: Equatable {
+    let health: ProjectHealth
+    /// YYYY-MM-DD
+    let setOn: String
+}
+
+/// ~/.config/ownscribe/project_status.json:
+/// {"projects": {"Northwind": {"status": "at_risk", "set_on": "2026-12-07"}}}
+final class ProjectStatusStore: ObservableObject {
+    static let shared = ProjectStatusStore()
+    @Published private(set) var statuses: [String: StatusRecord] = [:]
+
+    static var url: URL {
+        URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".config/ownscribe/project_status.json")
+    }
+
+    private init() { statuses = Self.load() }
+
+    static func load() -> [String: StatusRecord] {
+        guard let data = try? Data(contentsOf: url),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let projects = object["projects"] as? [String: [String: Any]] else { return [:] }
+        var out: [String: StatusRecord] = [:]
+        for (name, raw) in projects {
+            guard let value = raw["status"] as? String, let health = ProjectHealth(rawValue: value) else { continue }
+            out[name] = StatusRecord(health: health, setOn: raw["set_on"] as? String ?? "")
+        }
+        return out
+    }
+
+    func reload() { statuses = Self.load() }
+
+    /// Sets (or, with nil, clears) a project's status.
+    func set(_ project: String, _ health: ProjectHealth?) {
+        var all = Self.load()
+        if let health { all[project] = StatusRecord(health: health, setOn: DigestModel.dayString(Date())) }
+        else { all.removeValue(forKey: project) }
+        var projects: [String: [String: String]] = [:]
+        for (name, record) in all { projects[name] = ["status": record.health.rawValue, "set_on": record.setOn] }
+        let folder = Self.url.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        if let data = try? JSONSerialization.data(withJSONObject: ["projects": projects],
+                                                  options: [.prettyPrinted, .sortedKeys]) {
+            try? data.write(to: Self.url)
+        }
+        statuses = all
+    }
+}
+
+/// "At risk ▾  set by you · Dec 7": a menu to change it.
+struct StatusChip: View {
+    let project: String
+    @ObservedObject private var store = ProjectStatusStore.shared
+
+    private static let day: DateFormatter = {
+        let f = DateFormatter()
+        f.setLocalizedDateFormatFromTemplate("MMM d")
+        return f
+    }()
+
+    var body: some View {
+        let record = store.statuses[project]
+        HStack(spacing: 6) {
+            Menu {
+                ForEach(ProjectHealth.allCases) { health in
+                    Button {
+                        store.set(project, health)
+                    } label: {
+                        if record?.health == health { Label(health.label, systemImage: "checkmark") }
+                        else { Text(health.label) }
+                    }
+                }
+                if record != nil {
+                    Divider()
+                    Button("Clear Status") { store.set(project, nil) }
+                }
+            } label: {
+                Text((record?.health.label ?? "Set status") + " ▾")
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(record?.health.color ?? .secondary)
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .padding(.horizontal, 8)
+            .padding(.vertical, 2)
+            .background(Capsule().fill((record?.health.color ?? Color.primary).opacity(record == nil ? 0.05 : 0.12)))
+            .help("Only you set this. TeamsWatcher never changes it.")
+            if let record {
+                let date = DigestModel.parseDay(record.setOn).map { Self.day.string(from: $0) }
+                Text("set by you" + (date.map { " · \($0)" } ?? ""))
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+        }
+    }
+}
+
+// MARK: - Home
+
+/// Every project on one page, ranked by facts: overdue first, then what's due soonest.
+struct HomeView: View {
+    @ObservedObject var model: LibraryModel
+    @ObservedObject var insights: InsightsModel
+    @ObservedObject private var store = ProjectStatusStore.shared
+    @State private var adding = false
+
+    struct Row: Identifiable {
+        let name: String
+        var id: String { name }
+        let owe: [ActionEntry]
+        let overdue: Int
+        let dueToday: Int
+        let waiting: [ActionEntry]
+        let nextDue: String?
+        let lastMeeting: Date?
+        var isQuiet: Bool { owe.isEmpty && waiting.isEmpty }
+    }
+
+    private static let day: DateFormatter = {
+        let f = DateFormatter()
+        f.setLocalizedDateFormatFromTemplate("EEE MMM d")
+        return f
+    }()
+
+    private var today: String { DigestModel.dayString(Date()) }
+    private var openOwe: [ActionEntry] { model.iOwe.filter { !$0.done } }
+    private var openWaiting: [ActionEntry] { model.waitingOn.filter { !$0.done } }
+
+    private var rows: [Row] {
+        let today = self.today
+        let owe = openOwe
+        let waiting = openWaiting
+        var names = model.knownProjects
+        if (owe + waiting).contains(where: { model.projectOf($0).isEmpty }) { names.append("") }
+        var lastMeetings: [String: Date] = [:]
+        for entry in insights.entries {
+            let name = entry.project ?? ""
+            if lastMeetings[name].map({ entry.date > $0 }) ?? true { lastMeetings[name] = entry.date }
+        }
+        let built = names.map { name -> Row in
+            let mine = owe.filter { model.projectOf($0) == name }
+            return Row(name: name, owe: mine,
+                       overdue: mine.filter { ($0.dueDate ?? "9999") < today }.count,
+                       dueToday: mine.filter { $0.dueDate == today }.count,
+                       waiting: waiting.filter { model.projectOf($0) == name },
+                       nextDue: mine.compactMap(\.dueDate).filter { $0 >= today }.min(),
+                       lastMeeting: lastMeetings[name])
+        }
+        return built.sorted { a, b in
+            if a.isQuiet != b.isQuiet { return !a.isQuiet }
+            if a.overdue != b.overdue { return a.overdue > b.overdue }
+            if a.dueToday != b.dueToday { return a.dueToday > b.dueToday }
+            if a.nextDue != b.nextDue { return (a.nextDue ?? "9999") < (b.nextDue ?? "9999") }
+            if a.owe.count != b.owe.count { return a.owe.count > b.owe.count }
+            if a.name.isEmpty != b.name.isEmpty { return !a.name.isEmpty }
+            return a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Home").font(.title2.bold())
+                    Text(Date().formatted(date: .complete, time: .omitted)).foregroundColor(.secondary)
+                }
+                Spacer()
+                Button {
+                    adding = true
+                } label: {
+                    Label("Add", systemImage: "plus")
+                }
+                .help("Add a commitment (⌃⌥T from any app)")
+            }
+            .padding(16)
+            Divider()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    tiles
+                    Text("PROJECTS").font(.caption.weight(.semibold)).foregroundColor(.secondary)
+                    if rows.isEmpty {
+                        Text("No projects yet. Add them in Settings › Notes › Projects, or put a meeting in a project "
+                             + "from its right-click menu.")
+                            .foregroundColor(.secondary)
+                    }
+                    ForEach(rows) { projectRow($0) }
+                }
+                .padding(18)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .onAppear { store.reload() }
+        .sheet(isPresented: $adding) {
+            QuickAddForm(projects: model.knownProjects, myName: model.myName,
+                         save: { text, owner, project, due in
+                             model.addTyped(text: text, owner: owner, project: project, dueDate: due)
+                             adding = false
+                         },
+                         cancel: { adding = false })
+        }
+    }
+
+    // MARK: Tiles
+
+    private var tiles: some View {
+        let owe = openOwe
+        let overdue = owe.filter { ($0.dueDate ?? "9999") < today }.count
+        let dueToday = owe.filter { $0.dueDate == today }.count
+        let tomorrow = DigestModel.dayString(Date().addingTimeInterval(86400))
+        let dueTomorrow = owe.filter { $0.dueDate == tomorrow }.count
+        let waiting = openWaiting
+        let oldest = waiting.min { $0.started < $1.started }
+        return HStack(spacing: 12) {
+            tile("I OWE", "\(owe.count)", overdue > 0 ? "\(overdue) overdue" : "nothing overdue",
+                 warn: overdue > 0) {
+                model.selection = LibraryModel.actionsID
+            }
+            tile("DUE TODAY", "\(dueToday)", dueTomorrow > 0 ? "\(dueTomorrow) tomorrow" : "nothing tomorrow",
+                 warn: false) {
+                UserDefaults.standard.set("due", forKey: "oweGrouping")
+                model.selection = LibraryModel.actionsID
+            }
+            tile("WAITING ON", "\(waiting.count)",
+                 oldest.map { "oldest \(age($0)), \($0.owner ?? "")" } ?? "nobody", warn: false) {
+                model.selection = LibraryModel.waitingID
+            }
+        }
+    }
+
+    private func tile(_ title: String, _ value: String, _ detail: String, warn: Bool,
+                      action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.caption.weight(.semibold)).foregroundColor(.secondary)
+                Text(value).font(.system(size: 30, weight: .semibold, design: .monospaced))
+                    .foregroundColor(warn ? ProjectHealth.atRisk.color : .primary)
+                Text(detail).font(.caption).foregroundColor(.secondary).lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(14)
+            .background(RoundedRectangle(cornerRadius: 10).fill(Color(nsColor: .controlBackgroundColor)))
+            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.primary.opacity(0.08)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: Project rows
+
+    private func projectRow(_ row: Row) -> some View {
+        HStack(alignment: .center, spacing: 14) {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 10) {
+                    Text(row.name.isEmpty ? "No project" : row.name).font(.headline)
+                    if !row.name.isEmpty { StatusChip(project: row.name) }
+                }
+                Text(facts(row)).font(.callout).foregroundColor(.secondary).lineLimit(2)
+            }
+            Spacer()
+            if !row.owe.isEmpty {
+                count(row.owe.count, "you owe", warn: false)
+            }
+            if row.overdue > 0 {
+                count(row.overdue, "overdue", warn: true)
+            }
+            if !row.waiting.isEmpty {
+                count(row.waiting.count, "waiting", warn: false)
+            }
+            Button("Open") { open(row) }
+                .buttonStyle(.link)
+        }
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Color(nsColor: .controlBackgroundColor)))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.primary.opacity(0.08)))
+        .opacity(row.isQuiet ? 0.6 : 1)
+    }
+
+    private func count(_ n: Int, _ label: String, warn: Bool) -> some View {
+        VStack(alignment: .trailing, spacing: 0) {
+            Text("\(n)").font(.system(.title3, design: .monospaced).weight(.semibold))
+                .foregroundColor(warn ? ProjectHealth.atRisk.color : .primary)
+            Text(label).font(.caption2).foregroundColor(.secondary)
+        }
+        .frame(minWidth: 52, alignment: .trailing)
+    }
+
+    /// Plain facts, never a verdict.
+    private func facts(_ row: Row) -> String {
+        var parts: [String] = []
+        if let next = row.nextDue, let date = DigestModel.parseDay(next) {
+            parts.append(next == today ? "due today" : "next due \(Self.day.string(from: date))")
+        }
+        if let oldest = row.waiting.min(by: { $0.started < $1.started }) {
+            parts.append("waiting on \(oldest.owner ?? "someone") for \(age(oldest))")
+        }
+        let stale = row.owe.filter { $0.started < Date().addingTimeInterval(-7 * 86400) }.count
+        if stale > 0 { parts.append("\(stale) older than 7 days") }
+        if let last = row.lastMeeting { parts.append("last meeting \(relativeDay(last))") }
+        if parts.isEmpty { return row.isQuiet ? "Nothing open." : "No dates set." }
+        return parts.joined(separator: " · ")
+    }
+
+    private func age(_ entry: ActionEntry) -> String {
+        let days = Calendar.current.dateComponents([.day], from: Calendar.current.startOfDay(for: entry.started),
+                                                   to: Calendar.current.startOfDay(for: Date())).day ?? 0
+        return days <= 0 ? "today" : days == 1 ? "1 day" : "\(days) days"
+    }
+
+    private func open(_ row: Row) {
+        if row.name.isEmpty {
+            UserDefaults.standard.set("", forKey: "commitmentProject")
+            model.selection = LibraryModel.actionsID
+        } else {
+            UserDefaults.standard.set(row.name, forKey: "statusProject")
+            model.selection = LibraryModel.projectID
+        }
     }
 }

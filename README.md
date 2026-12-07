@@ -98,7 +98,9 @@ During a call the icon turns red and the menu offers **Live Captions** (⌥⌘L)
 At the top of the sidebar:
 
 - **Live now:** the call being recorded (see [Live Captions](#live-captions)).
-- **Today:** meetings recorded today, yesterday's summaries, **You promised** (action items you own), every open action item, and today's calendar if it's on.
+- **Home:** every project on one page, ranked by facts: overdue first, then what's due soonest. Each row shows what you owe, what's overdue, what you're waiting on (and for how long), the next due date and the last meeting, with the status you set. Tiles at the top count what you owe, what's due today and what you're waiting on.
+- **Project status:** On track, At risk or Stalled, set only by you from the chip on Home or the project's page ("set by you · Dec 7"). TeamsWatcher never changes it. Stored in `~/.config/ownscribe/project_status.json`.
+- **Today:** what you owe today and what's overdue, new items from yesterday's calls to sort (**Mine** or **Not a commitment**), what others owe you that has gone quiet for a week, then meetings recorded today, yesterday's summaries and today's calendar if it's on.
 - **Ask All Meetings:** questions across all your transcripts (see [Ask My Meetings](#ask-my-meetings)).
 - **I Owe** and **Waiting On:** your commitments across every project. Action items from calls go to I Owe when they're yours (or nobody's yet) and to Waiting On when someone else owes you. Items you typed in are listed too. Group by project, person, due date or source, or show one project. Every row shows where it came from. Right-click to set the owner, project or due date, add it to Reminders, or choose **Not a Commitment** to hide it for good. Nothing is ticked off or closed for you.
 - **To Review:** meetings with voices to name or no summary yet. It also spots two recordings that look like one call (Teams dropped and rejoined) and offers to **Join** them.
