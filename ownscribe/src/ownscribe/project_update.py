@@ -20,14 +20,41 @@ Rules:
 - Use exactly these sections, as bold headings, with short bullets: {sections}. No other sections.
 - Use only the notes. Don't invent dates, owners or numbers. Refer to people by name, never "Speaker 2".
 - Write for the client: professional and plain, no internal chatter, no meeting timestamps.
-- End with a one-line sign-off without a name. Today is {today}."""
+- End with a one-line sign-off without a name. Today is {today}.{status_rule}"""
 
-UPDATE_PROMPT = """Project: {project}
+UPDATE_PROMPT = """Project: {project}{status_line}
 Meetings from {start} to {end}:
 
 {notes}
-
+{extra}
 Write the status email."""
+
+
+def extra_notes(config: Config, project: str, days: int = 7, today: date | None = None) -> str:
+    """The plan (set by hand) and the week's commitments from emails and typed items, as notes."""
+    from ownscribe.commitments import all_commitments
+    from ownscribe.plans import load, plan_notes
+
+    today = today or date.today()
+    since = (today - timedelta(days=days)).isoformat()
+    lines = plan_notes(load(config.output.resolved_dir, project), today)
+    try:
+        rows = all_commitments(config.output.resolved_dir, config.speakers.me_label)
+    except Exception:  # the update still works from the meetings alone
+        rows = []
+    for row in rows:
+        if row["source"] == "meeting" or (row.get("project") or "") != project:
+            continue
+        if (row.get("started") or "")[:10] < since and row.get("done"):
+            continue
+        who = row.get("owner") or "someone"
+        due = row.get("due_date") or row.get("due")
+        state = "Done" if row.get("done") else f"To do ({who}{', by ' + due if due else ''})"
+        origin = f"email “{row.get('meeting')}”" if row["source"] == "email" else "noted by hand"
+        lines.append(f"- {state}: {row['text']} [{origin}]")
+    if not lines:
+        return ""
+    return "\nAlso this week (plan and commitments, set by hand or from emails):\n" + "\n".join(lines) + "\n"
 
 
 def week_notes(config: Config, project: str, days: int = 7, today: date | None = None) -> tuple[str, list[dict]]:
@@ -65,11 +92,17 @@ def week_notes(config: Config, project: str, days: int = 7, today: date | None =
     return "\n\n".join(blocks), used
 
 
-def draft_update(config: Config, project: str, days: int = 7, as_json: bool = False, summarizer=None) -> int:
+def draft_update(config: Config, project: str, days: int = 7, as_json: bool = False, summarizer=None,
+                 status: str | None = None) -> int:
     out = _Output(as_json)
     out.emit("status", message="Reading this week's meetings…")
     notes, used = week_notes(config, project, days)
-    if not used:
+    extra = extra_notes(config, project, days)
+    if status is None:
+        from ownscribe.plans import load_status
+
+        status = load_status(project)
+    if not used and not extra:
         out.emit("sources", sources=[])
         out.emit("answer", text=f"No meetings in {project} in the last {days} days.", final_only=True)
         return 0
@@ -84,10 +117,18 @@ def draft_update(config: Config, project: str, days: int = 7, as_json: bool = Fa
         sections.append("Next steps (who and by when)")
     if "- Open question:" in notes:
         sections.append("Open questions")
+    if "Milestone (" in extra:
+        sections.append("Milestones")
+    if "- Open risk" in extra or "- Open issue" in extra:
+        sections.append("Risks and issues")
+    status_rule = (f"\n- The project's status is \"{status}\". The project lead set it; state it as is in the "
+                   "first line of the email and never change or soften it.") if status else ""
     system = _with_vocabulary(config, UPDATE_SYSTEM.format(me=config.speakers.me_label, today=f"{today:%A %Y-%m-%d}",
-                                                           sections=", ".join(sections)))
+                                                           sections=", ".join(sections), status_rule=status_rule))
     prompt = UPDATE_PROMPT.format(project=project, start=f"{today - timedelta(days=days):%b %d}",
-                                  end=f"{today:%b %d}", notes=notes[:14000])
+                                  end=f"{today:%b %d}", notes=notes[:14000] or "(no meetings)",
+                                  status_line=f"\nStatus (set by the project lead): {status}" if status else "",
+                                  extra=extra[:5000])
     answer = _answer(config, out, system, prompt, summarizer)
     if answer is None:
         return 1

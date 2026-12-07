@@ -64,7 +64,11 @@ struct ActionEntry: Identifiable, Hashable {
     var source = "meeting"
     /// For an email's items: who sent it.
     var sender: String? = nil
+    /// "<folder name>|<id>" of an item this one waits for. Set by you.
+    var blockedBy: String? = nil
 
+    /// The key other items use to point at this one.
+    var key: String { LibraryModel.suggestionKey(folder: meetingID, id: id) }
     var isTyped: Bool { source == "typed" }
     var isEmail: Bool { source == "email" }
     var isMeeting: Bool { source == "meeting" }
@@ -604,7 +608,8 @@ final class LibraryModel: ObservableObject {
                                    dueDate: raw["due_date"] as? String, at: (raw["at"] as? NSNumber)?.doubleValue,
                                    done: raw["done"] as? Bool ?? false, meetingID: meetingID,
                                    meetingTitle: title, started: created ?? started,
-                                   project: raw["project"] as? String, source: source)
+                                   project: raw["project"] as? String, source: source,
+                                   blockedBy: (raw["blocked_by"] as? String).flatMap { $0.isEmpty ? nil : $0 })
             }
         }
         let fromMeetings = meetings.flatMap { meeting in
@@ -936,6 +941,21 @@ final class LibraryModel: ObservableObject {
         if let i = actions.firstIndex(where: { $0.id == entry.id && $0.meetingID == entry.meetingID }) {
             actions[i].project = project
         }
+    }
+
+    /// "Blocked by": this item waits for another one (nil clears it).
+    func setBlockedBy(_ entry: ActionEntry, _ other: ActionEntry?) {
+        let value = other?.key ?? ""
+        guard ActionsFile.setField(folder(entry.meetingID), id: entry.id, "blocked_by", value) else { return }
+        if let i = actions.firstIndex(where: { $0.id == entry.id && $0.meetingID == entry.meetingID }) {
+            actions[i].blockedBy = other?.key
+        }
+    }
+
+    /// The item this one waits for, if it's still on the list.
+    func blocker(of entry: ActionEntry) -> ActionEntry? {
+        guard let key = entry.blockedBy else { return nil }
+        return actions.first { $0.key == key }
     }
 
     /// "Not a commitment": hidden everywhere, and kept hidden when the meeting's list is written again.
@@ -3350,6 +3370,14 @@ struct ActionList: View {
                 if let suggestion = model.suggestion(for: entry) {
                     LooksDoneRow(model: model, entry: entry, suggestion: suggestion)
                 }
+                if !entry.done, let blocker = model.blocker(of: entry) {
+                    Label(blocker.done ? "Unblocked: “\(blocker.text)” is done"
+                                       : "Waiting for: \(blocker.text)" + (blocker.owner.map { " (\($0))" } ?? ""),
+                          systemImage: blocker.done ? "lock.open" : "lock")
+                        .font(.caption)
+                        .foregroundColor(blocker.done ? .green : .orange)
+                        .lineLimit(1)
+                }
                 HStack(spacing: 8) {
                     if let owner = entry.owner, !owner.isEmpty {
                         Label(owner, systemImage: "person")
@@ -3443,6 +3471,24 @@ struct ActionList: View {
             }
             Divider()
             Button("No Project") { model.setItemProject(entry, "") }
+        }
+        Menu("Blocked By") {
+            let project = model.projectOf(entry)
+            let others = model.actions.filter { other in
+                !other.done && other.key != entry.key && (project.isEmpty || model.projectOf(other) == project)
+            }
+            ForEach(others.prefix(20), id: \.key) { other in
+                Button {
+                    model.setBlockedBy(entry, other)
+                } label: {
+                    if other.key == entry.blockedBy { Label(other.text, systemImage: "checkmark") } else { Text(other.text) }
+                }
+            }
+            if others.isEmpty { Text("No other open items" + (project.isEmpty ? "" : " in \(project)")) }
+            if entry.blockedBy != nil {
+                Divider()
+                Button("Not Blocked") { model.setBlockedBy(entry, nil) }
+            }
         }
         if entry.dueDate != nil, !entry.done, !RemindersAdded.contains(entry) {
             Button("Add to Reminders") { model.addToReminders([entry]) }

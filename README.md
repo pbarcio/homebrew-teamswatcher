@@ -136,9 +136,15 @@ Put meetings under a client, team or piece of work. In **Settings › Notes**, g
 
 **Project Status** shows one project over the last 7, 30 or 90 days or all time, with tabs:
 
-- **Overview:** "Where it stands" from the latest meeting, and cards for decisions, open questions, action items, meetings, people and topics.
-- **Decisions**, **Open Questions**, **Action Items** (a card per person) and **Meetings**.
-- **Weekly Update:** **Draft Weekly Update** writes this week's status email for the client (what happened, decisions, next steps, open questions) in 10 to 30 seconds. Edit, then **Copy** or **Open as Email**.
+- **Overview:** "Where it stands" from the latest meeting, and cards for decisions, open questions, milestones, commitments, meetings, people and topics.
+- **Commitments** (a card per person), **Meetings** and **Decisions**. Right-click a decision › **Mark as Scope Change…** to note what it was before and after; it's shown under the decision and listed in the weekly update.
+- **Plan**, set by you and never worked out for you:
+  - **Milestones:** key dates with a plain countdown ("in 5 days", "3 days past its date"). The next one shows on Home.
+  - **Risks and issues:** add your own, or turn an open question from the project's calls into one. You set the severity (Low, Medium, High) and close them when they're settled.
+  - **People:** who is Sponsor, Approver, Decision maker, Contributor or Informed. Add anyone from the project's meetings in one click. If nobody is named as approver, it says so.
+- **Weekly Update:** **Draft Weekly Update** writes this week's status email for the client (what happened, decisions, next steps, open questions) in 10 to 30 seconds. It uses the status you set and adds **Milestones** and **Risks and issues** sections when the Plan has them. Edit, then **Copy** or **Open as Email**.
+
+**Blocked by.** Right-click a commitment › **Blocked By** to say it waits for another open item in the same project. The row then reads "Waiting for: …", and "Unblocked" once that item is ticked off. Plans are kept in `.projects/plans.json` in your notes folder.
 
 ## Across meetings
 

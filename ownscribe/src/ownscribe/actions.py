@@ -35,6 +35,7 @@ class ActionItem:
     project: str | None = None  # overrides the meeting's project
     dismissed: bool = False  # "Not a commitment": hidden everywhere
     created: str | None = None  # YYYY-MM-DD, for items typed in by hand
+    blocked_by: str | None = None  # "<folder name>|<item id>" of the item this one waits for
 
     def __post_init__(self) -> None:
         if not self.id:
@@ -63,6 +64,7 @@ def read_actions(folder: Path) -> list[ActionItem]:
                 project=raw.get("project") if isinstance(raw.get("project"), str) else None,
                 dismissed=bool(raw.get("dismissed", False)),
                 created=raw.get("created") or None,
+                blocked_by=raw.get("blocked_by") or None,
             )
         )
     return items
@@ -80,6 +82,7 @@ def write_actions(folder: Path, items: list[ActionItem]) -> Path:
             item.id = old.id
             item.project = old.project
             item.dismissed = old.dismissed
+            item.blocked_by = old.blocked_by
     path.write_text(json.dumps({"version": 1, "items": [asdict(i) for i in items]}, indent=2, ensure_ascii=False))
     return path
 

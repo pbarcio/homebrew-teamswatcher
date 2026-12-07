@@ -62,3 +62,36 @@ def test_drop_empty_sections_plain_headings_and_gaps():
             "Open questions\n- No open questions.\n\nThanks")
     out = drop_empty_sections(text)
     assert "Decisions" not in out and "Open questions" not in out and "Labels fixed" in out and "Thanks" in out
+
+
+def test_update_uses_plan_status_and_typed_items(tmp_path, monkeypatch, capsys):
+    from ownscribe.commitments import add
+    from ownscribe.plans import load, save
+
+    config = _config(tmp_path, monkeypatch)
+    plan = load(tmp_path, "Teva")
+    plan["milestones"].append({"id": "m1", "title": "Go live", "date": "2099-01-14", "done": False})
+    plan["risks"].append({"id": "r1", "text": "No approver named", "kind": "risk", "severity": "high",
+                          "status": "open"})
+    plan["risks"].append({"id": "r2", "text": "Old issue", "kind": "issue", "status": "closed"})
+    save(tmp_path, "Teva", plan)
+    add(tmp_path, "Send the cutover runbook", owner="Pierce", project="Teva")
+    model = FakeModel("Subject: Teva update\n\nHi all")
+    assert draft_update(config, "Teva", as_json=True, summarizer=model, status="At risk") == 0
+    system, prompt = model.prompts[0]
+    assert '"At risk"' in system and "Status (set by the project lead): At risk" in prompt
+    assert "Milestone (ahead, 2099-01-14): Go live" in prompt
+    assert "Open risk, high: No approver named" in prompt and "Old issue" not in prompt
+    assert "Send the cutover runbook" in prompt and "Milestones" in system and "Risks and issues" in system
+
+
+def test_plan_file_roundtrip(tmp_path):
+    from ownscribe.plans import load, plans_path, save
+
+    plan = load(tmp_path, "Northwind")
+    assert plan["milestones"] == [] and plan["note"] == ""
+    plan["note"] = "Sponsor is Dana."
+    save(tmp_path, "Northwind", plan)
+    assert plans_path(tmp_path).exists()
+    assert load(tmp_path, "Northwind")["note"] == "Sponsor is Dana."
+    assert load(tmp_path, "Other")["people"] == []
