@@ -417,6 +417,17 @@ private struct PersonDetail: View {
                         }
                     }
                 }
+                let mail = emails(with: person.name)
+                if !mail.isEmpty {
+                    section("Emails (\(mail.count)) · last \(shortDay.string(from: mail.first?.sent ?? Date()))") {
+                        ForEach(mail.prefix(12)) { email in
+                            Button("\(shortDay.string(from: email.sent ?? Date())) · \(email.subject) · from \(email.from)") {
+                                NSWorkspace.shared.open(email.message)
+                            }
+                            .buttonStyle(.link)
+                        }
+                    }
+                }
                 section("Meetings") {
                     ForEach(person.meetings) { entry in
                         MeetingLink(model: model, folder: entry.folder, label: entry.dayTitle)
@@ -432,6 +443,15 @@ private struct PersonDetail: View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title).font(.headline)
             content()
+        }
+    }
+
+    /// Emails from or to this person (by name), newest first.
+    private func emails(with name: String) -> [EmailItem] {
+        let key = name.lowercased()
+        guard !key.isEmpty else { return [] }
+        return model.emails.filter { email in
+            ([email.from] + email.to).contains { $0.lowercased() == key || $0.lowercased().hasPrefix(key + " ") }
         }
     }
 }
