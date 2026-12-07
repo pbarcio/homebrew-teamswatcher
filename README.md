@@ -142,9 +142,12 @@ Put meetings under a client, team or piece of work. In **Settings › Notes**, g
   - **Milestones:** key dates with a plain countdown ("in 5 days", "3 days past its date"). The next one shows on Home.
   - **Risks and issues:** add your own, or turn an open question from the project's calls into one. You set the severity (Low, Medium, High) and close them when they're settled.
   - **People:** who is Sponsor, Approver, Decision maker, Contributor or Informed. Add anyone from the project's meetings in one click. If nobody is named as approver, it says so.
+  - **Resources:** the project's links (SOW, board, shared folder), snippets to copy in one click (a dial-in, a standard reply), and a context note for before a call.
 - **Weekly Update:** **Draft Weekly Update** writes this week's status email for the client (what happened, decisions, next steps, open questions) in 10 to 30 seconds. It uses the status you set and adds **Milestones** and **Risks and issues** sections when the Plan has them. Edit, then **Copy** or **Open as Email**.
 
 **Blocked by.** Right-click a commitment › **Blocked By** to say it waits for another open item in the same project. The row then reads "Waiting for: …", and "Unblocked" once that item is ticked off. Plans are kept in `.projects/plans.json` in your notes folder.
+
+**Export to Markdown.** **Export** on Home (or the share button on a project page) writes one Markdown file per project into a folder you choose, plus `Index.md`: status, context note, milestones, what you owe, what you're waiting on, risks, people, decisions (with scope changes), open questions, meetings (linked to their folders), links and snippets. Good for Obsidian, a wiki, or a backup you can read. The files are written again on each export. From Terminal: `ownscribe export-markdown ~/Documents/Projects [--project Northwind]`.
 
 ## Across meetings
 
