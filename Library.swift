@@ -158,6 +158,18 @@ enum TypedCommitments {
     }
 }
 
+/// "Looks done?": a later meeting or email seems to settle an open item (from `ownscribe
+/// commitments suggest`). Only ever shown as a question.
+struct Suggestion: Hashable {
+    let folder: String
+    let itemID: String
+    let evidence: String
+    let sourceKind: String
+    let sourceRef: String
+    let sourceTitle: String
+    let sourceDate: String
+}
+
 /// Who an item is owed by, from its owner: you, someone else, or nobody yet.
 enum Owed { case mine, theirs, nobody }
 
@@ -451,6 +463,10 @@ final class LibraryModel: ObservableObject {
     @Published var actions: [ActionEntry] = []
     /// Emails dragged in, newest first.
     @Published var emails: [EmailItem] = []
+    /// "Looks done?" suggestions, by "<folder name>|<item id>".
+    @Published var suggestions: [String: Suggestion] = [:]
+    /// Posts a notification (set by the app).
+    var notify: ((String, String) -> Void)?
     /// Emails dropped on the window, waiting for a project to be chosen.
     @Published var pendingEmails: [URL] = []
     var pendingEmailProject = ""
@@ -518,6 +534,7 @@ final class LibraryModel: ObservableObject {
                 self.meetings = found
                 self.actions = actions
                 self.emails = emails
+                self.refreshSuggestions()
                 self.index = [:]
                 self.indexReady = false
                 if !self.searchText.isEmpty { self.buildIndexIfNeeded() }
@@ -928,6 +945,98 @@ final class LibraryModel: ObservableObject {
         if let m = meetings.firstIndex(where: { $0.id == entry.meetingID }) {
             meetings[m].openActions = actions.filter { $0.meetingID == entry.meetingID && !$0.done }.count
         }
+    }
+
+    // MARK: Closing the loop
+
+    static func suggestionKey(folder: String, id: String) -> String {
+        URL(fileURLWithPath: folder).lastPathComponent + "|" + id
+    }
+
+    func suggestion(for entry: ActionEntry) -> Suggestion? {
+        entry.done ? nil : suggestions[Self.suggestionKey(folder: entry.meetingID, id: entry.id)]
+    }
+
+    /// Asks ownscribe which open items a later meeting or email seems to settle. Changes nothing.
+    func refreshSuggestions() {
+        OwnscribeJSON.run(ownscribePath, ["commitments", "suggest", "--json"]) { [weak self] data in
+            guard let self, let data,
+                  let rows = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return }
+            var found: [String: Suggestion] = [:]
+            for row in rows {
+                guard let folder = row["folder"] as? String, let id = row["id"] as? String else { continue }
+                found[Self.suggestionKey(folder: folder, id: id)] = Suggestion(
+                    folder: folder, itemID: id, evidence: row["evidence"] as? String ?? "",
+                    sourceKind: row["source_kind"] as? String ?? "", sourceRef: row["source_ref"] as? String ?? "",
+                    sourceTitle: row["source_title"] as? String ?? "", sourceDate: row["source_date"] as? String ?? "")
+            }
+            // A notification for each suggestion not seen before ("Priya's email may settle …").
+            let seenKey = "suggestionsSeen"
+            var seen = Set(UserDefaults.standard.stringArray(forKey: seenKey) ?? [])
+            for (key, suggestion) in found where !seen.contains(key + "|" + suggestion.sourceRef) {
+                seen.insert(key + "|" + suggestion.sourceRef)
+                if let entry = self.actions.first(where: { Self.suggestionKey(folder: $0.meetingID, id: $0.id) == key }) {
+                    let from = suggestion.sourceKind == "email" ? "An email (\(suggestion.sourceTitle))"
+                                                                : "“\(suggestion.sourceTitle)”"
+                    self.notify?("Looks done?", "\(from) may settle “\(entry.text)”. Open TeamsWatcher to mark it done.")
+                }
+            }
+            UserDefaults.standard.set(Array(seen.suffix(2000)), forKey: seenKey)
+            self.suggestions = found
+        }
+    }
+
+    /// "No, not done": hidden for this piece of evidence.
+    func rejectSuggestion(_ entry: ActionEntry) {
+        let key = Self.suggestionKey(folder: entry.meetingID, id: entry.id)
+        guard let suggestion = suggestions[key] else { return }
+        suggestions.removeValue(forKey: key)
+        OwnscribeJSON.run(ownscribePath, ["commitments", "reject", suggestion.folder, suggestion.itemID,
+                                          suggestion.sourceRef]) { _ in }
+    }
+
+    /// Opens the meeting or email a suggestion came from.
+    func openSuggestionSource(_ suggestion: Suggestion) {
+        if suggestion.sourceKind == "email" {
+            NSWorkspace.shared.open(URL(fileURLWithPath: suggestion.sourceRef).appendingPathComponent("message.eml"))
+        } else if let meeting = meetings.first(where: {
+            $0.folder.lastPathComponent == URL(fileURLWithPath: suggestion.sourceRef).lastPathComponent }) {
+            selection = meeting.id
+            tab = .summary
+        }
+    }
+
+    /// A short, friendly nudge for something someone owes you, to edit and send yourself.
+    func nudgeText(_ entry: ActionEntry) -> String {
+        let name = (entry.owner ?? "").split(separator: " ").first.map(String.init) ?? "there"
+        let day = DateFormatter.localizedString(from: entry.started, dateStyle: .medium, timeStyle: .none)
+        let source = entry.isEmail ? "your email on \(day)" : entry.isMeeting ? "our \(entry.meetingTitle) on \(day)"
+                                                                            : "\(day)"
+        var text = "Hi \(name),\n\nJust checking in on this one from \(source): \(entry.text)."
+        if let due = entry.dueDate ?? entry.due { text += " We'd said \(due)." }
+        text += " Is anything holding it up, or anything you need from me?\n\nThanks"
+        return text
+    }
+
+    func draftNudge(_ entry: ActionEntry) {
+        let alert = NSAlert()
+        alert.messageText = "Nudge \(entry.owner ?? "them")"
+        alert.informativeText = "Edit it, then copy it into Outlook or Teams. TeamsWatcher doesn't send anything."
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 420, height: 160))
+        let view = NSTextView(frame: scroll.bounds)
+        view.string = nudgeText(entry)
+        view.font = NSFont.systemFont(ofSize: 13)
+        view.isRichText = false
+        view.autoresizingMask = [.width]
+        scroll.documentView = view
+        scroll.hasVerticalScroller = true
+        alert.accessoryView = scroll
+        alert.addButton(withTitle: "Copy")
+        alert.addButton(withTitle: "Cancel")
+        NSApp.activate()
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(view.string, forType: .string)
     }
 
     /// Opens where an item came from: the moment in the call, the email, or nothing for typed items.
@@ -3060,6 +3169,37 @@ struct EmailsPage: View {
     }
 }
 
+/// "Looks done? “I've attached the invoice template” · email, Mar 3   [Mark done] [No]"
+struct LooksDoneRow: View {
+    @ObservedObject var model: LibraryModel
+    let entry: ActionEntry
+    let suggestion: Suggestion
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: "questionmark.circle.fill").foregroundColor(.teal)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Looks done? “\(suggestion.evidence)”").lineLimit(2)
+                Button("\(suggestion.sourceKind == "email" ? "Email" : "Meeting"): \(suggestion.sourceTitle), "
+                       + String(suggestion.sourceDate.prefix(10))) {
+                    model.openSuggestionSource(suggestion)
+                }
+                .buttonStyle(.link)
+                .font(.caption2)
+            }
+            Spacer(minLength: 8)
+            Button("Mark done") { model.setDone(entry, true) }
+                .controlSize(.small)
+            Button("No") { model.rejectSuggestion(entry) }
+                .controlSize(.small)
+                .help("Not done yet. This won't be suggested again for that meeting or email.")
+        }
+        .font(.caption)
+        .padding(6)
+        .background(RoundedRectangle(cornerRadius: 6).fill(Color.teal.opacity(0.10)))
+    }
+}
+
 struct ActionList: View {
     @ObservedObject var model: LibraryModel
     let entries: [ActionEntry]
@@ -3207,6 +3347,9 @@ struct ActionList: View {
                     .strikethrough(entry.done)
                     .foregroundColor(entry.done ? .secondary : .primary)
                     .textSelection(.enabled)
+                if let suggestion = model.suggestion(for: entry) {
+                    LooksDoneRow(model: model, entry: entry, suggestion: suggestion)
+                }
                 HStack(spacing: 8) {
                     if let owner = entry.owner, !owner.isEmpty {
                         Label(owner, systemImage: "person")
@@ -3316,6 +3459,9 @@ struct ActionList: View {
         Button("Copy") {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(entry.text, forType: .string)
+        }
+        if model.owed(entry) == .theirs, !entry.done {
+            Button("Draft a Nudge…") { model.draftNudge(entry) }
         }
         Divider()
         Button(entry.isTyped ? "Delete" : "Not a Commitment") { model.dismissItem(entry) }

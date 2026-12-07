@@ -237,6 +237,7 @@ struct TodayView: View {
                 VStack(alignment: .leading, spacing: 22) {
                     if model.calendar != nil { calendarSection }
                     dueSection
+                    looksDoneSection
                     newSection
                     quietSection
                     if !today.isEmpty {
@@ -361,6 +362,23 @@ struct TodayView: View {
             if !dueToday.isEmpty { group("Due today", dueToday, color: .orange) }
             if overdue.isEmpty && dueToday.isEmpty {
                 Text("Nothing you owe has today's date or an earlier one.").foregroundColor(.secondary)
+            }
+        }
+    }
+
+    /// Open items a later meeting or email seems to settle: confirm or say no, one click each.
+    @ViewBuilder private var looksDoneSection: some View {
+        let pending = model.actions.compactMap { entry in model.suggestion(for: entry).map { (entry, $0) } }
+        if !pending.isEmpty {
+            section("Looks done? (\(pending.count))", "questionmark.circle") {
+                Text("A later meeting or email seems to settle these. Nothing is ticked off until you say so.")
+                    .font(.caption).foregroundColor(.secondary)
+                ForEach(pending.prefix(10), id: \.0) { entry, suggestion in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(entry.text).font(.body.weight(.medium))
+                        LooksDoneRow(model: model, entry: entry, suggestion: suggestion)
+                    }
+                }
             }
         }
     }
