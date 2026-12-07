@@ -1131,6 +1131,39 @@ def commitments_set(folder: str, item_id: str, owner, project, due_date, done, d
         raise SystemExit(1)
 
 
+@commitments.command("suggest")
+@click.option("--days", type=int, default=45, help="Look at meetings and emails from the last N days.")
+@click.option("--json", "as_json", is_flag=True)
+@click.pass_context
+def commitments_suggest(ctx: click.Context, days: int, as_json: bool) -> None:
+    """Open items that a later meeting or email seems to settle. Changes nothing."""
+    import json
+
+    from ownscribe.commitments import suggest
+
+    config = ctx.obj["config"]
+    rows = suggest(config.output.resolved_dir, config.speakers.me_label, days=days)
+    if as_json:
+        click.echo(json.dumps(rows, ensure_ascii=False))
+        return
+    for row in rows:
+        click.echo(f"Looks done? {row['text']}\n  “{row['evidence']}” ({row['source_title']}, {row['source_date'][:10]})")
+    if not rows:
+        click.echo("No suggestions.")
+
+
+@commitments.command("reject")
+@click.argument("folder")
+@click.argument("item_id")
+@click.argument("source")
+@click.pass_context
+def commitments_reject(ctx: click.Context, folder: str, item_id: str, source: str) -> None:
+    """Say "not done" to a suggestion, so it isn't shown again for that evidence."""
+    from ownscribe.commitments import reject
+
+    reject(ctx.obj["config"].output.resolved_dir, folder, item_id, source)
+
+
 @cli.group()
 def email() -> None:
     """Emails as a source of commitments (drag them into TeamsWatcher, or import .eml files)."""

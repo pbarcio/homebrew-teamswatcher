@@ -1861,6 +1861,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         model.rootPath = expand(config.transcriptsDir)
         model.ownscribePath = expand(config.ownscribePath)
         model.openNotes = { [weak self] folder in self?.openNotes(in: folder) }
+        model.notify = { [weak self] title, body in self?.notify(title, body, openToday: true) }
         model.openSettings = { [weak self] in
             UserDefaults.standard.set(SettingsPage.notes.rawValue, forKey: "settingsPage")
             self?.openSettings()

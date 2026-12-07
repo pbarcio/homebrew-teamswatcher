@@ -165,6 +165,8 @@ These work wherever you are and never show up when you share your screen. Turn e
 
 **Emails.** Drag emails from Outlook or Mail onto the TeamsWatcher window (or drag them to the desktop first and drop the .eml files), choose a project, and the local model finds the commitments in them: what people promised you goes to Waiting On, what you promised goes to I Owe, each linking back to the email. A copy is kept in `.emails/` in your notes folder; the originals aren't moved. The same email twice is skipped, one that looks like a copy is reported, and a reply's quoted text isn't read again. Each project has an **Email** tab, and a person's page lists their emails. From Terminal: `ownscribe email import *.eml --project Northwind`.
 
+**Looks done?** When a later meeting summary or email seems to settle an open item ("I've attached the invoice template"), the item shows **Looks done?** with the sentence and where it came from, on its row and on Today. **Mark done** ticks it off; **No** hides that suggestion for good. Nothing is closed for you. You get a notification for new ones. For something someone owes you, right-click › **Draft a Nudge…** writes a short reminder to copy into Outlook or Teams.
+
 **Calendar invites.** With the calendar on, the invite's text (the agenda, without the Teams join block) is kept with the recording and given to the summary as context.
 
 **⌃⌥T: add a commitment.** From any app, type what you owe (or what someone owes you, with their name), pick a project and optionally a date, and press Return. It goes to I Owe or Waiting On. Typed items are kept in `.commitments/actions.json` in your notes folder; from Terminal: `ownscribe commitments list|add|set`.

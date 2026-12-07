@@ -126,3 +126,42 @@ def test_cli_add_and_list(tmp_path, monkeypatch):
     assert rows[0]["text"] == "Send the deck" and rows[0]["owner"] == "Pierce"
     result = runner.invoke(cli, ["commitments", "list", "--waiting", "--json"])
     assert json.loads(result.output) == []
+
+
+def test_suggest_from_a_later_email_and_reject(tmp_path):
+    from datetime import datetime
+
+    from ownscribe.commitments import reject, suggest
+    from ownscribe.emails import import_email
+
+    folder = tmp_path / "2026" / "2026-03 March" / "2026-03-02 Mon 10.00 – Northwind standup"
+    folder.mkdir(parents=True)
+    (folder / "Transcript.md").write_text("# Transcript\n")
+    write_actions(folder, [ActionItem("Send the invoice template", owner="Priya"),
+                           ActionItem("Book the rehearsal room", owner="Pierce")])
+    eml = tmp_path / "a.eml"
+    eml.write_text("From: Priya Shah <priya@n.example>\nTo: Pierce <p@c.example>\nSubject: Template\n"
+                   "Date: Tue, 03 Mar 2026 08:47:00 -0500\nMessage-ID: <x1@n.example>\n\n"
+                   "Hi, I've attached the invoice template you asked for.\n")
+    import_email(tmp_path, eml)
+    rows = suggest(tmp_path, "Pierce", today=datetime(2026, 3, 10))
+    assert [r["text"] for r in rows] == ["Send the invoice template"]
+    assert "attached the invoice template" in rows[0]["evidence"] and rows[0]["source_kind"] == "email"
+    reject(tmp_path, rows[0]["folder"], rows[0]["id"], rows[0]["source_ref"])
+    assert suggest(tmp_path, "Pierce", today=datetime(2026, 3, 10)) == []
+
+
+def test_suggest_needs_a_done_word(tmp_path):
+    from datetime import datetime
+
+    from ownscribe.commitments import suggest
+
+    folder = _meeting(tmp_path, "2026-03-02 Mon 10.00 – Standup")
+    write_actions(folder, [ActionItem("Send the invoice template", owner="Priya")])
+    later = tmp_path / "2026" / "2026-03 March" / "2026-03-04 Wed 10.00 – Standup"
+    later.mkdir(parents=True)
+    (later / "Transcript.md").write_text("# Transcript\n")
+    (later / "Summary.md").write_text("## Summary\nWe still need the invoice template from Priya.\n")
+    assert suggest(tmp_path, "Pierce", today=datetime(2026, 3, 10)) == []
+    (later / "Summary.md").write_text("## Summary\nPriya shared the invoice template with the team.\n")
+    assert len(suggest(tmp_path, "Pierce", today=datetime(2026, 3, 10))) == 1
