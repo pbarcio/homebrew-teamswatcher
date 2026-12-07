@@ -136,9 +136,9 @@ def all_commitments(output_dir: Path, me_label: str, open_only: bool = False,
 # "attached", "done"...). TeamsWatcher only ever shows these as a question; you confirm or
 # say no, and a "no" is remembered in .commitments/suggestions.json.
 
-import re as _re
-from datetime import datetime as _datetime
-from datetime import timedelta as _timedelta
+import re as _re  # noqa: E402
+from datetime import datetime as _datetime  # noqa: E402
+from datetime import timedelta as _timedelta  # noqa: E402
 
 SUGGESTIONS_FILE = "suggestions.json"
 
@@ -146,7 +146,7 @@ _STOP = set("""a an and are as at be been but by can could did do does for from 
 he her here him his how i if in into is it its just let me more my no not now of on or our out over
 please she should so some than that the their them then there these they this those to up us was we
 were what when where which who will with would you your yours about after again also any back before
-still very via per re fw fwd need needs make sure""".split())
+still very via per re fw fwd need needs make sure""".split())  # noqa: SIM905
 
 _DONE_CUES = _re.compile(
     r"\b(sent|attached|attaching|done|finished|completed|complete|shared|signed|approved|uploaded|"
