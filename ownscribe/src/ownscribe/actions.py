@@ -31,6 +31,10 @@ class ActionItem:
     at: float | None = None  # seconds into the recording where it was agreed
     done: bool = False
     id: str = ""
+    # Set by hand in TeamsWatcher (kept when the list is written again):
+    project: str | None = None  # overrides the meeting's project
+    dismissed: bool = False  # "Not a commitment": hidden everywhere
+    created: str | None = None  # YYYY-MM-DD, for items typed in by hand
 
     def __post_init__(self) -> None:
         if not self.id:
@@ -56,13 +60,17 @@ def read_actions(folder: Path) -> list[ActionItem]:
                 at=float(raw["at"]) if isinstance(raw.get("at"), (int, float)) else None,
                 done=bool(raw.get("done", False)),
                 id=str(raw.get("id") or ""),
+                project=raw.get("project") if isinstance(raw.get("project"), str) else None,
+                dismissed=bool(raw.get("dismissed", False)),
+                created=raw.get("created") or None,
             )
         )
     return items
 
 
 def write_actions(folder: Path, items: list[ActionItem]) -> Path:
-    """Writes actions.json, keeping "done" from any existing item with the same text."""
+    """Writes actions.json, keeping what was set by hand (done, project, "not a commitment")
+    from any existing item with the same text."""
     path = Path(folder) / ACTIONS_FILE
     previous = {_key(i.text): i for i in read_actions(folder)}
     for item in items:
@@ -70,6 +78,8 @@ def write_actions(folder: Path, items: list[ActionItem]) -> Path:
         if old:
             item.done = old.done
             item.id = old.id
+            item.project = old.project
+            item.dismissed = old.dismissed
     path.write_text(json.dumps({"version": 1, "items": [asdict(i) for i in items]}, indent=2, ensure_ascii=False))
     return path
 
@@ -197,7 +207,7 @@ def all_actions(output_dir: Path, open_only: bool = False) -> list[dict]:
             continue
         notes = find_notes(folder)
         for item in items:
-            if open_only and item.done:
+            if item.dismissed or (open_only and item.done):
                 continue
             row = asdict(item)
             row.update(

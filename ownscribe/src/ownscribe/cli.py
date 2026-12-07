@@ -1041,6 +1041,96 @@ def actions_done(folder: str, item_id: str, undo: bool) -> None:
         raise SystemExit(1)
 
 
+@cli.group()
+def commitments() -> None:
+    """What you owe and what others owe you, from meetings and typed in, across projects."""
+
+
+@commitments.command("list")
+@click.option("--open", "open_only", is_flag=True, help="Only items not yet done.")
+@click.option("--mine", "which", flag_value="mine", help="Only what you owe.")
+@click.option("--waiting", "which", flag_value="theirs", help="Only what others owe you.")
+@click.option("--project", default=None, help="Only this project (\"\" for none).")
+@click.option("--json", "as_json", is_flag=True, help="Print JSON.")
+@click.pass_context
+def commitments_list(ctx: click.Context, open_only: bool, which: str | None, project: str | None,
+                     as_json: bool) -> None:
+    """Every commitment, with where it came from."""
+    import json
+
+    from ownscribe.commitments import NOBODY, all_commitments
+
+    config = ctx.obj["config"]
+    rows = all_commitments(config.output.resolved_dir, config.speakers.me_label, open_only=open_only)
+    if which == "mine":
+        rows = [r for r in rows if r["direction"] in ("mine", NOBODY)]
+    elif which:
+        rows = [r for r in rows if r["direction"] == which]
+    if project is not None:
+        rows = [r for r in rows if (r["project"] or "").lower() == project.strip().lower()]
+    if as_json:
+        click.echo(json.dumps(rows, ensure_ascii=False))
+        return
+    if not rows:
+        click.echo("No commitments.")
+        return
+    for row in rows:
+        box = "[x]" if row["done"] else "[ ]"
+        source = f"{row['meeting']}, {row['started'][:10]}" if row["source"] == "meeting" else "typed"
+        extra = ", ".join(x for x in (row.get("owner"), row.get("due_date") or row.get("due"), row["project"]) if x)
+        click.echo(f"{box} {row['text']}" + (f" ({extra})" if extra else "") + f"  · {source}")
+
+
+@commitments.command("add")
+@click.argument("text")
+@click.option("--owner", default=None, help="Who owes it (default: you).")
+@click.option("--project", default=None, help="Project name.")
+@click.option("--due", "due_date", default=None, help="Due date, YYYY-MM-DD.")
+@click.pass_context
+def commitments_add(ctx: click.Context, text: str, owner: str | None, project: str | None,
+                    due_date: str | None) -> None:
+    """Type in a commitment that didn't come from a meeting."""
+    import re
+
+    from ownscribe.commitments import add
+
+    if due_date and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", due_date):
+        click.echo("Error: --due must be YYYY-MM-DD", err=True)
+        raise SystemExit(1)
+    config = ctx.obj["config"]
+    item = add(config.output.resolved_dir, text, owner=owner or config.speakers.me_label, project=project,
+               due_date=due_date)
+    click.echo(item.id)
+
+
+@commitments.command("set")
+@click.argument("folder", type=click.Path(exists=True, file_okay=False))
+@click.argument("item_id")
+@click.option("--owner", default=None)
+@click.option("--project", default=None)
+@click.option("--due", "due_date", default=None, help="YYYY-MM-DD, or \"\" to clear.")
+@click.option("--done/--not-done", default=None)
+@click.option("--dismiss", is_flag=True, help="Not a commitment: hide it everywhere.")
+def commitments_set(folder: str, item_id: str, owner, project, due_date, done, dismiss) -> None:
+    """Change one commitment (FOLDER and ID are in list --json)."""
+    from pathlib import Path
+
+    from ownscribe.commitments import update
+
+    fields = {k: (v or None) for k, v in (("owner", owner), ("project", project), ("due_date", due_date))
+              if v is not None}
+    if done is not None:
+        fields["done"] = done
+    if dismiss:
+        fields["dismissed"] = True
+    if not fields:
+        click.echo("Nothing to change.", err=True)
+        raise SystemExit(1)
+    if not update(Path(folder), item_id, **fields):
+        click.echo(f"Error: no item {item_id} in {folder}", err=True)
+        raise SystemExit(1)
+
+
 @cli.command("mcp")
 @click.pass_context
 def mcp_cmd(ctx: click.Context) -> None:

@@ -134,10 +134,10 @@ struct ProjectStatusView: View {
         recent.flatMap { entry in entry.questions.map { (entry, $0) } }.filter { !isNothing($0.1.text) }
     }
 
-    /// Action items of the project's meetings, from the window's list (so they can be ticked).
+    /// The project's commitments (from its meetings, moved here, or typed in), from the window's
+    /// list so they can be ticked.
     private var projectActions: [ActionEntry] {
-        let ids = Set(meetings.map(\.folder))
-        return model.actions.filter { ids.contains($0.meetingID) }
+        model.actions.filter { model.projectOf($0) == project }
     }
 
     private var openActions: [ActionEntry] { projectActions.filter { !$0.done } }
