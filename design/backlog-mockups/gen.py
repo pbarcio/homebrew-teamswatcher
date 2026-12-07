@@ -663,7 +663,7 @@ for j,(nm,fn,tt) in enumerate((("home",homeT,"Home"),("owe",oweT,"I Owe"),("proj
         T=TH[key]
         add(f"B-{nm}-{key}.dc.html",f"B {tt}: {T['name']}",winT(T,sideT(T,{"home":"Home","owe":"I Owe","proj":"Northwind"}[nm])+mainT(T,fn(T))),k*1160,1000+j*840)
 # ---------- round 9: project management (Direction B dark, status set by hand) ----------
-T9 = TH["dark"]
+T9 = TH["light"]
 def hdr9(T, tab, status="At risk", sub="12 meetings · 18 email threads · 4 people"):
     stk = {"On track":"o","At risk":"w","Stalled":"n"}[status]
     bg,fg = T["chip"][stk]
@@ -707,7 +707,7 @@ for lab_,pos,col in (("Vendor access","6%",T9["sub"]),("Test plan","22%",T9["acc
 tl = (f'<div style="position:relative;height:58px;margin:2px 8px 0"><div style="position:absolute;left:0;right:0;top:30px;height:2px;background:{T9["line"]}"></div><div style="position:absolute;left:0;width:22%;top:30px;height:2px;background:{T9["acc"]}"></div>'
   + "".join(f'<div style="position:absolute;left:{p};top:22px;width:16px;height:16px;border-radius:8px;background:{c};margin-left:-8px;border:2px solid {T9["panel"]}"></div><div style="position:absolute;left:{p};top:{0 if i%2==0 else 42}px;transform:translateX(-50%);white-space:nowrap;font-size:11px;color:{T9["sub"]}">{l}</div>' for i,(l,p,c) in enumerate((("Vendor access · Feb 28","9%",T9["sub"]),("Test plan · Mar 6","22%",T9["acc"]),("Cutover · Mar 7","34%",T9["warn"]),("Hypercare ends · Mar 21","68%",T9["sub"]),("Close-out · Mar 31","90%",T9["sub"])))) + '</div>')
 mrows = (mrow(T9,"Vendor access granted","Feb 28","done","Done","o","all closed",True)+mrow(T9,"Test plan sign-off","Thu Mar 6","in 2 days","In progress","i","2 open · Dana")+mrow(T9,"Runbook freeze","Thu Mar 6","in 2 days","Not started","n","3 open")+mrow(T9,"Cutover","Fri Mar 7","in 3 days","In progress","i","5 open")+mrow(T9,"Hypercare ends","Mar 21","in 17 days","Not started","n","none yet"))
-plan_seg = lambda sel: f'<div style="margin-bottom:12px">{segT(T9,("Milestones","Risks and issues","People"),sel)}</div>'
+plan_seg = lambda sel: f'<div style="margin-bottom:12px">{segT(T9,("Milestones","Risks and issues","People","Resources"),sel)}</div>'
 home_card = panelT(T9,"HOW IT SHOWS ON HOME",f'<div style="display:flex;align-items:center;gap:8px;padding:4px 0"><span style="width:8px;height:8px;border-radius:4px;background:{T9["proj"][0]}"></span><span style="flex:1">Northwind</span><span style="{MONO}font-size:12px;color:{T9["warn"]}">Cutover · 3 days</span></div><div style="display:flex;align-items:center;gap:8px;padding:4px 0"><span style="width:8px;height:8px;border-radius:4px;background:{T9["proj"][1]}"></span><span style="flex:1">Atlas Migration</span><span style="{MONO}font-size:12px;color:{T9["sub"]}">Rehearsal · 9 days</span></div>',"margin-bottom:12px;")
 b2 = pm_win(T9,"Northwind",plan_seg("Milestones")+f'<div style="display:flex;gap:14px"><div style="flex:1;min-width:0">{panelT(T9,"TIMELINE",tl,"margin-bottom:12px;")}{panelT(T9,"MILESTONES",mrows)}</div><div style="width:250px;flex:none">{home_card}{panelT(T9,"LINKING",f"<div style=\"line-height:1.45\">Any commitment can be linked to a milestone. “Send the revised SOW” counts toward Cutover.</div>","margin-bottom:12px;")}{btnT(T9,"Add milestone",True)}</div></div>',"Plan")
 add("PM-milestones.dc.html","PM: milestones",b2,1160,0)
@@ -759,14 +759,169 @@ b6 = pm_win(T9,"Northwind",pills+f'<div style="display:flex;gap:14px"><div style
 add("PM-decisions.dc.html","PM: decision and scope-change log",b6,2320,840)
 canvas = {"v":3,"createdOnFiles":{"v":1,"at":"2026-12-06T12:00:00Z"},"title":"TeamsWatcher: app mockups","launch":{"view":"canvas"},"pages":[],
  "boards":boards,"order":list(boards),"notes":{"t":{"x":0,"y":-260,"text":"Project Spaces, sketched on the project page","kind":"title1","maxW":2240},"t2":{"x":0,"y":2260,"text":"Eight more ideas from other apps","kind":"title1","maxW":3400},"t3":{"x":0,"y":5100,"text":"Softer card style, borrowed from a task app","kind":"title1","maxW":3400},"t4":{"x":0,"y":6120,"text":"Dropping emails in: sorting and duplicates","kind":"title1","maxW":3400},"t5":{"x":0,"y":7140,"text":"Email in daily use: projects, briefs, people, reminders","kind":"title1","maxW":3400},"t6":{"x":0,"y":9000,"text":"The central brain: what I owe, across every project","kind":"title1","maxW":3400},"t7":{"x":0,"y":10880,"text":"Punching up the look: three directions for Home","kind":"title1","maxW":3400}},"designSystems":[]}
+# ---------- round 10: every working board in Direction B, light ----------
+L = TH["light"]
+def lab10(T, t, m="0 0 6px"): return f'<div style="color:{T["sub"]};font-size:11px;font-weight:600;letter-spacing:.08em;margin:{m}">{t}</div>'
+def chk10(T): return f'<span style="width:16px;height:16px;border-radius:5px;border:1.5px solid {T["sub"]};flex:none"></span>'
+def dot10(T, i, s=8): return f'<span style="width:{s}px;height:{s}px;border-radius:{s//2}px;background:{T["proj"][i]};flex:none"></span>'
+def av10(T, n, s=30): return f'<span style="width:{s}px;height:{s}px;border-radius:{s//2}px;background:{T["chip"]["n"][0]};color:{T["ink"]};display:flex;align-items:center;justify-content:center;font-weight:600;flex:none">{n[0]}</span>'
+def row10(T, title, sub="", right="", rc=None, first=False, lead="", extra=""):
+    bt = "" if first else f"border-top:1px solid {T['line']};"
+    s = f'<div style="display:flex;gap:6px;margin-top:4px;flex-wrap:wrap;align-items:center">{sub}</div>' if sub else ""
+    r = f'<span style="{MONO}font-size:12px;color:{rc or T["sub"]};white-space:nowrap">{right}</span>' if right else ""
+    return f'<div style="display:flex;align-items:center;gap:10px;padding:8px 0;{bt}">{lead}<div style="flex:1;min-width:0"><div style="font-weight:500">{title}</div>{s}</div>{extra}{r}</div>'
+def subt(T, t): return f'<span style="color:{T["sub"]};font-size:12px">{t}</span>'
+def tog10(T, on=True):
+    return f'<span style="width:34px;height:20px;border-radius:10px;background:{T["acc"] if on else T["line"]};position:relative;flex:none"><span style="position:absolute;top:2px;{"right" if on else "left"}:2px;width:16px;height:16px;border-radius:8px;background:#fff"></span></span>'
+def tilec(T, *a): return tileT(T, *a).replace("flex:1;", "")
+def gap(h=12): return f'<div style="height:{h}px"></div>'
+def screen(T, active, inner): return winT(T, sideT(T, active) + mainT(T, inner))
+def two(left, right, w=270): return f'<div style="display:flex;gap:14px"><div style="flex:1;min-width:0">{left}</div><div style="width:{w}px;flex:none">{right}</div></div>'
+cE = lambda T: cT(T, "Email", "a"); cC = lambda T: cT(T, "Call", "i"); cTy = lambda T: cT(T, "Typed")
+
+# segmented control: the selected part is tinted in both themes
+def segT(T, items, sel):
+    parts = "".join(f'<span style="padding:5px 12px;font-weight:{600 if t==sel else 500};background:{T["chip"]["o"][0] if t==sel else T["panel"]};color:{T["chip"]["o"][1] if t==sel else T["sub"]}">{t}</span>' for t in items)
+    return f'<div style="display:inline-flex;border:1px solid {T["line"]};border-radius:8px;overflow:hidden">{parts}</div>'
+
+# --- Today
+t_reply = row10(L,"Dana: test plan sign-off",cE(L)+subt(L,"Northwind"),"3 days",L["warn"],True,av10(L,"Dana",26)) + row10(L,"Priya: billing date",cE(L)+subt(L,"Northwind"),"24 days",L["warn"],False,av10(L,"Priya",26)) + row10(L,"Jordan: cutover window options",cE(L)+subt(L,"Atlas Migration"),"9 days",L["amb"],False,av10(L,"Jordan",26))
+t_wait = row10(L,"Priya: invoice template",cT(L,"Email arrived Mar 3","o")+subt(L,"may answer it"),"14 days",L["warn"],True,av10(L,"Priya",26),btnT(L,"Mark done")) + row10(L,"Marcus: confirm the cutover window",subt(L,"Northwind"),"3 days",L["sub"],False,av10(L,"Marcus",26))
+t_meet = row10(L,"Northwind standup",cT(L,"Brief ready","o")+cT(L,"4 new emails","a"),"12:30",L["ink"],True,dot10(L,0)) + row10(L,"Contoso ops review",cT(L,"Brief ready","o")+cT(L,"1 new email","a"),"14:00",L["ink"],False,dot10(L,2))
+today_l = panelT(L,"NEEDS YOUR REPLY · 3",t_reply,"margin-bottom:12px;") + panelT(L,"WAITING ON · 5, ONE MAY BE ANSWERED",t_wait,"margin-bottom:12px;") + panelT(L,"TODAY’S MEETINGS · 3, SHOWING 2",t_meet)
+today_r = tilec(L,"REPLIES OWED","3","oldest 24 days",[1,2,2,3,3,3],L["warn"]) + gap() + tilec(L,"DUE TODAY","2","1 more tomorrow",[1,1,2,1,2,2],L["amb"]) + gap() + panelT(L,"EMAIL TODAY",kvT(L,(("Filed","12"),("To review","3"),("Duplicates skipped","2"))))
+add("Day-today.dc.html","Today",screen(L,"Home",titleT(L,"Today","Tuesday, March 4 · 3 meetings · 3 replies owed",btnT(L,"Draft replies"))+two(today_l,today_r,240)),0,0)
+
+# --- Waiting On
+def wgrp10(name, rows, first=False):
+    return f'<div style="{"" if first else "margin-top:10px;"}"><div style="display:flex;align-items:center;gap:8px;margin-bottom:2px">{av10(L,name,26)}<b>{name}</b></div>{rows}</div>'
+w_l = panelT(L,"OWED TO YOU · 9 ITEMS, 5 PEOPLE",
+  wgrp10("Priya", row10(L,"Share the invoice template",cC(L)+subt(L,"Contract review · Northwind"),"14 days",L["warn"],True),True)
+  + wgrp10("Marcus", row10(L,"Send the bridge details",cC(L)+subt(L,"Standup, Mar 3 · Northwind"),"9 days",L["warn"],True)+row10(L,"Confirm the cutover window",cC(L)+subt(L,"Standup, Tue · Northwind"),"3 days",L["sub"]))
+  + wgrp10("Dana", row10(L,"Sign off on the test plan",cE(L)+subt(L,"Kickoff · Northwind"),"7 days",L["amb"],True))
+  + wgrp10("Jordan", row10(L,"Confirm vendor access dates",cE(L)+subt(L,"Atlas Migration"),"2 days",L["sub"],True)))
+w_r = panelT(L,"DRAFT NUDGE TO PRIYA",f'<div style="border:1px solid {L["line"]};border-radius:8px;padding:10px 12px;line-height:1.5">Hi Priya, a quick follow-up from our Feb 24 contract review. Could you share the invoice template when you get a moment? It is the last thing holding up billing.<br><br>Thanks!</div><div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">{btnT(L,"Copy",True)}{btnT(L,"Open in Mail")}{btnT(L,"Shorter")}</div><div style="color:{L["sub"]};font-size:12px;margin-top:10px;line-height:1.4">Written on this Mac. Nothing is sent until you send it.</div>')
+add("Waiting-on-cards.dc.html","Waiting On",screen(L,"Waiting On",titleT(L,"Waiting on","9 items owed to you",segT(L,("By person","By project"),"By person")+btnT(L,"Draft nudges"))+two(w_l,w_r,290)),0,0)
+
+# --- one item
+d_l = (f'<div style="display:flex;align-items:center;gap:10px;margin-bottom:6px">{chk10(L)}<div style="font-size:22px;font-weight:600">Reply to Dana: test plan sign-off</div></div><div style="display:flex;gap:6px;margin:0 0 14px 26px;align-items:center">{dot10(L,0)}{subt(L,"Northwind")}{cT(L,"Due today","a")}{cE(L)}{cT(L,"In Reminders")}</div>'
+  + panelT(L,"WHERE IT CAME FROM",f'<div style="border-left:3px solid {L["chip"]["i"][0]};padding-left:10px;line-height:1.5">“Is the test plan final? I need your sign-off before we lock the runbook.”<div style="color:{L["sub"]};font-size:12px;margin-top:4px">Dana · Mar 1, 09:14 · Test plan sign-off</div></div><div style="margin-top:10px;line-height:1.5">Also raised in <b>Standup, Tue</b> at 12:40: “Dana is waiting on the test plan.”</div>',"margin-bottom:12px;")
+  + panelT(L,"LOOKS DONE?",f'<div style="background:{L["chip"]["o"][0]};border-radius:8px;padding:10px 12px;line-height:1.45"><b>You replied to Dana today at 08:47.</b><div style="color:{L["chip"]["o"][1]};font-size:12px;margin:2px 0 8px">“Plan is final, signing off now.”</div><div style="display:flex;gap:8px">{btnT(L,"Mark done",True)}{btnT(L,"Not yet")}</div></div>'))
+d_r = panelT(L,"ACTIONS","".join(f'<div style="padding:8px 0;{"" if i==0 else "border-top:1px solid "+L["line"]+";"}font-weight:500">{t}</div>' for i,t in enumerate(("Done","Snooze to tomorrow","Move to another project","Blocked by…","Send to Reminders · Thu 9:00","Not a commitment"))),"margin-bottom:12px;") + f'<div style="color:{L["sub"]};font-size:12px;line-height:1.45">“Not a commitment” hides it and teaches the app to skip lines like it.</div>'
+add("Commit-detail.dc.html","One item: why it’s here",screen(L,"I Owe",two(d_l,d_r,250)),0,0)
+
+# --- quick add
+qa_chip = lambda t: f'<span style="border:1px solid {L["line"]};background:{L["panel"]};border-radius:8px;padding:4px 10px;font-weight:500">{t}</span>'
+qa10 = (f'<div style="width:600px;background:{L["panel"]};border-radius:14px;box-shadow:0 20px 60px rgba(20,23,28,.18);border:1px solid {L["line"]};overflow:hidden">'
+  f'<div style="display:flex;align-items:center;gap:10px;padding:16px 18px;border-bottom:1px solid {L["line"]}">{chk10(L)}<span style="font-size:17px;flex:1">send Dana the SOW by Friday</span><span style="{MONO}color:{L["sub"]};font-size:12px">⌃⌥T</span></div>'
+  f'<div style="display:flex;gap:8px;align-items:center;padding:12px 18px;flex-wrap:wrap">{qa_chip("I owe")}<span style="display:flex;align-items:center;gap:6px;border:1px solid {L["line"]};border-radius:8px;padding:4px 10px;font-weight:500">{dot10(L,0)}Northwind</span>{qa_chip("Due Friday")}<span style="color:{L["sub"]};font-size:12px;flex:1">Project guessed from Dana</span></div>'
+  f'<div style="display:flex;align-items:center;gap:10px;padding:0 18px 14px">{tog10(L)}<span>Also add to Reminders</span><span style="flex:1"></span>{btnT(L,"Add",True)}</div>'
+  f'<div style="background:{L["bg"]};border-top:1px solid {L["line"]};padding:10px 18px">{lab10(L,"FROM YOUR LATEST EMAIL AND CALLS","0 0 4px")}'
+  + "".join(f'<div style="display:flex;align-items:center;gap:8px;padding:5px 0">{dot10(L,i)}<span style="flex:1">{t}</span>{btnT(L,"Add")}</div>' for i,t in ((0,"Ask Dana to review the invoice template"),(1,"Reply to Jordan: storage options"),(0,"Send the dial-in to the vendor"))) + '</div></div>')
+add("Commit-quick-add.dc.html","Quick add from anywhere",f'<div style="width:1080px;height:720px;box-sizing:border-box;border-radius:12px;overflow:hidden;background:#e4e7ed;font-family:Inter,system-ui,sans-serif;color:{L["ink"]};font-size:13px;display:flex;justify-content:center;padding-top:150px">{qa10}</div>',0,0)
+
+# --- search
+def hit10(icn, t, sub, i):
+    return f'<div style="display:flex;align-items:center;gap:10px;padding:7px 16px">{ic(icn,L["sub"])}<div style="flex:1;min-width:0"><div style="font-weight:500">{t}</div><div style="color:{L["sub"]};font-size:12px">{sub}</div></div><span style="display:flex;align-items:center;gap:6px;color:{L["sub"]};font-size:12px">{dot10(L,i)}{PN[i]}</span></div>'
+pal10 = (f'<div style="width:640px;background:{L["panel"]};border-radius:14px;box-shadow:0 20px 60px rgba(20,23,28,.22);border:1px solid {L["line"]};overflow:hidden"><div style="display:flex;align-items:center;gap:10px;padding:14px 16px;border-bottom:1px solid {L["line"]}">{ic("search",L["sub"],18)}<span style="font-size:16px;flex:1">runbook</span>{segT(L,("All projects","Northwind"),"All projects")}</div>'
+  + lab10(L,"RESOURCES","10px 16px 2px") + hit10("folder","Cutover runbook","~/Documents/Northwind/Cutover",0) + hit10("file","Rollback runbook.docx","~/Documents/Contoso/Ops",2)
+  + lab10(L,"MEETINGS","10px 16px 2px") + hit10("mic","Northwind standup, Tuesday","“…walk through the runbook before Friday…”",0) + hit10("mic","Contoso ops review","“…the rollback runbook still needs an owner…”",2)
+  + lab10(L,"DECISIONS AND COMMITMENTS","10px 16px 2px") + hit10("check","Decision: freeze the runbook on Thursday","Standup · 12:40",0) + hit10("check","Name an owner for the rollback runbook","You owe · no date",2)
+  + f'<div style="padding:10px 16px;border-top:1px solid {L["line"]};color:{L["sub"]};font-size:12px;background:{L["bg"]}">Searches titles, notes, transcripts and summaries. File contents are never read.</div></div>')
+srch = winT(L, sideT(L,"Home") + f'<div style="flex:1;background:{L["bg"]};position:relative;display:flex;justify-content:center;padding-top:70px"><div style="position:absolute;inset:0;background:rgba(20,23,28,.16)"></div><div style="position:relative">{pal10}</div></div>')
+add("Search.dc.html","Search across projects",srch,0,0)
+
+# --- project resources (Plan › Resources)
+plan_items = ("Milestones","Risks and issues","People","Resources")
+lnk = row10(L,"Status board",subt(L,"northwind.example/status")+cT(L,"in 4 meetings","i"),"",None,True,ic("link",L["sub"]),btnT(L,"Open")) + row10(L,"Staging environment",subt(L,"staging.northwind.example"),"",None,False,ic("link",L["sub"]),btnT(L,"Open")) + row10(L,"Statement of work v4",subt(L,"shared drive")+cT(L,"in 2 meetings","i"),"",None,False,ic("link",L["sub"]),btnT(L,"Open"))
+snp = row10(L,"Dial-in bridge",subt(L,"+1 555 0100 · code 4821 7733"),"",None,True,ic("snip",L["sub"]),btnT(L,"Copy")) + row10(L,"Standard intro",subt(L,"Hi all, thanks for joining. Recording stays on this Mac…"),"",None,False,ic("snip",L["sub"]),btnT(L,"Copy"))
+res_l = panelT(L,"LINKS · 3",lnk,"margin-bottom:12px;") + panelT(L,"SNIPPETS · 2",snp)
+res_r = panelT(L,"CONTEXT NOTE",f'<div style="background:{L["chip"]["a"][0]};color:{L["chip"]["a"][1]};border-radius:8px;padding:10px;line-height:1.45">Sponsor is Dana. Avoid Friday changes. Billing contact is Priya, not Marcus.</div>',"margin-bottom:12px;") + panelT(L,"MENTIONED ON CALLS","".join(row10(L,a,subt(L,b),"",None,i==0) for i,(a,b) in enumerate((("Status board","Standup, Tue · 04:10"),("Statement of work","Review, Mar 3 · 31:02")))))
+add("Main.dc.html","Project resources: links, snippets, notes",screen(L,"Northwind",hdr9(L,"Plan")+f'<div style="margin-bottom:12px">{segT(L,plan_items,"Resources")}</div>'+two(res_l,res_r,270)),0,0)
+
+# --- brief
+def bsec10(t, rows, m="14px 0 2px"): return lab10(L,t,m) + rows
+brief10 = (f'<div style="width:580px;background:{L["panel"]};border:1px solid {L["line"]};border-radius:14px;box-shadow:0 12px 40px rgba(20,23,28,.12);padding:18px 20px"><div style="display:flex;align-items:center;gap:8px">{dot10(L,0,10)}<b style="font-size:17px;flex:1">Northwind standup · in 10 minutes</b>{cT(L,"Brief","i")}</div><div style="color:{L["sub"]};margin-top:2px">Last met Tuesday · with Marcus, Priya and Dana</div>'
+  + bsec10("SINCE LAST TIME", row10(L,"2 decisions, 1 question still open",subt(L,"Cutover Friday night · Who signs off?"),"",None,True))
+  + bsec10("FROM EMAIL · 4 NEW", row10(L,"Priya sent the invoice template draft",subt(L,"may close an item you were waiting on"),"",None,True,"",btnT(L,"Mark done")) + row10(L,"Dana asked about the test plan sign-off",cT(L,"Reply owed · 3 days","w"),"") + row10(L,"Jordan listed three cutover windows",subt(L,"Friday night preferred"),""))
+  + bsec10("OWED TO YOU", row10(L,"Marcus: confirm the cutover window","","3 days",None,True) + row10(L,"Dana: sign off on the test plan","","7 days",L["amb"]))
+  + f'<div style="display:flex;gap:8px;margin-top:14px;justify-content:flex-end">{btnT(L,"Open project")}{btnT(L,"Start recording",True)}</div></div>')
+add("Day-brief.dc.html","Pre-meeting brief",winT(L, sideT(L,"Meetings") + f'<div style="flex:1;background:{L["bg"]};display:flex;align-items:center;justify-content:center">{brief10}</div>'),0,0)
+
+# --- live call
+tr10 = "".join(f'<div style="margin-bottom:12px"><div style="font-size:11px;color:{L["sub"]};font-weight:600">{w} <span style="{MONO}font-weight:400">{t}</span></div><div style="line-height:1.5">{x}</div></div>' for w,t,x in (("Marcus","12:38","So the cutover is still Friday night, assuming staging passes."),("You","12:39","Right. Dana asked for the runbook to be frozen first."),("Marcus","12:40","I’ll send the bridge details. Can someone share the status board?"),("Priya","12:41","One sec, pulling it up.")))
+live_l = (f'<div style="display:flex;align-items:center;gap:8px;margin-bottom:12px"><span style="width:10px;height:10px;border-radius:5px;background:#d93025"></span><span style="font-weight:600;font-size:18px;white-space:nowrap">Northwind standup</span><span style="{MONO}color:{L["sub"]};white-space:nowrap">12:41</span><span style="color:{L["sub"]};white-space:nowrap">· recording</span><span style="flex:1"></span><span style="white-space:nowrap">{btnT(L,"Bookmark ⌃⌥B")}</span>{btnT(L,"Stop")}</div>'
+  + panelT(L,"LIVE TRANSCRIPT",tr10+f'<div style="background:{L["chip"]["i"][0]};color:{L["chip"]["i"][1]};border-radius:8px;padding:10px;line-height:1.45">Heard “status board” and “runbook”. Both are in this project’s resources, one click away.</div>'))
+live_r = panelT(L,"MENTIONED NOW",row10(L,"Status board","","",None,True,ic("link",L["sub"]),btnT(L,"Open"))+row10(L,"Cutover runbook","","",None,False,ic("folder",L["sub"]),btnT(L,"Reveal")),"margin-bottom:12px;") + panelT(L,"SNIPPETS",row10(L,"Dial-in bridge","","",None,True,ic("snip",L["sub"]),btnT(L,"Copy")),"margin-bottom:12px;") + panelT(L,"YOU OWE ON THIS PROJECT",row10(L,"Send the revised SOW","","3d overdue",L["warn"],True)+row10(L,"Reply to Dana","","today",L["amb"]))
+add("Live-call.dc.html","Live call",screen(L,"Meetings",two(live_l,live_r,280)),0,0)
+
+# --- ask
+ans10 = (f'<div style="width:660px;background:{L["panel"]};border-radius:14px;box-shadow:0 20px 60px rgba(20,23,28,.16);border:1px solid {L["line"]};overflow:hidden"><div style="display:flex;align-items:center;gap:10px;padding:14px 16px;border-bottom:1px solid {L["line"]}">{ic("search",L["sub"],18)}<span style="font-size:15px;flex:1">What did Priya say about the invoice template?</span>{segT(L,("Meetings + email","Meetings"),"Meetings + email")}</div>'
+  f'<div style="padding:16px 18px;line-height:1.6">Priya took on the invoice template in the Feb 24 contract review. On Mar 3 she emailed a draft and asked that Dana review it before the runbook freeze on Thursday. Nothing in the thread says it has been approved yet.'
+  f'<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:12px">{cT(L,"Meeting · Contract review, Feb 24","i")}{cT(L,"Email · Invoice template, Mar 3","a")}{cT(L,"Email · Billing contacts, Feb 26","a")}</div></div>'
+  f'<div style="display:flex;gap:8px;padding:12px 16px;border-top:1px solid {L["line"]};background:{L["bg"]};align-items:center">{btnT(L,"Draft a reply to Priya",True)}{btnT(L,"Add: review with Dana")}<span style="flex:1"></span><span style="color:{L["sub"]};font-size:12px">Answered on this Mac · <span style="{MONO}">⌃⌥A</span></span></div></div>')
+add("Day-ask.dc.html","Ask across meetings and email",winT(L, sideT(L,"Meetings") + f'<div style="flex:1;background:{L["bg"]};display:flex;align-items:center;justify-content:center">{ans10}</div>'),0,0)
+
+# --- person
+def tl10(kind, t, s, d, first=False):
+    k = cT(L,"Meeting","i") if kind=="m" else cT(L,"Email","a")
+    return row10(L,t,k+subt(L,s),d,None,first)
+p_l = (f'<div style="display:flex;align-items:center;gap:14px;margin-bottom:14px">{av10(L,"Priya",44)}<div style="flex:1"><div style="font-size:22px;font-weight:600">Priya</div><div style="color:{L["sub"]}">Billing · Northwind · priya@northwind.example</div></div>{btnT(L,"Draft email")}{btnT(L,"Add note")}</div>'
+  + f'<div style="display:flex;gap:12px;margin-bottom:12px">' + tileT(L,"LAST MEETING","6 wk","usually every 2 weeks",[3,2,2,1,1,1],L["sub"]) + tileT(L,"LAST EMAIL","2 d","email counts as contact",[1,1,2,2,3,3],L["acc"]) + '</div>'
+  + panelT(L,"TIMELINE · MEETINGS AND EMAIL", tl10("e","Re: Invoice template for March","sent the draft","Mar 3",True)+tl10("e","Billing contacts","Priya handles invoices","Feb 26")+tl10("m","Contract review","will own the invoice template","Feb 24")))
+p_r = panelT(L,"PRIYA OWES YOU",row10(L,"Invoice template",cT(L,"Email arrived Mar 3","o"),"14 days",L["warn"],True)+f'<div style="display:flex;gap:8px;margin-top:6px">{btnT(L,"Mark done",True)}{btnT(L,"Not yet")}</div>',"margin-bottom:12px;") + panelT(L,"YOU OWE PRIYA",row10(L,"Reply about the billing date",subt(L,"her Feb 11 email"),"24 days",L["warn"],True),"margin-bottom:12px;") + panelT(L,"ROLE AND PROJECTS",kvT(L,(("Role on Northwind","Contributor ▾"),("Meetings","5"),("Email threads","7"))))
+add("Day-person.dc.html","Person: meetings and email together",screen(L,"People",two(p_l,p_r,270)),0,0)
+
+# --- project email tab
+def th10(who, subj, summ, chips, right, first=False, sel=False):
+    bg = f"background:{L['chip']['o'][0]};" if sel else ""
+    bt = "" if first else f"border-top:1px solid {L['line']};"
+    return f'<div style="padding:8px 8px;border-radius:8px;{bg}{bt}"><div style="display:flex;gap:8px;align-items:center"><b style="flex:1">{subj}</b><span style="{MONO}color:{L["sub"]};font-size:12px">{right}</span></div><div style="color:{L["sub"]};font-size:12px;margin:2px 0 5px">{who} · {summ}</div><div style="display:flex;gap:6px;flex-wrap:wrap">{chips}</div></div>'
+ths = (th10("Priya","Re: Invoice template for March","Draft attached, wants Dana’s view first.",cT(L,"May close a waiting item","o")+cT(L,"Contract review","i"),"Mar 3",True,True)
+  + th10("Dana","Test plan sign-off","Asks if the plan is final.",cT(L,"You owe a reply · 3 days","w")+cT(L,"Standup, Tue","i"),"Mar 1")
+  + th10("Marcus","Fwd: bridge details","Dial-in for Friday, same as the snippet.",cT(L,"Copy of an email filed Mar 1"),"Mar 1")
+  + th10("Jordan","Cutover window options","Three options, Friday night preferred.",cT(L,"Decision found","i"),"Feb 28"))
+em_r = panelT(L,"WHAT THIS THREAD ADDS",f'<div style="line-height:1.5">Priya sent the invoice template draft and asks that Dana review it before the runbook freeze on Thursday.</div>',"margin-bottom:12px;") + panelT(L,"FOUND IN THIS EMAIL",row10(L,"Closes: Ask Priya for the template","","",None,True,"",btnT(L,"Mark done",True))+row10(L,"New: ask Dana to review it","","",None,False,"",btnT(L,"Add"))+row10(L,"Date: Thursday, runbook freeze","","",None,False,"",btnT(L,"Remind")),"margin-bottom:12px;") + f'<div style="display:flex;gap:8px">{btnT(L,"Draft reply",True)}{btnT(L,"Open in Outlook")}</div>'
+add("Day-project-email.dc.html","Project: Email tab",screen(L,"Northwind",hdr9(L,"Email")+f'<div style="display:flex;gap:10px;align-items:center;margin-bottom:12px">{segT(L,("All 18","Needs reply 2","Waiting 3"),"All 18")}<span style="flex:1"></span>{btnT(L,"Drop emails here")}</div>'+two(panelT(L,"",ths,"","8px 8px"),em_r,290)),0,0)
+
+# --- notifications and reminders
+def ban10(title, body, a1, a2=""):
+    b2 = btnT(L,a2) if a2 else ""
+    return (f'<div style="width:360px;background:{L["panel"]};border-radius:14px;box-shadow:0 8px 24px rgba(20,23,28,.14);border:1px solid {L["line"]};padding:12px 14px;margin-bottom:12px"><div style="display:flex;align-items:center;gap:8px;margin-bottom:4px"><span style="width:18px;height:18px;border-radius:5px;background:{L["acc"]};display:flex;align-items:center;justify-content:center">{ic("mic","#fff",12)}</span><span style="font-size:12px;color:{L["sub"]};flex:1">TeamsWatcher</span><span style="font-size:12px;color:{L["sub"]}">now</span></div>'
+            f'<div style="font-weight:600">{title}</div><div style="color:{L["sub"]};line-height:1.4;margin:2px 0 8px">{body}</div><div style="display:flex;gap:8px">{btnT(L,a1,True)}{b2}</div></div>')
+rem10 = (f'<div style="width:380px;background:{L["panel"]};border-radius:12px;box-shadow:0 12px 36px rgba(20,23,28,.16);border:1px solid {L["line"]};overflow:hidden"><div style="padding:14px 16px;border-bottom:1px solid {L["line"]}"><div style="font-size:16px;font-weight:600">Reminders</div><div style="color:{L["sub"]};font-size:12px">TeamsWatcher · Northwind</div></div>'
+  + "".join(f'<div style="display:flex;gap:10px;padding:10px 16px;border-top:1px solid {L["line"]}"><span style="width:16px;height:16px;border-radius:8px;border:1.5px solid {L["sub"]};flex:none;margin-top:2px"></span><div style="flex:1"><div style="font-weight:500">{t}</div><div style="color:{L["sub"]};font-size:12px;margin-top:2px">{s}</div></div></div>' for t,s in (("Reply to Dana: test plan sign-off","Thursday 9:00 · from an email"),("Ask Dana to review the invoice template","Thursday 9:00 · from Priya’s email"),("Check the runbook is frozen","Thursday 16:00 · from the standup"),("Follow up with Marcus: bridge details","Friday 10:00 · from an email")))
+  + f'<div style="padding:10px 16px;color:{L["sub"]};font-size:12px;background:{L["bg"]}">Only dated items go to Reminders. Undated ones stay in TeamsWatcher.</div></div>')
+bans10 = ban10("Priya replied: invoice template","This may answer “Ask Priya for the template”. Mark it done?","Mark done","Open") + ban10("Reply owed to Dana · 3 days","Test plan sign-off. Remind you Thursday morning?","Remind Thursday","Dismiss") + ban10("Northwind standup in 10 minutes","4 new emails since last time. The brief is ready.","Open brief") + ban10("Friday digest is ready","Includes 31 emails across 3 projects.","Open digest")
+add("Day-notifications.dc.html","Notifications and Reminders",f'<div style="width:1080px;height:720px;box-sizing:border-box;border-radius:12px;overflow:hidden;background:#e4e7ed;font-family:Inter,system-ui,sans-serif;color:{L["ink"]};font-size:13px;display:flex;padding:36px 44px;gap:44px;justify-content:space-between"><div style="padding-top:16px">{rem10}</div><div>{bans10}</div></div>',0,0)
+
+# --- duplicate emails
+def case10(n, title, how, res, k, detail):
+    return panelT(L,"",f'<div style="display:flex;align-items:center;gap:10px"><span style="{MONO}width:24px;height:24px;border-radius:12px;background:{L["chip"]["n"][0]};display:flex;align-items:center;justify-content:center;font-weight:600;font-size:12px">{n}</span><b style="flex:1">{title}</b>{cT(L,res,k)}</div><div style="color:{L["sub"]};font-size:12px;margin:6px 0 6px 34px">{how}</div><div style="line-height:1.45;margin-left:34px">{detail}</div>',"margin-bottom:12px;")
+dup_l = (case10(1,"The exact same email again","Same Message-ID, which every email carries","Skipped","i","Nothing is added. A note says “Already filed in Northwind on Mar 4”, with Open and Add anyway.")
+  + case10(2,"The same email from another mailbox, or forwarded","Different Message-ID; sender, time, subject and body match","Looks like a copy","a","Held for you side by side: keep one, keep both or replace. Keep one is the default.")
+  + case10(3,"A reply in the same thread","New Message-ID, quoting the earlier email","Filed as new","o","Joins the thread under the same project. The quoted text is not counted twice in summaries or search."))
+dup_r = panelT(L,"HOW IT TELLS",kvT(L,(("Message-ID","exact match"),("Fingerprint","sender, time, body"),("Thread headers","In-Reply-To"),("Attachments","name and size"))),"margin-bottom:12px;") + panelT(L,"EXAMPLE",f'<div style="background:{L["chip"]["a"][0]};border-radius:8px;padding:10px;line-height:1.4"><b style="color:{L["chip"]["a"][1]}">Looks like a copy</b><div style="font-size:12px;margin:4px 0 8px">“Fwd: bridge details” matches an email filed Mar 1.</div><div style="display:flex;gap:6px">{btnT(L,"Keep one",True)}{btnT(L,"Keep both")}</div></div>',"margin-bottom:12px;") + f'<div style="color:{L["sub"]};font-size:12px;line-height:1.45">Skipped emails are listed in Import history, so nothing disappears silently.</div>'
+add("Email-duplicates.dc.html","Dropping the same email twice",screen(L,"Northwind",hdr9(L,"Email")+two(dup_l,dup_r,270)),0,0)
+
+# --- settings: markdown export
+def setside10(a):
+    items = ("General","Recording","Calendar","Accounts","Projects","Export")
+    return f'<div style="width:190px;flex:none;background:{L["side"]};border-right:1px solid {L["line"]};padding:14px 10px;box-sizing:border-box;display:flex;flex-direction:column;gap:2px">' + "".join(f'<div style="padding:7px 10px;border-radius:8px;background:{L["panel"] if t==a else "transparent"};{"box-shadow:0 1px 3px rgba(0,0,0,.08);" if t==a else ""}color:{L["acc"] if t==a else L["ink"]};font-weight:{600 if t==a else 400}">{t}</div>' for t in items) + '</div>'
+def tg10(t, d, on=True, first=False): return row10(L,t,subt(L,d),"",None,first,"",tog10(L,on))
+tree10 = (f'<div style="{MONO}font-size:12px;line-height:1.6">' + "".join(f'<div style="padding-left:{d*16}px">{t}</div>' for d,t in ((0,"TeamsWatcher/"),(1,"Northwind/"),(2,"2026-03-04 Cutover review.md"),(2,"Decisions.md"),(2,"Commitments.md"),(2,"Resources.md"),(1,"Contoso/"),(1,"People/"),(2,"Priya.md"),(1,"Weekly Digest/"))) + '</div>')
+exp10 = (titleT(L,"Export","Keep a plain-text copy that any editor, such as Obsidian, can open")
+  + two(panelT(L,"SYNC TO A MARKDOWN FOLDER",f'<div style="display:flex;gap:8px;align-items:center;margin-bottom:8px"><div style="flex:1;border:1px solid {L["line"]};border-radius:8px;padding:6px 10px;{MONO}font-size:12px">~/Documents/TeamsWatcher</div>{btnT(L,"Choose…")}</div>' + tg10("Keep it up to date","rewrites a file when its summary changes",True,True) + tg10("Use [[links]] for people and resources","so Obsidian can draw a graph") + tg10("Include transcripts","adds the full text under each summary",False) + tg10("Include audio","never by default",False) + f'<div style="display:flex;gap:8px;margin-top:10px;align-items:center">{btnT(L,"Sync now",True)}<span style="color:{L["sub"]};font-size:12px">Last synced 2 minutes ago · 148 files</span></div>'), panelT(L,"WHAT YOU GET",tree10), 280))
+add("Markdown-export.dc.html","Settings: Markdown export",winT(L, setside10("Export") + mainT(L, exp10)),0,0)
+
 # ---------- pages: one per area of the app, plus an archive ----------
 PAGES = [
  ("home", "Home and commitments", "Home, I owe, owed to me, today and quick add", [
-   "B-home-light.dc.html","B-home-dark.dc.html","Day-today.dc.html",
-   "B-owe-light.dc.html","B-owe-dark.dc.html","Waiting-on-cards.dc.html",
+   "B-home-light.dc.html","Day-today.dc.html","B-owe-light.dc.html",
+   "Waiting-on-cards.dc.html",
    "Commit-detail.dc.html","Commit-quick-add.dc.html","Search.dc.html"]),
  ("projects", "Projects", "A project page and its project management tools", [
-   "B-proj-light.dc.html","B-proj-dark.dc.html","PM-update.dc.html",
+   "B-proj-light.dc.html","PM-update.dc.html",
    "PM-milestones.dc.html","PM-risks.dc.html","PM-stakeholders.dc.html",
    "PM-blocked.dc.html","PM-decisions.dc.html","Main.dc.html"]),
  ("meetings", "Meetings and people", "Before, during and after a call, and the people in it", [
@@ -774,14 +929,15 @@ PAGES = [
  ("email", "Email and Outlook", "Email as a source of commitments, reminders and notifications", [
    "Day-project-email.dc.html","Day-notifications.dc.html","Email-duplicates.dc.html"]),
  ("settings", "Settings", "Settings pages", ["Markdown-export.dc.html"]),
- ("design", "Design system", "Direction B: light by default, dark as an option", ["B-tokens.dc.html","B-components.dc.html"]),
+ ("design", "Design system", "Direction B: light by default, dark kept as an option", ["B-tokens.dc.html","B-components.dc.html"]),
  ("archive", "Archive", "Parked ideas and earlier looks, kept for reference", [
    "Commit-home.dc.html","Commit-i-owe.dc.html","Waiting-on.dc.html",
    "Tasks-list.dc.html","Tasks-board.dc.html","Tasks-cards.dc.html",
    "Project-health.dc.html","Project-health-cards.dc.html","Backlinks.dc.html",
    "Snippet-placeholders.dc.html","Relationship-cadence.dc.html","Resurfacing.dc.html",
    "Automation.dc.html","Email-import-summary.dc.html","Email-review.dc.html",
-   "Punch-editorial.dc.html","Punch-dark.dc.html","Punch-colour.dc.html"]),
+   "Punch-editorial.dc.html","Punch-dark.dc.html","Punch-colour.dc.html",
+   "B-home-dark.dc.html","B-owe-dark.dc.html","B-proj-dark.dc.html"]),
 ]
 _seen = [f for p in PAGES for f in p[3]]
 assert sorted(_seen) == sorted(boards), (set(boards) ^ set(_seen))
