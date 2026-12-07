@@ -517,6 +517,25 @@ def _index(config):
     return build_index(config.output.resolved_dir, config.speakers.me_label, config.speakers.them_label)
 
 
+@cli.command("export-markdown")
+@click.argument("dest", type=click.Path(file_okay=False))
+@click.option("--project", default=None, help="Only this project (default: every project, plus Index.md).")
+@click.option("--json", "as_json", is_flag=True, help="Print the written files as JSON (for apps).")
+@click.pass_context
+def export_markdown_cmd(ctx: click.Context, dest: str, project: str | None, as_json: bool) -> None:
+    """Write a Markdown file per project: commitments, milestones, risks, decisions, meetings, links."""
+    from ownscribe.export_markdown import export_markdown
+
+    config = ctx.obj["config"]
+    written = export_markdown(config.output.resolved_dir, Path(dest).expanduser(), config.speakers.me_label,
+                              config.speakers.them_label, only=project)
+    if as_json:
+        click.echo(json.dumps([str(p) for p in written]))
+        return
+    for path in written:
+        click.echo(str(path))
+
+
 @cli.command("index")
 @click.option("--json", "as_json", is_flag=True, help="Print JSON (for apps).")
 @click.pass_context

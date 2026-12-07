@@ -95,6 +95,15 @@ struct ProjectStatusView: View {
                 }
                 if !project.isEmpty { StatusChip(project: project) }
                 Spacer()
+                if !project.isEmpty {
+                    Button {
+                        MarkdownExport.run(model, project: project)
+                    } label: {
+                        Image(systemName: "square.and.arrow.up")
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Export this project as Markdown")
+                }
                 Picker("", selection: $days) {
                     Text("Last 7 days").tag(7)
                     Text("Last 30 days").tag(30)
@@ -814,6 +823,12 @@ struct HomeView: View {
                 }
                 Spacer()
                 Button {
+                    MarkdownExport.run(model)
+                } label: {
+                    Label("Export", systemImage: "square.and.arrow.up")
+                }
+                .help("Write a Markdown file per project into a folder you choose")
+                Button {
                     adding = true
                 } label: {
                     Label("Add", systemImage: "plus")
@@ -1413,13 +1428,170 @@ struct PlanPeopleEditor: View {
     }
 }
 
-/// Phase 6 fills this in: links, snippets and a context note.
+/// Project › Plan › Resources: links, snippets to copy, and a context note. Kept in plans.json.
 struct ResourcesEditor: View {
     let project: String
     let plan: ProjectPlan
+    @State private var linkTitle = ""
+    @State private var linkURL = ""
+    @State private var snippetTitle = ""
+    @State private var snippetText = ""
+    @State private var note = ""
+    @State private var noteLoaded = false
 
     var body: some View {
-        Text("Links, snippets and a context note for this project.").foregroundColor(.secondary)
+        VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Links").font(.headline)
+                HStack {
+                    TextField("Title", text: $linkTitle).textFieldStyle(.roundedBorder).frame(width: 180)
+                    TextField("https://… (SharePoint, Jira, status board)", text: $linkURL)
+                        .textFieldStyle(.roundedBorder)
+                        .onSubmit(addLink)
+                    Button("Add", action: addLink).disabled(linkURL.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+                if plan.links.isEmpty {
+                    Text("Drop the project's usual places here: the SOW, the board, the shared folder.")
+                        .font(.callout).foregroundColor(.secondary)
+                }
+                ForEach(plan.links) { link in
+                    HStack {
+                        Button(link.title) { open(link.url) }.buttonStyle(.link)
+                        Text(link.url).font(.caption).foregroundColor(.secondary).lineLimit(1).truncationMode(.middle)
+                        Spacer()
+                    }
+                    .contextMenu {
+                        Button("Copy Link") { copy(link.url) }
+                        Button("Remove") {
+                            PlanStore.shared.update(project) { plan in plan.links.removeAll { $0.id == link.id } }
+                        }
+                    }
+                }
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Snippets").font(.headline)
+                HStack(alignment: .top) {
+                    TextField("Title", text: $snippetTitle).textFieldStyle(.roundedBorder).frame(width: 180)
+                    TextField("Text to copy: a dial-in, an address, a standard reply", text: $snippetText, axis: .vertical)
+                        .textFieldStyle(.roundedBorder)
+                        .lineLimit(1...4)
+                    Button("Add", action: addSnippet)
+                        .disabled(snippetText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+                ForEach(plan.snippets) { snippet in
+                    HStack(alignment: .firstTextBaseline) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(snippet.title).fontWeight(.semibold)
+                            Text(snippet.text).font(.callout).foregroundColor(.secondary).lineLimit(3)
+                                .textSelection(.enabled)
+                        }
+                        Spacer()
+                        Button("Copy") { copy(snippet.text) }.buttonStyle(.link)
+                    }
+                    .contextMenu {
+                        Button("Remove") {
+                            PlanStore.shared.update(project) { plan in plan.snippets.removeAll { $0.id == snippet.id } }
+                        }
+                    }
+                }
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("Context note").font(.headline)
+                    Spacer()
+                    if note != plan.note {
+                        Button("Save Note") {
+                            let text = note
+                            PlanStore.shared.update(project) { plan in plan.note = text }
+                        }
+                        .keyboardShortcut("s", modifiers: .command)
+                    }
+                }
+                TextEditor(text: $note)
+                    .font(.body)
+                    .frame(minHeight: 120)
+                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.primary.opacity(0.12)))
+                Text("Background you'd want before a call: who's who, history, what to avoid. Only for you.")
+                    .font(.caption).foregroundColor(.secondary)
+            }
+        }
+        .onAppear {
+            if !noteLoaded { note = plan.note; noteLoaded = true }
+        }
+        .onDisappear {
+            let text = note
+            if text != PlanStore.shared.plan(project).note {
+                PlanStore.shared.update(project) { plan in plan.note = text }
+            }
+        }
+    }
+
+    private func open(_ value: String) {
+        if let url = URL(string: value), url.scheme != nil {
+            NSWorkspace.shared.open(url)
+        } else {
+            NSWorkspace.shared.open(URL(fileURLWithPath: (value as NSString).expandingTildeInPath))
+        }
+    }
+
+    private func copy(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    private func addLink() {
+        var url = linkURL.trimmingCharacters(in: .whitespaces)
+        guard !url.isEmpty else { return }
+        if !url.contains("://"), !url.hasPrefix("/"), !url.hasPrefix("~"), url.contains(".") { url = "https://" + url }
+        let title = linkTitle.trimmingCharacters(in: .whitespaces)
+        PlanStore.shared.update(project) { plan in
+            plan.links.append(LinkItem(title: title.isEmpty ? url : title, url: url))
+        }
+        linkTitle = ""
+        linkURL = ""
+    }
+
+    private func addSnippet() {
+        let text = snippetText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        let title = snippetTitle.trimmingCharacters(in: .whitespaces)
+        PlanStore.shared.update(project) { plan in
+            plan.snippets.append(SnippetItem(title: title.isEmpty ? "Snippet" : title, text: text))
+        }
+        snippetTitle = ""
+        snippetText = ""
+    }
+}
+
+/// Writes a Markdown file per project into a folder you choose (`ownscribe export-markdown`).
+enum MarkdownExport {
+    static func run(_ model: LibraryModel, project: String? = nil) {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.prompt = "Export Here"
+        panel.message = project.map { "Choose a folder for \($0).md" }
+            ?? "Choose a folder for the project files (one Markdown file per project, plus Index.md)"
+        if let last = UserDefaults.standard.string(forKey: "markdownExportFolder") {
+            panel.directoryURL = URL(fileURLWithPath: last)
+        }
+        guard panel.runModal() == .OK, let folder = panel.url else { return }
+        UserDefaults.standard.set(folder.path, forKey: "markdownExportFolder")
+        var args = ["export-markdown", folder.path, "--json"]
+        if let project { args += ["--project", project] }
+        OwnscribeJSON.run(model.ownscribePath, args) { data in
+            let files = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String] } ?? []
+            if files.isEmpty {
+                let alert = NSAlert()
+                alert.messageText = "Nothing was exported"
+                alert.informativeText = data == nil ? "ownscribe couldn't write the files. Try Settings › Troubleshooting."
+                    : "There are no projects with meetings, commitments or a plan yet."
+                alert.runModal()
+            } else {
+                NSWorkspace.shared.activateFileViewerSelecting(files.map { URL(fileURLWithPath: $0) })
+            }
+        }
     }
 }
 
