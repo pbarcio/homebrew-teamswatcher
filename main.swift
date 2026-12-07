@@ -1173,7 +1173,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             let voices = meetings.reduce(0) { $0 + $1.unnamed }
             let actions = meetings.reduce(0) { $0 + $1.openActions }
             let today = DigestModel.dayString(Date())
-            let open = LibraryModel.loadActions(meetings).filter { !$0.done }
+            let open = LibraryModel.loadActions(meetings, root: root).filter { !$0.done }
             let overdue = open.filter { ($0.dueDate ?? "9999") < today }.count
             let dueToday = open.filter { $0.dueDate == today }.count
             DispatchQueue.main.async {
