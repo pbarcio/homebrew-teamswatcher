@@ -72,7 +72,7 @@ def add(output_dir: Path, text: str, owner: str | None = None, project: str | No
 def update(folder: Path, item_id: str, **fields) -> bool:
     """Sets fields (owner, due_date, project, done, dismissed) on one item, in a meeting's
     folder or the typed folder. Unknown fields are refused."""
-    allowed = {"owner", "due_date", "project", "done", "dismissed", "text"}
+    allowed = {"owner", "due_date", "project", "done", "dismissed", "text", "blocked_by"}
     unknown = set(fields) - allowed
     if unknown:
         raise ValueError(f"Can't set {', '.join(sorted(unknown))}")

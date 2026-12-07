@@ -6,8 +6,8 @@ import SwiftUI
 
 struct ProjectStatusView: View {
     enum Tab: String, CaseIterable, Identifiable {
-        case overview = "Overview", decisions = "Decisions", questions = "Open Questions",
-             actions = "Action Items", meetings = "Meetings", update = "Weekly Update", email = "Email"
+        case overview = "Overview", actions = "Commitments", meetings = "Meetings", decisions = "Decisions",
+             plan = "Plan", update = "Weekly Update", email = "Email"
         var id: String { rawValue }
     }
 
@@ -19,6 +19,8 @@ struct ProjectStatusView: View {
     @State private var query = ""
     @State private var gists: [String: String] = [:]
     @State private var showDone = false
+    @State private var scopeDecision: String?
+    @ObservedObject private var plans = PlanStore.shared
 
     private var project: String {
         if let filter = model.projectFilter, !filter.isEmpty { return filter }
@@ -47,7 +49,12 @@ struct ProjectStatusView: View {
                 switch tab {
                 case .overview: overview
                 case .decisions: itemsPage(decisions, symbol: "checkmark.seal", noun: "decisions")
-                case .questions: itemsPage(questions, symbol: "questionmark.circle", noun: "open questions")
+                case .plan:
+                    PlanPage(model: model, project: project,
+                             suggestedRisks: questions.map { ($0.1.text.replacingOccurrences(of: "**", with: ""),
+                                                              $0.0.dayTitle) },
+                             seenPeople: Array(Set(meetings.prefix(40).flatMap(\.people))).sorted())
+                    .id(project)
                 case .actions: actionsPage
                 case .meetings: meetingsPage
                 case .update: ProjectUpdatePanel(ownscribePath: model.ownscribePath, project: project) { folder in
@@ -58,8 +65,15 @@ struct ProjectStatusView: View {
                 }
             }
         }
-        .onAppear(perform: loadGists)
+        .onAppear {
+            plans.root = model.rootPath
+            loadGists()
+        }
         .onChange(of: project) { loadGists() }
+        .sheet(isPresented: Binding(get: { scopeDecision != nil }, set: { if !$0 { scopeDecision = nil } })) {
+            ScopeChangeSheet(project: project, decision: scopeDecision ?? "",
+                             shown: Binding(get: { scopeDecision != nil }, set: { if !$0 { scopeDecision = nil } }))
+        }
         .onChange(of: insights.generation) { loadGists() }
     }
 
@@ -185,10 +199,11 @@ struct ProjectStatusView: View {
                     card("Decisions", symbol: "checkmark.seal", count: decisions.count, more: .decisions) {
                         itemLines(Array(decisions.prefix(5)), empty: "No decisions in this period.")
                     }
-                    card("Open Questions", symbol: "questionmark.circle", count: questions.count, more: .questions) {
+                    card("Open Questions", symbol: "questionmark.circle", count: questions.count, more: .plan) {
                         itemLines(Array(questions.prefix(5)), empty: "Nothing left open.")
                     }
-                    card("Action Items", symbol: "checklist", count: openActions.count, more: .actions) {
+                    milestonesCard
+                    card("Commitments", symbol: "checklist", count: openActions.count, more: .actions) {
                         if openActions.isEmpty {
                             Text("Nothing open.").foregroundColor(.secondary)
                         } else {
@@ -310,16 +325,7 @@ struct ProjectStatusView: View {
                         ForEach(order) { entry in
                             card(entry.dayTitle, symbol: symbol, count: byMeeting[entry.folder]?.count) {
                                 ForEach(Array((byMeeting[entry.folder] ?? []).enumerated()), id: \.offset) { _, pair in
-                                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                        Text("•").foregroundColor(.secondary)
-                                        styled(pair.1.text).fixedSize(horizontal: false, vertical: true).layoutPriority(1)
-                                        Spacer(minLength: 0)
-                                        if let at = pair.1.at {
-                                            Button(clockString(at)) { model.show(meetingID: entry.folder, at: at) }
-                                                .buttonStyle(.link)
-                                                .font(.caption.monospacedDigit())
-                                        }
-                                    }
+                                    itemRow(entry, pair.1, decision: noun == "decisions")
                                 }
                                 MeetingLink(model: model, folder: entry.folder, label: "Open meeting").font(.caption)
                             }
@@ -327,6 +333,53 @@ struct ProjectStatusView: View {
                     }
                     .padding(16)
                 }
+            }
+        }
+    }
+
+    private func itemRow(_ entry: IndexEntry, _ item: IndexItem, decision: Bool) -> some View {
+        let change = decision ? plans.plan(project).scopeChanges.first(where: { $0.decision == item.text }) : nil
+        return VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("•").foregroundColor(.secondary)
+                styled(item.text).fixedSize(horizontal: false, vertical: true).layoutPriority(1)
+                Spacer(minLength: 0)
+                if let at = item.at {
+                    Button(clockString(at)) { model.show(meetingID: entry.folder, at: at) }
+                        .buttonStyle(.link)
+                        .font(.caption.monospacedDigit())
+                }
+            }
+            if let change {
+                Label("Scope change" + (change.before.isEmpty && change.after.isEmpty ? ""
+                                        : ": \(change.before) → \(change.after)"),
+                      systemImage: "arrow.left.arrow.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(ProjectHealth.stalled.color)
+                    .padding(.leading, 16)
+            }
+        }
+        .contextMenu {
+            if decision {
+                Button(change == nil ? "Mark as Scope Change…" : "Edit Scope Change…") { scopeDecision = item.text }
+            }
+        }
+    }
+
+    @ViewBuilder private var milestonesCard: some View {
+        let plan = plans.plan(project)
+        let open = plan.milestones.filter { !$0.done }.sorted { ($0.date ?? "9999") < ($1.date ?? "9999") }
+        if !plan.milestones.isEmpty {
+            card("Milestones", symbol: "flag", count: open.count) {
+                if open.isEmpty { Text("All done.").foregroundColor(.secondary) }
+                ForEach(open.prefix(5)) { m in
+                    HStack {
+                        Text(m.title)
+                        Spacer()
+                        Text(countdown(m.date, done: false)).font(.caption.monospacedDigit()).foregroundColor(.secondary)
+                    }
+                }
+                Button("Open Plan ›") { tab = .plan }.buttonStyle(.link).font(.caption)
             }
         }
     }
@@ -784,7 +837,11 @@ struct HomeView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .onAppear { store.reload() }
+        .onAppear {
+            store.reload()
+            PlanStore.shared.root = model.rootPath
+            PlanStore.shared.reload()
+        }
         .sheet(isPresented: $adding) {
             QuickAddForm(projects: model.knownProjects, myName: model.myName,
                          save: { text, owner, project, due in
@@ -891,6 +948,11 @@ struct HomeView: View {
         let stale = row.owe.filter { $0.started < Date().addingTimeInterval(-7 * 86400) }.count
         if stale > 0 { parts.append("\(stale) older than 7 days") }
         if let last = row.lastMeeting { parts.append("last meeting \(relativeDay(last))") }
+        if !row.name.isEmpty,
+           let milestone = PlanStore.shared.plan(row.name).milestones.filter({ !$0.done && $0.date != nil })
+               .min(by: { ($0.date ?? "") < ($1.date ?? "") }) {
+            parts.append("\(milestone.title): \(countdown(milestone.date, done: false))")
+        }
         if parts.isEmpty { return row.isQuiet ? "Nothing open." : "No dates set." }
         return parts.joined(separator: " · ")
     }
@@ -908,6 +970,499 @@ struct HomeView: View {
         } else {
             UserDefaults.standard.set(row.name, forKey: "statusProject")
             model.selection = LibraryModel.projectID
+        }
+    }
+}
+
+// MARK: - Plan (milestones, risks and issues, people, scope changes, resources)
+
+struct Milestone: Identifiable, Hashable {
+    var id: String
+    var title: String
+    var date: String?
+    var done: Bool
+}
+
+struct RiskItem: Identifiable, Hashable {
+    var id: String
+    var text: String
+    /// "risk" or "issue"
+    var kind: String
+    /// "", "low", "medium" or "high": set by you.
+    var severity: String
+    /// "open" or "closed"
+    var status: String
+    var source: String
+}
+
+struct PlanPerson: Identifiable, Hashable {
+    var name: String
+    var role: String
+    var id: String { name.lowercased() }
+}
+
+struct ScopeChange: Identifiable, Hashable {
+    var decision: String
+    var before: String
+    var after: String
+    var date: String
+    var id: String { decision }
+}
+
+struct LinkItem: Identifiable, Hashable {
+    var title: String
+    var url: String
+    var id: String { title + "|" + url }
+}
+
+struct SnippetItem: Identifiable, Hashable {
+    var title: String
+    var text: String
+    var id: String { title + "|" + text }
+}
+
+struct ProjectPlan {
+    var milestones: [Milestone] = []
+    var risks: [RiskItem] = []
+    var people: [PlanPerson] = []
+    var scopeChanges: [ScopeChange] = []
+    var links: [LinkItem] = []
+    var snippets: [SnippetItem] = []
+    var note = ""
+
+    init() {}
+
+    init(_ raw: [String: Any]) {
+        func list(_ key: String) -> [[String: Any]] { raw[key] as? [[String: Any]] ?? [] }
+        milestones = list("milestones").compactMap { m in
+            guard let title = m["title"] as? String else { return nil }
+            return Milestone(id: m["id"] as? String ?? UUID().uuidString, title: title, date: m["date"] as? String,
+                             done: m["done"] as? Bool ?? false)
+        }
+        risks = list("risks").compactMap { r in
+            guard let text = r["text"] as? String else { return nil }
+            return RiskItem(id: r["id"] as? String ?? UUID().uuidString, text: text, kind: r["kind"] as? String ?? "risk",
+                            severity: r["severity"] as? String ?? "", status: r["status"] as? String ?? "open",
+                            source: r["source"] as? String ?? "")
+        }
+        people = list("people").compactMap { p in
+            (p["name"] as? String).map { PlanPerson(name: $0, role: p["role"] as? String ?? "") }
+        }
+        scopeChanges = list("scope_changes").compactMap { c in
+            guard let decision = c["decision"] as? String else { return nil }
+            return ScopeChange(decision: decision, before: c["before"] as? String ?? "", after: c["after"] as? String ?? "",
+                               date: c["date"] as? String ?? "")
+        }
+        links = list("links").compactMap { l in
+            (l["url"] as? String).map { LinkItem(title: l["title"] as? String ?? $0, url: $0) }
+        }
+        snippets = list("snippets").compactMap { s in
+            (s["text"] as? String).map { SnippetItem(title: s["title"] as? String ?? "Snippet", text: $0) }
+        }
+        note = raw["note"] as? String ?? ""
+    }
+
+    /// Back into the file's shape, keeping any keys this version doesn't know.
+    func merged(into raw: [String: Any]) -> [String: Any] {
+        var out = raw
+        out["milestones"] = milestones.map { m -> [String: Any] in
+            var d: [String: Any] = ["id": m.id, "title": m.title, "done": m.done]
+            if let date = m.date { d["date"] = date }
+            return d
+        }
+        out["risks"] = risks.map { ["id": $0.id, "text": $0.text, "kind": $0.kind, "severity": $0.severity,
+                                    "status": $0.status, "source": $0.source] }
+        out["people"] = people.map { ["name": $0.name, "role": $0.role] }
+        out["scope_changes"] = scopeChanges.map { ["decision": $0.decision, "before": $0.before, "after": $0.after,
+                                                   "date": $0.date] }
+        out["links"] = links.map { ["title": $0.title, "url": $0.url] }
+        out["snippets"] = snippets.map { ["title": $0.title, "text": $0.text] }
+        out["note"] = note
+        return out
+    }
+}
+
+/// `<notes folder>/.projects/plans.json`, shared with ownscribe (plans.py) for the weekly update.
+final class PlanStore: ObservableObject {
+    static let shared = PlanStore()
+    @Published private(set) var revision = 0
+    private var raw: [String: Any] = [:]
+    var root = "" {
+        didSet { if root != oldValue { reload() } }
+    }
+
+    private var url: URL {
+        URL(fileURLWithPath: root).appendingPathComponent(".projects/plans.json")
+    }
+
+    func reload() {
+        guard !root.isEmpty else { return }
+        if let data = try? Data(contentsOf: url),
+           let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            raw = object["projects"] as? [String: Any] ?? [:]
+        } else {
+            raw = [:]
+        }
+        revision += 1
+    }
+
+    func plan(_ project: String) -> ProjectPlan {
+        ProjectPlan(raw[project] as? [String: Any] ?? [:])
+    }
+
+    func update(_ project: String, _ change: (inout ProjectPlan) -> Void) {
+        guard !root.isEmpty, !project.isEmpty else { return }
+        reload()  // someone (or ownscribe) may have written it since
+        var plan = self.plan(project)
+        change(&plan)
+        raw[project] = plan.merged(into: raw[project] as? [String: Any] ?? [:])
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if let data = try? JSONSerialization.data(withJSONObject: ["projects": raw], options: [.prettyPrinted, .sortedKeys]) {
+            try? data.write(to: url)
+        }
+        revision += 1
+    }
+
+    static func newID() -> String {
+        String(UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased().prefix(8))
+    }
+}
+
+/// Project › Plan: Milestones, Risks and issues, People, Resources.
+struct PlanPage: View {
+    enum PlanTab: String, CaseIterable, Identifiable {
+        case milestones = "Milestones", risks = "Risks and issues", people = "People", resources = "Resources"
+        var id: String { rawValue }
+    }
+
+    @ObservedObject var model: LibraryModel
+    let project: String
+    /// Open questions from the project's recent meetings: (text, "Standup, Mar 3").
+    let suggestedRisks: [(String, String)]
+    /// Names seen in the project's meetings.
+    let seenPeople: [String]
+    @ObservedObject private var store = PlanStore.shared
+    @AppStorage("planSection") private var section = PlanTab.milestones.rawValue
+
+    var body: some View {
+        let plan = store.plan(project)
+        VStack(alignment: .leading, spacing: 0) {
+            Picker("", selection: $section) {
+                ForEach(PlanTab.allCases) { Text($0.rawValue).tag($0.rawValue) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
+            .padding(.horizontal, 20)
+            .padding(.vertical, 10)
+            Divider()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    switch PlanTab(rawValue: section) ?? .milestones {
+                    case .milestones: MilestonesEditor(project: project, plan: plan)
+                    case .risks: RisksEditor(project: project, plan: plan, suggested: suggestedRisks)
+                    case .people: PlanPeopleEditor(project: project, plan: plan, seen: seenPeople)
+                    case .resources: ResourcesEditor(project: project, plan: plan)
+                    }
+                }
+                .padding(18)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .onAppear { store.root = model.rootPath; store.reload() }
+    }
+}
+
+private let planDay: DateFormatter = {
+    let f = DateFormatter()
+    f.setLocalizedDateFormatFromTemplate("EEE MMM d")
+    return f
+}()
+
+/// "in 5 days", "today", "3 days past its date": a fact, not a verdict.
+func countdown(_ day: String?, done: Bool) -> String {
+    guard let day, let date = DigestModel.parseDay(day) else { return "no date" }
+    let calendar = Calendar.current
+    let n = calendar.dateComponents([.day], from: calendar.startOfDay(for: Date()), to: calendar.startOfDay(for: date)).day ?? 0
+    let when = planDay.string(from: date)
+    if done { return when }
+    if n == 0 { return "\(when) · today" }
+    if n > 0 { return "\(when) · in \(n) day\(n == 1 ? "" : "s")" }
+    return "\(when) · \(-n) day\(n == -1 ? "" : "s") past its date"
+}
+
+struct MilestonesEditor: View {
+    let project: String
+    let plan: ProjectPlan
+    @State private var title = ""
+    @State private var date = Date()
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                TextField("New milestone or key date", text: $title).textFieldStyle(.roundedBorder).onSubmit(add)
+                DatePicker("", selection: $date, displayedComponents: .date).labelsHidden()
+                Button("Add", action: add).disabled(title.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+            if plan.milestones.isEmpty {
+                Text("Key dates for this project: go-lives, sign-offs, deadlines. The next one shows on Home.")
+                    .foregroundColor(.secondary)
+            }
+            ForEach(plan.milestones.sorted { ($0.date ?? "9999") < ($1.date ?? "9999") }) { m in
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Toggle("", isOn: Binding(get: { m.done }, set: { value in
+                        PlanStore.shared.update(project) { plan in
+                            if let i = plan.milestones.firstIndex(where: { $0.id == m.id }) { plan.milestones[i].done = value }
+                        }
+                    }))
+                    .toggleStyle(.checkbox)
+                    .labelsHidden()
+                    Text(m.title).strikethrough(m.done).foregroundColor(m.done ? .secondary : .primary)
+                    Spacer()
+                    let late = !m.done && (m.date ?? "9999") < DigestModel.dayString(Date())
+                    Text(countdown(m.date, done: m.done))
+                        .font(.callout.monospacedDigit())
+                        .foregroundColor(late ? ProjectHealth.atRisk.color : .secondary)
+                }
+                .contextMenu {
+                    Button("Remove") {
+                        PlanStore.shared.update(project) { plan in plan.milestones.removeAll { $0.id == m.id } }
+                    }
+                }
+            }
+        }
+    }
+
+    private func add() {
+        let text = title.trimmingCharacters(in: .whitespaces)
+        guard !text.isEmpty else { return }
+        let day = DigestModel.dayString(date)
+        PlanStore.shared.update(project) { plan in
+            plan.milestones.append(Milestone(id: PlanStore.newID(), title: text, date: day, done: false))
+        }
+        title = ""
+    }
+}
+
+struct RisksEditor: View {
+    let project: String
+    let plan: ProjectPlan
+    let suggested: [(String, String)]
+    @State private var text = ""
+    @State private var kind = "risk"
+
+    private let severities = ["low", "medium", "high"]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                TextField("New risk or issue", text: $text).textFieldStyle(.roundedBorder).onSubmit { add(text, kind, "") }
+                Picker("", selection: $kind) {
+                    Text("Risk").tag("risk")
+                    Text("Issue").tag("issue")
+                }
+                .labelsHidden()
+                .fixedSize()
+                Button("Add") { add(text, kind, "") }.disabled(text.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+            Text("A risk might happen; an issue already has. You set the severity; TeamsWatcher never does.")
+                .font(.caption).foregroundColor(.secondary)
+            let items = plan.risks.sorted { ($0.status == "open" ? 0 : 1, $0.text) < ($1.status == "open" ? 0 : 1, $1.text) }
+            ForEach(items) { risk in row(risk) }
+            let known = Set(plan.risks.map { $0.text.lowercased() })
+            let fresh = suggested.filter { !known.contains($0.0.lowercased()) }
+            if !fresh.isEmpty {
+                Text("Open questions from this project's calls").font(.headline).padding(.top, 8)
+                ForEach(Array(fresh.prefix(12).enumerated()), id: \.offset) { _, pair in
+                    HStack(alignment: .firstTextBaseline) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(pair.0)
+                            Text(pair.1).font(.caption).foregroundColor(.secondary)
+                        }
+                        Spacer()
+                        Button("Add as risk") { add(pair.0, "risk", pair.1) }.buttonStyle(.link)
+                        Button("Add as issue") { add(pair.0, "issue", pair.1) }.buttonStyle(.link)
+                    }
+                }
+            }
+        }
+    }
+
+    private func row(_ risk: RiskItem) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(risk.kind == "issue" ? "ISSUE" : "RISK")
+                .font(.caption2.weight(.bold))
+                .foregroundColor(risk.kind == "issue" ? ProjectHealth.atRisk.color : ProjectHealth.stalled.color)
+                .frame(width: 44, alignment: .leading)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(risk.text).strikethrough(risk.status == "closed")
+                    .foregroundColor(risk.status == "closed" ? .secondary : .primary)
+                if !risk.source.isEmpty { Text("from " + risk.source).font(.caption).foregroundColor(.secondary) }
+            }
+            Spacer()
+            Menu {
+                ForEach(severities, id: \.self) { s in
+                    Button(s.capitalized) { set(risk) { $0.severity = s } }
+                }
+                Divider()
+                Button("No Severity") { set(risk) { $0.severity = "" } }
+            } label: {
+                Text(risk.severity.isEmpty ? "Severity ▾" : risk.severity.capitalized + " ▾").font(.caption.weight(.semibold))
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            Button(risk.status == "closed" ? "Reopen" : "Close") {
+                set(risk) { $0.status = $0.status == "closed" ? "open" : "closed" }
+            }
+            .buttonStyle(.link)
+        }
+        .contextMenu {
+            Button("Remove") { PlanStore.shared.update(project) { plan in plan.risks.removeAll { $0.id == risk.id } } }
+        }
+    }
+
+    private func set(_ risk: RiskItem, _ change: @escaping (inout RiskItem) -> Void) {
+        PlanStore.shared.update(project) { plan in
+            if let i = plan.risks.firstIndex(where: { $0.id == risk.id }) { change(&plan.risks[i]) }
+        }
+    }
+
+    private func add(_ value: String, _ kind: String, _ source: String) {
+        let line = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !line.isEmpty else { return }
+        PlanStore.shared.update(project) { plan in
+            plan.risks.append(RiskItem(id: PlanStore.newID(), text: line, kind: kind, severity: "", status: "open",
+                                       source: source))
+        }
+        if value == text { text = "" }
+    }
+}
+
+struct PlanPeopleEditor: View {
+    let project: String
+    let plan: ProjectPlan
+    let seen: [String]
+    @State private var name = ""
+
+    static let roles = ["Sponsor", "Approver", "Decision maker", "Contributor", "Informed"]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                TextField("Add a person", text: $name).textFieldStyle(.roundedBorder).onSubmit { add(name) }
+                Button("Add") { add(name) }.disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+            if !plan.people.isEmpty && !plan.people.contains(where: { $0.role == "Approver" }) {
+                Label("Nobody is named as approver.", systemImage: "exclamationmark.circle")
+                    .foregroundColor(ProjectHealth.stalled.color)
+            }
+            ForEach(plan.people) { person in
+                HStack {
+                    Text(person.name)
+                    Spacer()
+                    Menu {
+                        ForEach(Self.roles, id: \.self) { role in
+                            Button(role) { setRole(person, role) }
+                        }
+                        Divider()
+                        Button("No Role") { setRole(person, "") }
+                    } label: {
+                        Text(person.role.isEmpty ? "Role ▾" : person.role + " ▾").font(.callout)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                }
+                .contextMenu {
+                    Button("Remove") {
+                        PlanStore.shared.update(project) { plan in plan.people.removeAll { $0.id == person.id } }
+                    }
+                }
+            }
+            let known = Set(plan.people.map(\.id))
+            let others = seen.filter { !known.contains($0.lowercased()) }
+            if !others.isEmpty {
+                Text("In this project's meetings").font(.headline).padding(.top, 8)
+                FlowLayout(spacing: 6) {
+                    ForEach(others.prefix(30), id: \.self) { person in
+                        Button("+ " + person) { add(person) }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                    }
+                }
+            }
+        }
+    }
+
+    private func setRole(_ person: PlanPerson, _ role: String) {
+        PlanStore.shared.update(project) { plan in
+            if let i = plan.people.firstIndex(where: { $0.id == person.id }) { plan.people[i].role = role }
+        }
+    }
+
+    private func add(_ value: String) {
+        let person = value.trimmingCharacters(in: .whitespaces)
+        guard !person.isEmpty else { return }
+        PlanStore.shared.update(project) { plan in
+            if !plan.people.contains(where: { $0.id == person.lowercased() }) {
+                plan.people.append(PlanPerson(name: person, role: ""))
+            }
+        }
+        if value == name { name = "" }
+    }
+}
+
+/// Phase 6 fills this in: links, snippets and a context note.
+struct ResourcesEditor: View {
+    let project: String
+    let plan: ProjectPlan
+
+    var body: some View {
+        Text("Links, snippets and a context note for this project.").foregroundColor(.secondary)
+    }
+}
+
+/// "Scope change" on a decision: what it was before and after. Set by you.
+struct ScopeChangeSheet: View {
+    let project: String
+    let decision: String
+    @Binding var shown: Bool
+    @State private var before = ""
+    @State private var after = ""
+
+    var body: some View {
+        let existing = PlanStore.shared.plan(project).scopeChanges.first { $0.decision == decision }
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Scope change").font(.headline)
+            Text(decision).foregroundColor(.secondary)
+            TextField("Before", text: $before).textFieldStyle(.roundedBorder)
+            TextField("After", text: $after).textFieldStyle(.roundedBorder)
+            HStack {
+                if existing != nil {
+                    Button("Not a Scope Change") {
+                        PlanStore.shared.update(project) { plan in plan.scopeChanges.removeAll { $0.decision == decision } }
+                        shown = false
+                    }
+                }
+                Spacer()
+                Button("Cancel") { shown = false }.keyboardShortcut(.cancelAction)
+                Button("Save") {
+                    PlanStore.shared.update(project) { plan in
+                        plan.scopeChanges.removeAll { $0.decision == decision }
+                        plan.scopeChanges.append(ScopeChange(decision: decision, before: before, after: after,
+                                                             date: DigestModel.dayString(Date())))
+                    }
+                    shown = false
+                }
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(18)
+        .frame(width: 460)
+        .onAppear {
+            before = existing?.before ?? ""
+            after = existing?.after ?? ""
         }
     }
 }

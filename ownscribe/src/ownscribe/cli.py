@@ -455,12 +455,13 @@ def draft_cmd(ctx: click.Context, text_file: str, mode: str, note: str, as_json:
 @click.option("--project", required=True, help="The project to write about.")
 @click.option("--days", default=7, show_default=True, help="Meetings from the last this many days.")
 @click.option("--json", "as_json", is_flag=True, help="Print JSON lines (status, token, answer, sources) for apps.")
+@click.option("--status", default=None, help="The status to state (default: the one set in TeamsWatcher).")
 @click.pass_context
-def update_cmd(ctx: click.Context, project: str, days: int, as_json: bool) -> None:
-    """Draft a weekly status email for a project from its recent meetings."""
+def update_cmd(ctx: click.Context, project: str, days: int, as_json: bool, status: str | None) -> None:
+    """Draft a weekly status email for a project from its recent meetings, plan and commitments."""
     from ownscribe.project_update import draft_update
 
-    ctx.exit(draft_update(ctx.obj["config"], project, days=days, as_json=as_json))
+    ctx.exit(draft_update(ctx.obj["config"], project, days=days, as_json=as_json, status=status))
 
 
 @cli.command("vocabulary")
