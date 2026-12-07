@@ -50,12 +50,13 @@ final class SettingsModel: ObservableObject {
     @Published var quickAskShortcut = true
     @Published var quickSearchShortcut = true
     @Published var draftShortcut = true
+    @Published var quickAddShortcut = true
     @Published var dictationShortcut = true
     @Published var briefAtCallStart = true
     @Published var weeklyDigest = true
     @Published var useCalendar = false
     @Published var meetingReminders = true
-    @Published var appearance = "system"
+    @Published var appearance = "light"
     @Published var menuBarTimer = false
     @Published var quietMenuIcon = false
     @Published var liveCaptionsDark = true
@@ -119,6 +120,7 @@ final class SettingsModel: ObservableObject {
         quickAskShortcut = config.quickAskShortcut
         quickSearchShortcut = config.quickSearchShortcut
         draftShortcut = config.draftShortcut
+        quickAddShortcut = config.quickAddShortcut
         dictationShortcut = config.dictationShortcut
         briefAtCallStart = config.briefAtCallStart
         weeklyDigest = config.weeklyDigest
@@ -451,6 +453,10 @@ struct RecordingTab: View {
                 }
                 Toggle(isOn: $model.quickAskShortcut) {
                     LabeledContent("Ask my meetings", value: quickAskShortcutLabel)
+                }
+                Toggle(isOn: $model.quickAddShortcut) {
+                    LabeledContent("Add a commitment", value: quickAddShortcutLabel)
+                    Text("Something you owe, or someone owes you. It shows up in I Owe or Waiting On.")
                 }
                 Toggle(isOn: $model.draftShortcut) {
                     LabeledContent("Draft a reply", value: draftShortcutLabel)

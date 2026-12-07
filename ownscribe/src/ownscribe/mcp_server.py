@@ -72,7 +72,8 @@ TOOLS = [
     },
     {
         "name": "list_action_items",
-        "description": "Action items across meetings (task, owner, deadline, done), newest meeting first.",
+        "description": "Commitments: action items from meetings plus ones typed in by hand (task, owner, "
+                       "deadline, done, project, direction: mine / theirs / nobody, source: meeting or typed).",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -318,16 +319,20 @@ class MeetingTools:
         return out
 
     def list_action_items(self, open_only=True, owner=None, since=None) -> dict:
-        from ownscribe.actions import all_actions
+        from ownscribe.commitments import all_commitments
 
-        rows = all_actions(self.root, open_only=open_only is not False)
+        projects = {e.folder: e.project for e in self._entries()}
+        rows = all_commitments(self.root, self.config.speakers.me_label, open_only=open_only is not False,
+                               projects=projects)
         if owner:
             rows = [r for r in rows if owner.lower() in (r.get("owner") or "").lower()]
         if since:
-            rows = [r for r in rows if r["started"][:10] >= since]
+            rows = [r for r in rows if (r["started"] or "")[:10] >= since]
         for row in rows:
-            row["meeting_id"] = self._id(Path(row.pop("folder")))
+            folder = row.pop("folder")
+            row["meeting_id"] = self._id(Path(folder)) if row["source"] == "meeting" else None
             row.pop("notes", None)
+            row.pop("dismissed", None)
         return {"action_items": rows, "count": len(rows)}
 
 

@@ -151,6 +151,8 @@ struct Config: Codable {
     var quickSearchShortcut = true
     /// ⌃⇧W drafts a reply to the selected text from your meetings (or rewrites it).
     var draftShortcut = true
+    /// ⌃⌥T adds a commitment (something you owe, or someone owes you) from any app.
+    var quickAddShortcut = true
     /// Hold ⌃⌥D and speak: the words are typed where the cursor is.
     var dictationShortcut = true
     /// When a call with a known title starts, show what happened last time in that meeting.
@@ -172,7 +174,10 @@ struct Config: Codable {
     /// While recording, keep the ordinary microphone icon instead of the red one (for screen sharing).
     var quietMenuIcon = false
     /// "system" follows macOS; "light" or "dark" keeps TeamsWatcher that way.
-    var appearance = "system"
+    var appearance = "light"
+    /// Set once the appearance has been switched to light by default (0.10), so choosing
+    /// "system" or "dark" afterwards sticks.
+    var lightByDefault = true
     /// The Live Captions panel stays dark (readable over a meeting) whatever the appearance.
     var liveCaptionsDark = true
 
@@ -204,6 +209,7 @@ struct Config: Codable {
         if let v = try c.decodeIfPresent(Bool.self, forKey: .quickAskShortcut) { quickAskShortcut = v }
         if let v = try c.decodeIfPresent(Bool.self, forKey: .quickSearchShortcut) { quickSearchShortcut = v }
         if let v = try c.decodeIfPresent(Bool.self, forKey: .draftShortcut) { draftShortcut = v }
+        if let v = try c.decodeIfPresent(Bool.self, forKey: .quickAddShortcut) { quickAddShortcut = v }
         if let v = try c.decodeIfPresent(Bool.self, forKey: .dictationShortcut) { dictationShortcut = v }
         if let v = try c.decodeIfPresent(Bool.self, forKey: .briefAtCallStart) { briefAtCallStart = v }
         if let v = try c.decodeIfPresent(Bool.self, forKey: .weeklyDigest) { weeklyDigest = v }
@@ -214,6 +220,8 @@ struct Config: Codable {
         if let v = try c.decodeIfPresent(String.self, forKey: .transcriptsDir) { transcriptsDir = v }
         if let v = try c.decodeIfPresent(String.self, forKey: .logDir) { logDir = v }
         if let v = try c.decodeIfPresent(String.self, forKey: .appearance) { appearance = v }
+        // Light became the default in 0.10: switch "system" to light once for configs from before.
+        if try c.decodeIfPresent(Bool.self, forKey: .lightByDefault) == nil, appearance == "system" { appearance = "light" }
         if let v = try c.decodeIfPresent(Bool.self, forKey: .menuBarTimer) { menuBarTimer = v }
         if let v = try c.decodeIfPresent(Bool.self, forKey: .quietMenuIcon) { quietMenuIcon = v }
         if let v = try c.decodeIfPresent(Bool.self, forKey: .liveCaptionsDark) { liveCaptionsDark = v }
@@ -593,6 +601,7 @@ let bookmarkShortcutLabel = "⌃⌥B"
 let quickAskShortcutLabel = "⌃⌥A"
 let quickSearchShortcutLabel = "⌃⇧Space"
 let draftShortcutLabel = "⌃⇧W"
+let quickAddShortcutLabel = "⌃⌥T"
 let dictationShortcutLabel = "⌃⌥D"
 let polishShortcutLabel = "⌃⌥⇧D"
 
@@ -626,6 +635,8 @@ final class Session {
     /// The calendar event going on when recording started.
     var calendarTitle: String?
     var attendees: [String] = []
+    /// The calendar invite's text (agenda), for the summary.
+    var invite = ""
     /// Discard This Call: ownscribe deletes the recording instead of transcribing it.
     var discard = false
 
@@ -652,6 +663,7 @@ final class Session {
         if discard { options["discard"] = true }
         if let title = meetingTitle { options["title"] = title }
         if !attendees.isEmpty { options["attendees"] = attendees }
+        if !invite.isEmpty { options["invite"] = invite }
         if !bookmarks.isEmpty { options["bookmarks"] = bookmarks.map { $0.timeIntervalSince1970 } }
         if !notes.isEmpty {
             options["notes"] = notes.map { ["at": $0.0.timeIntervalSince1970, "text": $0.1] as [String: Any] }
@@ -752,6 +764,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     var dictationHotKey: HotKey?
     let welcome = WelcomeController()
     var polishHotKey: HotKey?
+    var quickAddHotKey: HotKey?
+    lazy var quickAdd = QuickAddController()
     lazy var quickSearch = QuickSearchController()
     lazy var drafter = DraftController()
     /// DictationController (macOS 26+), kept untyped so the app still runs on macOS 14.
@@ -1159,7 +1173,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             let voices = meetings.reduce(0) { $0 + $1.unnamed }
             let actions = meetings.reduce(0) { $0 + $1.openActions }
             let today = DigestModel.dayString(Date())
-            let open = LibraryModel.loadActions(meetings).filter { !$0.done }
+            let open = LibraryModel.loadActions(meetings, root: root).filter { !$0.done }
             let overdue = open.filter { ($0.dueDate ?? "9999") < today }.count
             let dueToday = open.filter { $0.dueDate == today }.count
             DispatchQueue.main.async {
@@ -1370,6 +1384,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         if kind == "call", config.useCalendar, let event = eventKit.meeting(at: Date()) {
             session.calendarTitle = event.title
             session.attendees = event.attendees
+            session.invite = event.notes
             log("Calendar: \(event.title) with \(event.attendees.count) invited")
         }
         session.writeOptions(saveRecording: config.saveRecording, createSummary: config.createSummary)
@@ -1665,6 +1680,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         draftHotKey = nil
         dictationHotKey = nil
         polishHotKey = nil
+        quickAddHotKey = nil
+        if config.quickAddShortcut {
+            quickAddHotKey = HotKey(keyCode: kVK_ANSI_T, modifiers: controlKey | optionKey, id: 7) { [weak self] in
+                self?.openQuickAdd()
+            }
+            if quickAddHotKey == nil { log("Couldn't register the \(quickAddShortcutLabel) quick add shortcut (another app may use it)") }
+        }
         if config.quickSearchShortcut {
             searchHotKey = HotKey(keyCode: kVK_Space, modifiers: controlKey | shiftKey, id: 3) { [weak self] in
                 self?.toggleQuickSearch()
@@ -1757,9 +1779,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 self?.openLibrary()
                 self?.libraryModel?.selection = LibraryModel.todayID
             },
-            QuickCommand(title: "Action Items", symbol: "checklist", keywords: "action items tasks todo") { [weak self] in
+            QuickCommand(title: "Home", symbol: "house", keywords: "home projects overview portfolio") { [weak self] in
+                self?.openLibrary()
+                self?.libraryModel?.selection = LibraryModel.homeID
+            },
+            QuickCommand(title: "I Owe", symbol: "checklist", keywords: "i owe action items tasks todo commitments") {
+                [weak self] in
                 self?.openLibrary()
                 self?.libraryModel?.selection = LibraryModel.actionsID
+            },
+            QuickCommand(title: "Waiting On", symbol: "hourglass", keywords: "waiting on owed to me others commitments") {
+                [weak self] in
+                self?.openLibrary()
+                self?.libraryModel?.selection = LibraryModel.waitingID
+            },
+            QuickCommand(title: "Add a Commitment", symbol: "plus.circle", keywords: "add commitment task todo owe quick") {
+                [weak self] in self?.openQuickAdd()
             },
             QuickCommand(title: "Open TeamsWatcher", symbol: "macwindow", keywords: "open window library meetings") {
                 [weak self] in self?.openLibrary()
@@ -1775,6 +1810,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             },
         ]
         return list
+    }
+
+    /// ⌃⌥T: add a commitment from any app.
+    func openQuickAdd() {
+        let quickAdd = self.quickAdd
+        quickAdd.rootPath = expand(config.transcriptsDir)
+        quickAdd.projects = { [weak self] in self?.libraryModel?.knownProjects ?? ProjectsFile.names.sorted() }
+        quickAdd.myName = { LibraryModel.myName }
+        quickAdd.added = { [weak self] in self?.libraryModel?.reload() }
+        quickAdd.toggle()
     }
 
     /// ⌃⇧W: the selected text (or, when TeamsWatcher may not read it, what was copied) goes
@@ -1816,6 +1861,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         model.rootPath = expand(config.transcriptsDir)
         model.ownscribePath = expand(config.ownscribePath)
         model.openNotes = { [weak self] folder in self?.openNotes(in: folder) }
+        model.notify = { [weak self] title, body in self?.notify(title, body, openToday: true) }
         model.openSettings = { [weak self] in
             UserDefaults.standard.set(SettingsPage.notes.rawValue, forKey: "settingsPage")
             self?.openSettings()
@@ -2362,6 +2408,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         config.quickAskShortcut = model.quickAskShortcut
         config.quickSearchShortcut = model.quickSearchShortcut
         config.draftShortcut = model.draftShortcut
+        config.quickAddShortcut = model.quickAddShortcut
         config.dictationShortcut = model.dictationShortcut
         config.briefAtCallStart = model.briefAtCallStart
         config.weeklyDigest = model.weeklyDigest

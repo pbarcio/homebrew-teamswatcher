@@ -159,6 +159,32 @@
   .qr mark { background: rgba(255,214,10,.45); color: inherit; border-radius: 2px; }
   .qr.on mark { background: rgba(255,255,255,.3); }
   .qfoot { border-top: 1px solid var(--line); display: flex; gap: 14px; padding: 7px 14px; color: var(--sub); font-size: 11.5px; }
+  /* Home and commitments */
+  .stchip { font-size: 11.5px; font-weight: 600; border-radius: 10px; padding: 1px 9px; }
+  .st-risk { color: #c2400d; background: rgba(194,64,13,.12); } .st-ok { color: #0f756e; background: rgba(15,117,110,.12); }
+  .st-stall { color: #a16108; background: rgba(161,97,8,.12); } .st-none { color: var(--sub); background: rgba(0,0,0,.05); }
+  .setby { font-size: 11px; color: var(--sub); }
+  .tiles { display: flex; gap: 12px; }
+  .tile { flex: 1; border-radius: 10px; padding: 13px 14px; background: #fafafa; border: 1px solid rgba(0,0,0,.08); }
+  .tile .k { font-size: 11px; font-weight: 600; color: var(--sub); }
+  .tile .v { font: 600 30px/1.2 ui-monospace, Menlo, monospace; }
+  .tile .s { font-size: 11px; color: var(--sub); }
+  .warn { color: #c2400d !important; }
+  .prow { display: flex; align-items: center; gap: 14px; border-radius: 10px; padding: 13px 14px; background: #fafafa; border: 1px solid rgba(0,0,0,.08); }
+  .prow .nm { font-weight: 600; font-size: 14px; display: flex; gap: 10px; align-items: center; }
+  .prow .f { color: var(--sub); font-size: 12.5px; margin-top: 4px; }
+  .prow .c { text-align: right; min-width: 52px; }
+  .prow .c b { font: 600 17px/1.2 ui-monospace, Menlo, monospace; display: block; }
+  .prow .c small { font-size: 10px; color: var(--sub); }
+  .seclabel { font-size: 11px; font-weight: 600; color: var(--sub); }
+  .clist { padding: 6px 20px; overflow: hidden; flex: 1; }
+  .cgh { font-size: 12px; font-weight: 600; color: var(--sub); margin: 14px 0 4px; display: flex; gap: 6px; }
+  .crow { display: flex; gap: 9px; padding: 6px 0; font-size: 13.5px; }
+  .crow .meta { display: flex; gap: 12px; font-size: 11.5px; color: var(--sub); margin-top: 2px; }
+  .crow .meta .red { color: var(--red); }
+  .looks { display: flex; align-items: center; gap: 8px; background: rgba(48,176,199,.11); border-radius: 6px; padding: 5px 8px; font-size: 12px; margin-top: 4px; }
+  .looks .q { color: #1a9bb0; }
+  .blocked { color: var(--orange); font-size: 12px; margin-top: 2px; }
 </style>
 </head>
 <body>
@@ -216,9 +242,9 @@
    <div class="sidebar" data-sel="project"></div>
    <div class="detail">
     <div class="head">
-     <div style="display:flex;align-items:center"><h1>Northwind ⌄</h1><span class="pop" style="margin-left:auto">Last 30 days</span></div>
-     <div class="chips"><span>▦ 6 meetings</span><span>◷ 4.6 h</span><span>👥 7 people</span><span>↺ Last 2 days ago</span><span>☑ 5 open items</span><span>? 3 open questions</span></div>
-     <div class="tabs"><div class="seg blue"><span class="on">Overview</span><span>Decisions</span><span>Open Questions</span><span>Action Items</span><span>Meetings</span><span>Weekly Update</span></div></div>
+     <div style="display:flex;align-items:center;gap:10px"><h1 style="margin:0">Northwind ⌄</h1><span class="stchip st-risk">At risk ▾</span><span class="setby">set by you · Dec 7</span><span style="margin-left:auto;color:var(--sub)">⇪</span><span class="pop" style="margin-left:12px">Last 30 days</span></div>
+     <div class="chips" style="margin-top:8px"><span>▦ 6 meetings</span><span>◷ 4.6 h</span><span>👥 7 people</span><span>↺ Last 2 days ago</span><span>☑ 5 open items</span><span>? 3 open questions</span></div>
+     <div class="tabs"><div class="seg blue"><span class="on">Overview</span><span>Commitments</span><span>Meetings</span><span>Decisions</span><span>Plan</span><span>Weekly Update</span><span>Email</span></div></div>
     </div>
     <div class="cards">
      <div class="card lead"><h3>≡ Where it stands</h3>Cutover is set for Saturday 12 Dec after load testing passed at twice normal volume. The final data file is due Wednesday, and the dry run is Friday. Rollback sign-off is still open.
@@ -227,18 +253,94 @@
       <div class="card"><h3>✓ Decisions <span class="n">9</span></h3>
        <div><b>Cutover date:</b> Saturday 12 Dec, starting 6:00 AM.<span class="src">Thu 3 Dec · Vendor sync · Cutover plan</span></div>
        <div style="margin-top:7px"><b>Training:</b> two sessions, Tuesday and Thursday.<span class="src">Tue 1 Dec · Go-live readiness</span></div>
-       <div style="margin-top:7px"><b>Labels:</b> keep the current carrier label format.<span class="src">Mon 30 Nov · Client kickoff</span></div>
+       <div style="margin-top:7px"><b>Labels:</b> keep the current carrier label format. <span style="color:var(--orange);font-size:11px">⇄ Scope change</span><span class="src">Mon 30 Nov · Client kickoff</span></div>
        <span class="more">See all 9 ›</span></div>
+      <div class="card"><h3>⚑ Milestones <span class="n">3</span></h3>
+       <div style="display:flex"><span>Dry run</span><span class="muted mono" style="margin-left:auto;font-size:11.5px">in 3 days</span></div>
+       <div style="display:flex;margin-top:6px"><span>Cutover</span><span class="muted mono" style="margin-left:auto;font-size:11.5px">in 4 days</span></div>
+       <div style="display:flex;margin-top:6px"><span>Hypercare sign-off</span><span class="muted mono" style="margin-left:auto;font-size:11.5px">in 25 days</span></div>
+       <span class="more">Open Plan ›</span></div>
       <div class="card"><h3>? Open Questions <span class="n">3</span></h3>
        <div><b>Rollback:</b> who signs off if the dry run fails?<span class="src">Thu 3 Dec · Vendor sync · Cutover plan</span></div>
        <div style="margin-top:7px"><b>Returns:</b> do returns go through the new dock flow on day one?<span class="src">Tue 1 Dec · Go-live readiness</span></div></div>
-      <div class="card"><h3>☑ Action Items <span class="n">5</span></h3>
+      <div class="card"><h3>☑ Commitments <span class="n">5</span></h3>
        <div class="act" style="border:0;padding:0 0 6px"><span class="cb"></span><div>Send the final data file<div class="who">Alex · Wed Dec 9</div></div></div>
        <div class="act" style="border:0;padding:0 0 6px"><span class="cb"></span><div>Fix the slow aging report<div class="who">Dev · Fri Dec 11</div></div></div>
-       <div class="act" style="border:0;padding:0 0 6px"><span class="cb"></span><div>Share the training slides<div class="who">Me · Mon Dec 7</div></div></div></div>
-      <div class="card"><h3>👥 People <span class="n">7</span></h3>
-       <div class="chips" style="margin:0"><span style="background:rgba(10,100,214,.1)">Sarah · 6</span><span style="background:rgba(10,100,214,.1)">Alex · 5</span><span style="background:rgba(10,100,214,.1)">Dev · 4</span><span style="background:rgba(10,100,214,.1)">Priya · 2</span><span style="background:rgba(10,100,214,.1)">Marco · 1</span></div></div>
+       <div class="act" style="border:0;padding:0 0 6px"><span class="cb"></span><div>Share the training slides<div class="who">Alex · Mon Dec 7</div></div></div></div>
      </div>
+    </div>
+   </div>
+  </div>
+ </div>
+</div>
+
+<!-- Home: every project, ranked by facts -->
+<div class="shot" id="home">
+ <div class="window" style="width:1180px;height:720px">
+  <div class="titlebar"><div class="lights"><i></i><i></i><i></i></div>TeamsWatcher</div>
+  <div class="split">
+   <div class="sidebar" data-sel="home"></div>
+   <div class="detail">
+    <div style="display:flex;align-items:flex-start;padding:16px;border-bottom:1px solid var(--line)">
+     <div><h1 style="font-size:21px;margin:0">Home</h1><div class="muted">Tuesday, December 8, 2026</div></div>
+     <span style="margin-left:auto;display:flex;gap:8px"><span class="btn">⇪ Export</span><span class="btn">+ Add</span></span>
+    </div>
+    <div style="padding:18px;display:flex;flex-direction:column;gap:14px">
+     <div class="tiles">
+      <div class="tile"><div class="k">I OWE</div><div class="v warn">7</div><div class="s">2 overdue</div></div>
+      <div class="tile"><div class="k">DUE TODAY</div><div class="v">1</div><div class="s">2 tomorrow</div></div>
+      <div class="tile"><div class="k">WAITING ON</div><div class="v">4</div><div class="s">oldest 9 days, Priya</div></div>
+     </div>
+     <div class="seclabel">PROJECTS</div>
+     <div class="prow"><div style="flex:1"><div class="nm">Northwind <span class="stchip st-risk">At risk ▾</span><span class="setby" style="font-weight:400">set by you · Dec 7</span></div>
+      <div class="f">next due Dec 9 · waiting on Dev for 5 days · last meeting 2 days ago · Cutover: in 4 days</div></div>
+      <div class="c"><b>3</b><small>you owe</small></div><div class="c"><b class="warn">2</b><small>overdue</small></div><div class="c"><b>2</b><small>waiting</small></div><span class="link">Open</span></div>
+     <div class="prow"><div style="flex:1"><div class="nm">Harbor Freight Co. <span class="stchip st-ok">On track ▾</span><span class="setby" style="font-weight:400">set by you · Dec 4</span></div>
+      <div class="f">due today · waiting on Priya for 9 days · last meeting yesterday · UAT start: in 6 days</div></div>
+      <div class="c"><b>2</b><small>you owe</small></div><div class="c"><b>1</b><small>waiting</small></div><span class="link">Open</span></div>
+     <div class="prow"><div style="flex:1"><div class="nm">Internal tooling <span class="stchip st-none">Set status ▾</span></div>
+      <div class="f">next due Dec 14 · 1 older than 7 days · last meeting 6 days ago</div></div>
+      <div class="c"><b>1</b><small>you owe</small></div><span class="link">Open</span></div>
+     <div class="prow"><div style="flex:1"><div class="nm">Atlas rollout <span class="stchip st-stall">Stalled ▾</span><span class="setby" style="font-weight:400">set by you · Nov 28</span></div>
+      <div class="f">waiting on Marco for 12 days · last meeting 3 weeks ago</div></div>
+      <div class="c"><b>1</b><small>waiting</small></div><span class="link">Open</span></div>
+    </div>
+   </div>
+  </div>
+ </div>
+</div>
+
+<!-- I Owe: commitments from calls, emails and typed in -->
+<div class="shot" id="commitments">
+ <div class="window" style="width:1180px;height:720px">
+  <div class="titlebar"><div class="lights"><i></i><i></i><i></i></div>TeamsWatcher</div>
+  <div class="split">
+   <div class="sidebar" data-sel="owe"></div>
+   <div class="detail">
+    <div style="display:flex;align-items:center;gap:10px;padding:16px;border-bottom:1px solid var(--line)">
+     <div><h1 style="font-size:21px;margin:0">I Owe</h1><div class="muted">What you owe, from calls and typed in</div></div>
+     <span style="margin-left:auto" class="pop">All Projects</span><span class="pop">Group by: Due date</span>
+     <div class="seg"><span class="on">Open</span><span>All</span></div><span class="btn">+ Add</span>
+    </div>
+    <div class="clist">
+     <div class="cgh" style="color:var(--red)">Overdue</div>
+     <div class="crow"><span class="cb"></span><div style="flex:1">Share the training slides with the warehouse leads
+      <div class="meta"><span>👤 Alex</span><span>▣ Northwind</span><span class="red">▦ 2026-12-07</span><span class="link">at 18:31</span><span class="link">〰 Go-live readiness · Tue Dec 1</span></div></div></div>
+     <div class="crow"><span class="cb"></span><div style="flex:1">Send the invoice template to finance
+      <div class="looks"><span class="q">?</span><div style="flex:1">Looks done? “I've attached the invoice template for next month.”<div class="link" style="font-size:10.5px">Email: Re: December invoicing, 2026-12-07</div></div><span class="btn" style="font-size:11px">Mark done</span><span class="btn" style="font-size:11px">No</span></div>
+      <div class="meta"><span>👤 Alex</span><span>▣ Harbor Freight Co.</span><span class="red">▦ 2026-12-04</span><span class="link">✉ Email: December invoicing · Dec 2</span></div></div></div>
+     <div class="cgh">Today</div>
+     <div class="crow"><span class="cb"></span><div style="flex:1">Confirm the UAT test accounts with IT
+      <div class="meta"><span>👤 Alex</span><span>▣ Harbor Freight Co.</span><span>▦ 2026-12-08</span><span>⌨ Typed in · Dec 7</span></div></div></div>
+     <div class="cgh">This week</div>
+     <div class="crow"><span class="cb"></span><div style="flex:1">Run the cutover dry run with the full data file
+      <div class="blocked">🔒 Waiting for: Fix the slow aging report (Dev)</div>
+      <div class="meta"><span>👤 Alex</span><span>▣ Northwind</span><span>▦ 2026-12-11</span><span class="link">〰 Vendor sync · Cutover plan · Thu Dec 3</span></div></div></div>
+     <div class="crow"><span class="cb"></span><div style="flex:1">Book the second training room for Thursday
+      <div class="meta"><span>👤 Alex</span><span>▣ Northwind</span><span>▦ 2026-12-10</span><span class="link">at 22:05</span><span class="link">〰 Go-live readiness · Tue Dec 1</span></div></div></div>
+     <div class="cgh">No date</div>
+     <div class="crow"><span class="cb"></span><div style="flex:1">Write up the label format options
+      <div class="meta"><span class="link">No owner yet · Mine</span><span>▣ Internal tooling</span><span class="link">〰 Architecture review · Fri Nov 27</span></div></div></div>
     </div>
    </div>
   </div>
@@ -458,8 +560,8 @@ for (const el of document.querySelectorAll('.sidebar[data-sel]')) {
   const sel = el.dataset.sel, live = el.dataset.live;
   let h = '<div class="search">⌕ Search meetings</div><div class="pbar">▢ All meetings ⌄<span style="margin-left:auto">⊜</span></div><div class="nav">';
   if (live) h += '<div class="row sel" style="background:rgba(229,72,77,.12);color:var(--red)"><span class="ic" style="color:var(--red)">◉</span><span class="t">Live now · '+live+'</span><span class="mono">18:42</span></div>';
-  const nav = [['☀','Today','today'],['✧','Ask All Meetings','ask'],['☑','Action Items','actions','<span class="count">6</span>'],
-               ['▭','To Review','review','<span class="badge">3</span>'],null,['✓','Decisions'],['👥','People'],['#','Topics'],['▦','Weekly Digest'],['▣','Project Status','project']];
+  const nav = [['⌂','Home','home'],['☀','Today','today'],['✧','Ask All Meetings','ask'],['☑','I Owe','owe','<span class="count">7</span>'],
+               ['⧗','Waiting On','waiting','<span class="count">4</span>'],['▭','To Review','review','<span class="badge">3</span>'],null,['✓','Decisions'],['👥','People'],['#','Topics'],['▦','Weekly Digest'],['▣','Project Status','project']];
   for (const n of nav) {
     if (!n) { h += '<div style="height:8px"></div>'; continue; }
     h += '<div class="row'+(n[2]===sel?' sel':'')+'"><span class="ic">'+n[0]+'</span><span class="t">'+n[1]+'</span>'+(n[3]||'')+'</div>';

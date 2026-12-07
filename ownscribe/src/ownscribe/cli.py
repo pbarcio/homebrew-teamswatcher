@@ -455,12 +455,13 @@ def draft_cmd(ctx: click.Context, text_file: str, mode: str, note: str, as_json:
 @click.option("--project", required=True, help="The project to write about.")
 @click.option("--days", default=7, show_default=True, help="Meetings from the last this many days.")
 @click.option("--json", "as_json", is_flag=True, help="Print JSON lines (status, token, answer, sources) for apps.")
+@click.option("--status", default=None, help="The status to state (default: the one set in TeamsWatcher).")
 @click.pass_context
-def update_cmd(ctx: click.Context, project: str, days: int, as_json: bool) -> None:
-    """Draft a weekly status email for a project from its recent meetings."""
+def update_cmd(ctx: click.Context, project: str, days: int, as_json: bool, status: str | None) -> None:
+    """Draft a weekly status email for a project from its recent meetings, plan and commitments."""
     from ownscribe.project_update import draft_update
 
-    ctx.exit(draft_update(ctx.obj["config"], project, days=days, as_json=as_json))
+    ctx.exit(draft_update(ctx.obj["config"], project, days=days, as_json=as_json, status=status))
 
 
 @cli.command("vocabulary")
@@ -514,6 +515,25 @@ def _index(config):
     from ownscribe.meetings_index import build_index
 
     return build_index(config.output.resolved_dir, config.speakers.me_label, config.speakers.them_label)
+
+
+@cli.command("export-markdown")
+@click.argument("dest", type=click.Path(file_okay=False))
+@click.option("--project", default=None, help="Only this project (default: every project, plus Index.md).")
+@click.option("--json", "as_json", is_flag=True, help="Print the written files as JSON (for apps).")
+@click.pass_context
+def export_markdown_cmd(ctx: click.Context, dest: str, project: str | None, as_json: bool) -> None:
+    """Write a Markdown file per project: commitments, milestones, risks, decisions, meetings, links."""
+    from ownscribe.export_markdown import export_markdown
+
+    config = ctx.obj["config"]
+    written = export_markdown(config.output.resolved_dir, Path(dest).expanduser(), config.speakers.me_label,
+                              config.speakers.them_label, only=project)
+    if as_json:
+        click.echo(json.dumps([str(p) for p in written]))
+        return
+    for path in written:
+        click.echo(str(path))
 
 
 @cli.command("index")
@@ -1039,6 +1059,204 @@ def actions_done(folder: str, item_id: str, undo: bool) -> None:
     if not set_done(Path(folder), item_id, not undo):
         click.echo(f"Error: no action item {item_id} in {folder}", err=True)
         raise SystemExit(1)
+
+
+@cli.group()
+def commitments() -> None:
+    """What you owe and what others owe you, from meetings and typed in, across projects."""
+
+
+@commitments.command("list")
+@click.option("--open", "open_only", is_flag=True, help="Only items not yet done.")
+@click.option("--mine", "which", flag_value="mine", help="Only what you owe.")
+@click.option("--waiting", "which", flag_value="theirs", help="Only what others owe you.")
+@click.option("--project", default=None, help="Only this project (\"\" for none).")
+@click.option("--json", "as_json", is_flag=True, help="Print JSON.")
+@click.pass_context
+def commitments_list(ctx: click.Context, open_only: bool, which: str | None, project: str | None,
+                     as_json: bool) -> None:
+    """Every commitment, with where it came from."""
+    import json
+
+    from ownscribe.commitments import NOBODY, all_commitments
+
+    config = ctx.obj["config"]
+    rows = all_commitments(config.output.resolved_dir, config.speakers.me_label, open_only=open_only)
+    if which == "mine":
+        rows = [r for r in rows if r["direction"] in ("mine", NOBODY)]
+    elif which:
+        rows = [r for r in rows if r["direction"] == which]
+    if project is not None:
+        rows = [r for r in rows if (r["project"] or "").lower() == project.strip().lower()]
+    if as_json:
+        click.echo(json.dumps(rows, ensure_ascii=False))
+        return
+    if not rows:
+        click.echo("No commitments.")
+        return
+    for row in rows:
+        box = "[x]" if row["done"] else "[ ]"
+        source = "typed" if row["source"] == "typed" else f"{row['meeting']}, {(row['started'] or '')[:10]}"
+        extra = ", ".join(x for x in (row.get("owner"), row.get("due_date") or row.get("due"), row["project"]) if x)
+        click.echo(f"{box} {row['text']}" + (f" ({extra})" if extra else "") + f"  · {source}")
+
+
+@commitments.command("add")
+@click.argument("text")
+@click.option("--owner", default=None, help="Who owes it (default: you).")
+@click.option("--project", default=None, help="Project name.")
+@click.option("--due", "due_date", default=None, help="Due date, YYYY-MM-DD.")
+@click.pass_context
+def commitments_add(ctx: click.Context, text: str, owner: str | None, project: str | None,
+                    due_date: str | None) -> None:
+    """Type in a commitment that didn't come from a meeting."""
+    import re
+
+    from ownscribe.commitments import add
+
+    if due_date and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", due_date):
+        click.echo("Error: --due must be YYYY-MM-DD", err=True)
+        raise SystemExit(1)
+    config = ctx.obj["config"]
+    item = add(config.output.resolved_dir, text, owner=owner or config.speakers.me_label, project=project,
+               due_date=due_date)
+    click.echo(item.id)
+
+
+@commitments.command("set")
+@click.argument("folder", type=click.Path(exists=True, file_okay=False))
+@click.argument("item_id")
+@click.option("--owner", default=None)
+@click.option("--project", default=None)
+@click.option("--due", "due_date", default=None, help="YYYY-MM-DD, or \"\" to clear.")
+@click.option("--done/--not-done", default=None)
+@click.option("--dismiss", is_flag=True, help="Not a commitment: hide it everywhere.")
+def commitments_set(folder: str, item_id: str, owner, project, due_date, done, dismiss) -> None:
+    """Change one commitment (FOLDER and ID are in list --json)."""
+    from pathlib import Path
+
+    from ownscribe.commitments import update
+
+    fields = {k: (v or None) for k, v in (("owner", owner), ("project", project), ("due_date", due_date))
+              if v is not None}
+    if done is not None:
+        fields["done"] = done
+    if dismiss:
+        fields["dismissed"] = True
+    if not fields:
+        click.echo("Nothing to change.", err=True)
+        raise SystemExit(1)
+    if not update(Path(folder), item_id, **fields):
+        click.echo(f"Error: no item {item_id} in {folder}", err=True)
+        raise SystemExit(1)
+
+
+@commitments.command("suggest")
+@click.option("--days", type=int, default=45, help="Look at meetings and emails from the last N days.")
+@click.option("--json", "as_json", is_flag=True)
+@click.pass_context
+def commitments_suggest(ctx: click.Context, days: int, as_json: bool) -> None:
+    """Open items that a later meeting or email seems to settle. Changes nothing."""
+    import json
+
+    from ownscribe.commitments import suggest
+
+    config = ctx.obj["config"]
+    rows = suggest(config.output.resolved_dir, config.speakers.me_label, days=days)
+    if as_json:
+        click.echo(json.dumps(rows, ensure_ascii=False))
+        return
+    for row in rows:
+        source = f"{row['source_title']}, {row['source_date'][:10]}"
+        click.echo(f"Looks done? {row['text']}\n  “{row['evidence']}” ({source})")
+    if not rows:
+        click.echo("No suggestions.")
+
+
+@commitments.command("reject")
+@click.argument("folder")
+@click.argument("item_id")
+@click.argument("source")
+@click.pass_context
+def commitments_reject(ctx: click.Context, folder: str, item_id: str, source: str) -> None:
+    """Say "not done" to a suggestion, so it isn't shown again for that evidence."""
+    from ownscribe.commitments import reject
+
+    reject(ctx.obj["config"].output.resolved_dir, folder, item_id, source)
+
+
+@cli.group()
+def email() -> None:
+    """Emails as a source of commitments (drag them into TeamsWatcher, or import .eml files)."""
+
+
+@email.command("import")
+@click.argument("files", nargs=-1, required=True, type=click.Path(exists=True, dir_okay=False))
+@click.option("--project", default=None, help="File them under this project.")
+@click.option("--meeting", default=None, type=click.Path(exists=True, file_okay=False),
+              help="A meeting folder they belong to.")
+@click.option("--extract/--no-extract", default=True, help="Find commitments with the local model.")
+@click.option("--json", "as_json", is_flag=True, help="One JSON line per file.")
+@click.pass_context
+def email_import(ctx: click.Context, files: tuple[str, ...], project: str | None, meeting: str | None,
+                 extract: bool, as_json: bool) -> None:
+    """Copy .eml files in. The same email twice is skipped; a copy under a new id is reported."""
+    import json
+    from pathlib import Path
+
+    from ownscribe.emails import import_email
+
+    config = ctx.obj["config"]
+    summarizer = None
+    if extract and config.summarization.enabled:
+        from ownscribe.pipeline import create_summarizer
+
+        summarizer = create_summarizer(config)
+        if not summarizer.is_available():
+            summarizer.close()
+            summarizer = None
+            click.echo("The summary model isn't available: emails are filed without commitments.", err=True)
+    try:
+        for path in files:
+            if not path.lower().endswith(".eml"):
+                result = {"status": "unsupported", "file": path, "subject": Path(path).name}
+            else:
+                try:
+                    result = import_email(config.output.resolved_dir, Path(path), project=project, meeting=meeting,
+                                          summarizer=summarizer, me=config.speakers.me_label)
+                except Exception as exc:  # one bad file shouldn't stop the rest
+                    result = {"status": "failed", "error": str(exc), "subject": Path(path).name}
+                result["file"] = path
+            if as_json:
+                click.echo(json.dumps(result, ensure_ascii=False), nl=True)
+            else:
+                notes = {"added": f"added ({result.get('items', 0)} commitments)",
+                         "duplicate": "already in (same email)",
+                         "copy": "looks like a copy of one already in", "unsupported": "not an .eml file",
+                         "failed": "failed: " + result.get("error", "")}
+                click.echo(f"{result.get('subject')}: {notes.get(result['status'], result['status'])}")
+    finally:
+        if summarizer is not None:
+            summarizer.close()
+
+
+@email.command("list")
+@click.option("--project", default=None)
+@click.pass_context
+def email_list(ctx: click.Context, project: str | None) -> None:
+    """Imported emails as JSON, newest first."""
+    import json
+
+    from ownscribe.actions import read_actions
+    from ownscribe.emails import all_emails
+
+    rows = []
+    for folder, info in all_emails(ctx.obj["config"].output.resolved_dir):
+        if project is not None and (info.get("project") or "") != project:
+            continue
+        items = [i for i in read_actions(folder) if not i.dismissed]
+        rows.append({**info, "folder": str(folder), "items": len(items), "open": sum(not i.done for i in items)})
+    click.echo(json.dumps(rows, ensure_ascii=False))
 
 
 @cli.command("mcp")

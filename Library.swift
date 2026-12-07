@@ -58,7 +58,124 @@ struct ActionEntry: Identifiable, Hashable {
     let meetingID: String
     let meetingTitle: String
     let started: Date
+    /// Set by hand on the item; nil means "the meeting's project".
+    var project: String? = nil
+    /// "meeting", "email", or "typed" for items added with quick add.
+    var source = "meeting"
+    /// For an email's items: who sent it.
+    var sender: String? = nil
+    /// "<folder name>|<id>" of an item this one waits for. Set by you.
+    var blockedBy: String? = nil
+
+    /// The key other items use to point at this one.
+    var key: String { LibraryModel.suggestionKey(folder: meetingID, id: id) }
+    var isTyped: Bool { source == "typed" }
+    var isEmail: Bool { source == "email" }
+    var isMeeting: Bool { source == "meeting" }
 }
+
+/// An email dragged in (`.emails/<folder>/email.json` in the notes folder).
+struct EmailItem: Identifiable, Hashable {
+    let folder: URL
+    var id: String { folder.path }
+    let subject: String
+    let from: String
+    let fromAddress: String
+    let to: [String]
+    let sent: Date?
+    var project: String
+    let preview: String
+    var message: URL { folder.appendingPathComponent("message.eml") }
+}
+
+enum EmailsFile {
+    static func folder(_ root: URL) -> URL { root.appendingPathComponent(".emails", isDirectory: true) }
+
+    static func info(_ folder: URL) -> [String: Any]? {
+        guard let data = try? Data(contentsOf: folder.appendingPathComponent("email.json")) else { return nil }
+        return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+    }
+
+    static func parseSent(_ value: String?) -> Date? {
+        guard let value else { return nil }
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        for format in ["yyyy-MM-dd'T'HH:mmXXXXX", "yyyy-MM-dd'T'HH:mm", "yyyy-MM-dd"] {
+            f.dateFormat = format
+            if let date = f.date(from: value) { return date }
+        }
+        return nil
+    }
+
+    /// Every imported email, newest first.
+    static func scan(_ root: URL) -> [EmailItem] {
+        let folders = (try? FileManager.default.contentsOfDirectory(at: folder(root), includingPropertiesForKeys: nil,
+                                                                     options: [.skipsHiddenFiles])) ?? []
+        return folders.compactMap { url -> EmailItem? in
+            guard let info = info(url) else { return nil }
+            return EmailItem(folder: url, subject: info["subject"] as? String ?? "(no subject)",
+                             from: info["from"] as? String ?? "", fromAddress: info["from_address"] as? String ?? "",
+                             to: info["to"] as? [String] ?? [],
+                             sent: parseSent(info["sent"] as? String) ?? parseSent(info["imported"] as? String),
+                             project: info["project"] as? String ?? "", preview: info["preview"] as? String ?? "")
+        }
+        .sorted { ($0.sent ?? .distantPast) > ($1.sent ?? .distantPast) }
+    }
+
+    /// Files an email under another project ("" = none).
+    static func setProject(_ email: EmailItem, _ project: String) -> Bool {
+        guard var info = info(email.folder) else { return false }
+        info["project"] = project.isEmpty ? NSNull() : project
+        guard let data = try? JSONSerialization.data(withJSONObject: info, options: [.prettyPrinted, .sortedKeys])
+        else { return false }
+        return (try? data.write(to: email.folder.appendingPathComponent("email.json"))) != nil
+    }
+}
+
+/// Commitments typed in by hand, kept like a meeting's actions.json in a hidden folder of the
+/// notes folder (`.commitments/actions.json`), so ownscribe reads them too.
+enum TypedCommitments {
+    static let folderName = ".commitments"
+    static func folder(_ root: URL) -> URL { root.appendingPathComponent(folderName, isDirectory: true) }
+
+    /// Adds one item and returns its id (nil if it couldn't be saved).
+    @discardableResult
+    static func add(root: URL, text: String, owner: String?, project: String?, dueDate: String?) -> String? {
+        let dir = Self.folder(root)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = ActionsFile.url(dir)
+        var object: [String: Any] = ["version": 1, "items": []]
+        if let data = try? Data(contentsOf: url),
+           let existing = try? JSONSerialization.jsonObject(with: data) as? [String: Any] { object = existing }
+        var items = object["items"] as? [[String: Any]] ?? []
+        let id = String(UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased().prefix(8))
+        var item: [String: Any] = ["id": id, "text": text, "done": false, "dismissed": false,
+                                   "created": DigestModel.dayString(Date())]
+        if let owner, !owner.isEmpty { item["owner"] = owner }
+        if let project, !project.isEmpty { item["project"] = project }
+        if let dueDate { item["due_date"] = dueDate }
+        items.append(item)
+        object["items"] = items
+        guard let out = try? JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys]),
+              (try? out.write(to: url)) != nil else { return nil }
+        return id
+    }
+}
+
+/// "Looks done?": a later meeting or email seems to settle an open item (from `ownscribe
+/// commitments suggest`). Only ever shown as a question.
+struct Suggestion: Hashable {
+    let folder: String
+    let itemID: String
+    let evidence: String
+    let sourceKind: String
+    let sourceRef: String
+    let sourceTitle: String
+    let sourceDate: String
+}
+
+/// Who an item is owed by, from its owner: you, someone else, or nobody yet.
+enum Owed { case mine, theirs, nobody }
 
 /// A topic of the meeting and where it starts (chapters.json).
 struct ChapterItem: Identifiable, Hashable {
@@ -329,7 +446,10 @@ final class LibraryModel: ObservableObject {
         var id: String { rawValue }
     }
 
+    /// I Owe (the old Action Items page's ID, so links to it still work) and Waiting On.
     static let actionsID = "__actions__"
+    static let waitingID = "__waiting__"
+    static let homeID = "__home__"
     static let liveID = "__live__"
     static let decisionsID = "__decisions__"
     static let peopleID = "__people__"
@@ -345,6 +465,15 @@ final class LibraryModel: ObservableObject {
     @Published var searchText = "" { didSet { if !searchText.isEmpty { buildIndexIfNeeded() } } }
     @Published var tab: Tab = .summary
     @Published var actions: [ActionEntry] = []
+    /// Emails dragged in, newest first.
+    @Published var emails: [EmailItem] = []
+    /// "Looks done?" suggestions, by "<folder name>|<item id>".
+    @Published var suggestions: [String: Suggestion] = [:]
+    /// Posts a notification (set by the app).
+    var notify: ((String, String) -> Void)?
+    /// Emails dropped on the window, waiting for a project to be chosen.
+    @Published var pendingEmails: [URL] = []
+    var pendingEmailProject = ""
     @Published var showDoneActions = false
     @Published var indexReady = false
     /// Where the transcript should scroll to (seconds), set by clicking an action item's time.
@@ -402,15 +531,18 @@ final class LibraryModel: ObservableObject {
         let root = URL(fileURLWithPath: rootPath)
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let found = Self.scan(root)
-            let actions = Self.loadActions(found)
+            let actions = Self.loadActions(found, root: root)
+            let emails = EmailsFile.scan(root)
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.meetings = found
                 self.actions = actions
+                self.emails = emails
+                self.refreshSuggestions()
                 self.index = [:]
                 self.indexReady = false
                 if !self.searchText.isEmpty { self.buildIndexIfNeeded() }
-                if self.selection == nil { self.selection = found.first?.id }
+                if self.selection == nil { self.selection = Self.homeID }
                 self.insights.refresh(self.ownscribePath)
                 done?()
             }
@@ -460,22 +592,44 @@ final class LibraryModel: ObservableObject {
             }
             items.append(MeetingItem(id: folder.path, folder: folder, title: title ?? "Recording", started: date,
                                      hasSummary: summary != nil, hasSpeakers: hasSpeakers,
-                                     openActions: actions.filter { !($0["done"] as? Bool ?? false) }.count,
+                                     openActions: actions.filter { !($0["done"] as? Bool ?? false) && !($0["dismissed"] as? Bool ?? false) }.count,
                                      unnamed: unnamed, kind: kind, dismissed: dismissed))
         }
         return items.sorted { $0.started > $1.started }
     }
 
-    static func loadActions(_ meetings: [MeetingItem]) -> [ActionEntry] {
-        meetings.flatMap { meeting in
-            ActionsFile.read(meeting.folder).compactMap { raw -> ActionEntry? in
-                guard let text = raw["text"] as? String, let id = raw["id"] as? String else { return nil }
+    static func loadActions(_ meetings: [MeetingItem], root: URL) -> [ActionEntry] {
+        func entries(_ folder: URL, meetingID: String, title: String, started: Date, source: String) -> [ActionEntry] {
+            ActionsFile.read(folder).compactMap { raw -> ActionEntry? in
+                guard let text = raw["text"] as? String, let id = raw["id"] as? String,
+                      !(raw["dismissed"] as? Bool ?? false) else { return nil }
+                let created = (raw["created"] as? String).flatMap { DigestModel.parseDay($0) }
                 return ActionEntry(id: id, text: text, owner: raw["owner"] as? String, due: raw["due"] as? String,
                                    dueDate: raw["due_date"] as? String, at: (raw["at"] as? NSNumber)?.doubleValue,
-                                   done: raw["done"] as? Bool ?? false, meetingID: meeting.id,
-                                   meetingTitle: meeting.title, started: meeting.started)
+                                   done: raw["done"] as? Bool ?? false, meetingID: meetingID,
+                                   meetingTitle: title, started: created ?? started,
+                                   project: raw["project"] as? String, source: source,
+                                   blockedBy: (raw["blocked_by"] as? String).flatMap { $0.isEmpty ? nil : $0 })
             }
         }
+        let fromMeetings = meetings.flatMap { meeting in
+            entries(meeting.folder, meetingID: meeting.id, title: meeting.title, started: meeting.started,
+                    source: "meeting")
+        }
+        let typedFolder = TypedCommitments.folder(root)
+        let typed = entries(typedFolder, meetingID: typedFolder.path, title: "Added by you", started: Date(),
+                            source: "typed")
+            .sorted { $0.started > $1.started }
+        let fromEmails = EmailsFile.scan(root).flatMap { email -> [ActionEntry] in
+            entries(email.folder, meetingID: email.id, title: email.subject, started: email.sent ?? Date(),
+                    source: "email").map { found -> ActionEntry in
+                var item = found
+                if item.project == nil, !email.project.isEmpty { item.project = email.project }
+                item.sender = email.from
+                return item
+            }
+        }
+        return typed + fromMeetings + fromEmails
     }
 
     private func buildIndexIfNeeded() {
@@ -749,6 +903,244 @@ final class LibraryModel: ObservableObject {
         if let i = actions.firstIndex(where: { $0.id == entry.id && $0.meetingID == entry.meetingID }) {
             actions[i].owner = owner
         }
+    }
+
+    // MARK: Commitments
+
+    /// The name to put on things you owe: your name from Settings › Recording (or your Mac account's).
+    var myName: String { Self.myName }
+    static var myName: String {
+        let me = MyName.value.trimmingCharacters(in: .whitespaces)
+        if !me.isEmpty { return me }
+        return NSFullUserName().split(separator: " ").first.map(String.init) ?? "Me"
+    }
+
+    /// Yours (MyName.owns, or "you"), someone else's, or nobody's yet.
+    func owed(_ entry: ActionEntry) -> Owed {
+        let owner = (entry.owner ?? "").trimmingCharacters(in: .whitespaces)
+        if owner.isEmpty { return .nobody }
+        if MyName.owns(owner) || owner.lowercased() == "you" || owner == Self.myName { return .mine }
+        return .theirs
+    }
+
+    /// The item's project: set on it by hand, else its meeting's ("" = none).
+    func projectOf(_ entry: ActionEntry) -> String {
+        if let project = entry.project { return project }
+        return entry.isTyped ? "" : (self.entry(entry.meetingID)?.project ?? "")
+    }
+
+    /// What you owe (including items nobody has been given yet), and what others owe you.
+    var iOwe: [ActionEntry] { actions.filter { owed($0) != .theirs } }
+    var waitingOn: [ActionEntry] { actions.filter { owed($0) == .theirs } }
+    var openIOweCount: Int { iOwe.filter { !$0.done }.count }
+    var openWaitingCount: Int { waitingOn.filter { !$0.done }.count }
+
+    /// Moves an item to a project ("" = no project) for this item only.
+    func setItemProject(_ entry: ActionEntry, _ project: String) {
+        guard ActionsFile.setField(folder(entry.meetingID), id: entry.id, "project", project) else { return }
+        if let i = actions.firstIndex(where: { $0.id == entry.id && $0.meetingID == entry.meetingID }) {
+            actions[i].project = project
+        }
+    }
+
+    /// "Blocked by": this item waits for another one (nil clears it).
+    func setBlockedBy(_ entry: ActionEntry, _ other: ActionEntry?) {
+        let value = other?.key ?? ""
+        guard ActionsFile.setField(folder(entry.meetingID), id: entry.id, "blocked_by", value) else { return }
+        if let i = actions.firstIndex(where: { $0.id == entry.id && $0.meetingID == entry.meetingID }) {
+            actions[i].blockedBy = other?.key
+        }
+    }
+
+    /// The item this one waits for, if it's still on the list.
+    func blocker(of entry: ActionEntry) -> ActionEntry? {
+        guard let key = entry.blockedBy else { return nil }
+        return actions.first { $0.key == key }
+    }
+
+    /// "Not a commitment": hidden everywhere, and kept hidden when the meeting's list is written again.
+    func dismissItem(_ entry: ActionEntry) {
+        guard ActionsFile.setField(folder(entry.meetingID), id: entry.id, "dismissed", true) else { return }
+        actions.removeAll { $0.id == entry.id && $0.meetingID == entry.meetingID }
+        if let m = meetings.firstIndex(where: { $0.id == entry.meetingID }) {
+            meetings[m].openActions = actions.filter { $0.meetingID == entry.meetingID && !$0.done }.count
+        }
+    }
+
+    // MARK: Closing the loop
+
+    static func suggestionKey(folder: String, id: String) -> String {
+        URL(fileURLWithPath: folder).lastPathComponent + "|" + id
+    }
+
+    func suggestion(for entry: ActionEntry) -> Suggestion? {
+        entry.done ? nil : suggestions[Self.suggestionKey(folder: entry.meetingID, id: entry.id)]
+    }
+
+    /// Asks ownscribe which open items a later meeting or email seems to settle. Changes nothing.
+    func refreshSuggestions() {
+        OwnscribeJSON.run(ownscribePath, ["commitments", "suggest", "--json"]) { [weak self] data in
+            guard let self, let data,
+                  let rows = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return }
+            var found: [String: Suggestion] = [:]
+            for row in rows {
+                guard let folder = row["folder"] as? String, let id = row["id"] as? String else { continue }
+                found[Self.suggestionKey(folder: folder, id: id)] = Suggestion(
+                    folder: folder, itemID: id, evidence: row["evidence"] as? String ?? "",
+                    sourceKind: row["source_kind"] as? String ?? "", sourceRef: row["source_ref"] as? String ?? "",
+                    sourceTitle: row["source_title"] as? String ?? "", sourceDate: row["source_date"] as? String ?? "")
+            }
+            // A notification for each suggestion not seen before ("Priya's email may settle …").
+            let seenKey = "suggestionsSeen"
+            var seen = Set(UserDefaults.standard.stringArray(forKey: seenKey) ?? [])
+            for (key, suggestion) in found where !seen.contains(key + "|" + suggestion.sourceRef) {
+                seen.insert(key + "|" + suggestion.sourceRef)
+                if let entry = self.actions.first(where: { Self.suggestionKey(folder: $0.meetingID, id: $0.id) == key }) {
+                    let from = suggestion.sourceKind == "email" ? "An email (\(suggestion.sourceTitle))"
+                                                                : "“\(suggestion.sourceTitle)”"
+                    self.notify?("Looks done?", "\(from) may settle “\(entry.text)”. Open TeamsWatcher to mark it done.")
+                }
+            }
+            UserDefaults.standard.set(Array(seen.suffix(2000)), forKey: seenKey)
+            self.suggestions = found
+        }
+    }
+
+    /// "No, not done": hidden for this piece of evidence.
+    func rejectSuggestion(_ entry: ActionEntry) {
+        let key = Self.suggestionKey(folder: entry.meetingID, id: entry.id)
+        guard let suggestion = suggestions[key] else { return }
+        suggestions.removeValue(forKey: key)
+        OwnscribeJSON.run(ownscribePath, ["commitments", "reject", suggestion.folder, suggestion.itemID,
+                                          suggestion.sourceRef]) { _ in }
+    }
+
+    /// Opens the meeting or email a suggestion came from.
+    func openSuggestionSource(_ suggestion: Suggestion) {
+        if suggestion.sourceKind == "email" {
+            NSWorkspace.shared.open(URL(fileURLWithPath: suggestion.sourceRef).appendingPathComponent("message.eml"))
+        } else if let meeting = meetings.first(where: {
+            $0.folder.lastPathComponent == URL(fileURLWithPath: suggestion.sourceRef).lastPathComponent }) {
+            selection = meeting.id
+            tab = .summary
+        }
+    }
+
+    /// A short, friendly nudge for something someone owes you, to edit and send yourself.
+    func nudgeText(_ entry: ActionEntry) -> String {
+        let name = (entry.owner ?? "").split(separator: " ").first.map(String.init) ?? "there"
+        let day = DateFormatter.localizedString(from: entry.started, dateStyle: .medium, timeStyle: .none)
+        let source = entry.isEmail ? "your email on \(day)" : entry.isMeeting ? "our \(entry.meetingTitle) on \(day)"
+                                                                            : "\(day)"
+        var text = "Hi \(name),\n\nJust checking in on this one from \(source): \(entry.text)."
+        if let due = entry.dueDate ?? entry.due { text += " We'd said \(due)." }
+        text += " Is anything holding it up, or anything you need from me?\n\nThanks"
+        return text
+    }
+
+    func draftNudge(_ entry: ActionEntry) {
+        let alert = NSAlert()
+        alert.messageText = "Nudge \(entry.owner ?? "them")"
+        alert.informativeText = "Edit it, then copy it into Outlook or Teams. TeamsWatcher doesn't send anything."
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 420, height: 160))
+        let view = NSTextView(frame: scroll.bounds)
+        view.string = nudgeText(entry)
+        view.font = NSFont.systemFont(ofSize: 13)
+        view.isRichText = false
+        view.autoresizingMask = [.width]
+        scroll.documentView = view
+        scroll.hasVerticalScroller = true
+        alert.accessoryView = scroll
+        alert.addButton(withTitle: "Copy")
+        alert.addButton(withTitle: "Cancel")
+        NSApp.activate()
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(view.string, forType: .string)
+    }
+
+    /// Opens where an item came from: the moment in the call, the email, or nothing for typed items.
+    func openSource(_ entry: ActionEntry) {
+        if entry.isEmail {
+            NSWorkspace.shared.open(URL(fileURLWithPath: entry.meetingID).appendingPathComponent("message.eml"))
+        } else if entry.isMeeting {
+            if let at = entry.at { show(meetingID: entry.meetingID, at: at) } else { selection = entry.meetingID; tab = .summary }
+        }
+    }
+
+    /// Where an item came from, in a few words.
+    func sourceLabel(_ entry: ActionEntry, format: DateFormatter) -> String {
+        let day = format.string(from: entry.started)
+        if entry.isTyped { return "Added by you · \(day)" }
+        if entry.isEmail { return "Email from \(entry.sender ?? "someone") · \(day)" }
+        return "\(entry.meetingTitle) · \(day)"
+    }
+
+    /// Emails dropped on the window or chosen: ask which project, then file them.
+    func fileEmails(_ urls: [URL], project: String = "") {
+        guard !urls.isEmpty else { return }
+        pendingEmailProject = project.isEmpty ? (projectFilter ?? "") : project
+        pendingEmails = urls
+    }
+
+    func chooseEmailsToFile(project: String = "") {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [UTType(filenameExtension: "eml") ?? .data]
+        panel.allowsMultipleSelection = true
+        panel.prompt = "Add"
+        panel.message = "Choose emails saved as .eml (drag them from Outlook or Mail to the desktop first)."
+        NSApp.activate()
+        guard panel.runModal() == .OK else { return }
+        fileEmails(panel.urls, project: project)
+    }
+
+    /// Runs `ownscribe email import` and says what happened, duplicates included.
+    func importEmails(_ urls: [URL], project: String, extract: Bool) {
+        pendingEmails = []
+        guard busyMessage == nil else {
+            lastError = "Wait for “\(busyMessage ?? "")” to finish, then try again."
+            return
+        }
+        busyMessage = extract ? "Reading \(urls.count) email\(urls.count == 1 ? "" : "s") for commitments…"
+                              : "Filing \(urls.count) email\(urls.count == 1 ? "" : "s")…"
+        var args = ["email", "import"] + urls.map(\.path) + ["--json"]
+        if !project.isEmpty { args += ["--project", project] }
+        if !extract { args.append("--no-extract") }
+        OwnscribeJSON.run(ownscribePath, args) { [weak self] data in
+            guard let self else { return }
+            self.busyMessage = nil
+            guard let data else {
+                self.lastError = "The emails couldn't be filed. Check that ownscribe is installed."
+                return
+            }
+            var counts: [String: Int] = [:]
+            var items = 0
+            for line in String(decoding: data, as: UTF8.self).split(separator: "\n") {
+                guard let object = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+                      let status = object["status"] as? String else { continue }
+                counts[status, default: 0] += 1
+                items += object["items"] as? Int ?? 0
+            }
+            var parts: [String] = []
+            if let n = counts["added"] { parts.append("\(n) added, with \(items) commitment\(items == 1 ? "" : "s")") }
+            if let n = counts["duplicate"] { parts.append("\(n) already in (the same email), skipped") }
+            if let n = counts["copy"] { parts.append("\(n) looked like a copy of one already in, skipped") }
+            if let n = counts["unsupported"] { parts.append("\(n) not an .eml file") }
+            if let n = counts["failed"] { parts.append("\(n) couldn't be read") }
+            let alert = NSAlert()
+            alert.messageText = "Emails filed"
+            alert.informativeText = parts.joined(separator: "\n") + "\n\nThe originals weren't moved."
+            alert.runModal()
+            self.reload()
+        }
+    }
+
+    /// Adds a typed commitment, then reloads the lists.
+    func addTyped(text: String, owner: String?, project: String?, dueDate: String?) {
+        let root = URL(fileURLWithPath: rootPath)
+        guard TypedCommitments.add(root: root, text: text, owner: owner, project: project, dueDate: dueDate) != nil
+        else { NSSound.beep(); return }
+        reload()
     }
 
     /// Everyone action items have been given to, most items first.
@@ -1106,20 +1498,35 @@ struct LibraryView: View {
                     .listRowBackground(RoundedRectangle(cornerRadius: 6).fill(Color.red.opacity(0.12)).padding(.horizontal, 8))
                 }
                 Section {
+                    Label("Home", systemImage: "house").tag(LibraryModel.homeID)
                     Label("Today", systemImage: "sun.max").tag(LibraryModel.todayID)
                     Label("Ask All Meetings", systemImage: "sparkle.magnifyingglass").tag(LibraryModel.askAllID)
                     Label {
                         HStack {
-                            Text("Action Items")
+                            Text("I Owe")
                             Spacer()
-                            if model.openActionCount > 0 {
-                                Text("\(model.openActionCount)").foregroundColor(.secondary).monospacedDigit()
+                            if model.openIOweCount > 0 {
+                                Text("\(model.openIOweCount)").foregroundColor(.secondary).monospacedDigit()
                             }
                         }
                     } icon: {
                         Image(systemName: "checklist")
                     }
                     .tag(LibraryModel.actionsID)
+                    .help("What you owe, from calls and typed in (⌃⌥T adds one)")
+                    Label {
+                        HStack {
+                            Text("Waiting On")
+                            Spacer()
+                            if model.openWaitingCount > 0 {
+                                Text("\(model.openWaitingCount)").foregroundColor(.secondary).monospacedDigit()
+                            }
+                        }
+                    } icon: {
+                        Image(systemName: "hourglass")
+                    }
+                    .tag(LibraryModel.waitingID)
+                    .help("What other people owe you")
                     Label {
                         HStack {
                             Text("To Review")
@@ -1216,8 +1623,12 @@ struct LibraryView: View {
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
+            } else if model.selection == LibraryModel.homeID {
+                HomeView(model: model, insights: model.insights)
             } else if model.selection == LibraryModel.actionsID {
-                ActionItemsView(model: model)
+                ActionItemsView(model: model, mode: .mine)
+            } else if model.selection == LibraryModel.waitingID {
+                ActionItemsView(model: model, mode: .theirs)
             } else if model.selection == LibraryModel.askAllID {
                 VStack(alignment: .leading, spacing: 0) {
                     Text("Ask All Meetings").font(.title2.bold()).padding(16)
@@ -1269,14 +1680,37 @@ struct LibraryView: View {
             }
         }
         .onAppear { model.releaseAudio = { [weak audio] in audio?.release() } }
-        .onDrop(of: [.fileURL], isTargeted: nil) { providers in
+        .onDrop(of: [.fileURL, .emailMessage], isTargeted: nil) { providers in
             let group = DispatchGroup()
             let lock = NSLock()
             var urls: [URL] = []
+            var emails: [URL] = []
             for provider in providers {
                 group.enter()
+                if !provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier),
+                   provider.hasItemConformingToTypeIdentifier(UTType.emailMessage.identifier) {
+                    // An email dragged straight from Mail or Outlook: keep a copy of the file it gives.
+                    _ = provider.loadFileRepresentation(forTypeIdentifier: UTType.emailMessage.identifier) { url, _ in
+                        if let url {
+                            let dir = FileManager.default.temporaryDirectory.appendingPathComponent("TeamsWatcherEmails")
+                            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                            let copy = dir.appendingPathComponent(UUID().uuidString + ".eml")
+                            if (try? FileManager.default.copyItem(at: url, to: copy)) != nil {
+                                lock.lock()
+                                emails.append(copy)
+                                lock.unlock()
+                            }
+                        }
+                        group.leave()
+                    }
+                    continue
+                }
                 _ = provider.loadObject(ofClass: URL.self) { url, _ in
-                    if let url, let type = UTType(filenameExtension: url.pathExtension),
+                    if let url, url.pathExtension.lowercased() == "eml" {
+                        lock.lock()
+                        emails.append(url)
+                        lock.unlock()
+                    } else if let url, let type = UTType(filenameExtension: url.pathExtension),
                        type.conforms(to: .audiovisualContent) {
                         lock.lock()
                         urls.append(url)
@@ -1285,8 +1719,15 @@ struct LibraryView: View {
                     group.leave()
                 }
             }
-            group.notify(queue: .main) { model.importFiles(urls) }
+            group.notify(queue: .main) {
+                if !urls.isEmpty { model.importFiles(urls) }
+                if !emails.isEmpty { model.fileEmails(emails) }
+            }
             return true
+        }
+        .sheet(isPresented: Binding(get: { !model.pendingEmails.isEmpty },
+                                    set: { if !$0 { model.pendingEmails = [] } })) {
+            EmailFilingSheet(model: model)
         }
         .frame(minWidth: 860, minHeight: 520)
     }
@@ -2401,19 +2842,47 @@ struct FollowUpView: View {
     }
 }
 
+/// I Owe and Waiting On: commitments from calls and typed in, across projects.
 struct ActionItemsView: View {
+    enum Mode { case mine, theirs }
+
     @ObservedObject var model: LibraryModel
-    @AppStorage("actionGrouping") private var grouping = "meeting"
+    let mode: Mode
+    @AppStorage("oweGrouping") private var oweGrouping = "project"
+    @AppStorage("waitingGrouping") private var waitingGrouping = "person"
+    /// "*" = every project, "" = no project.
+    @AppStorage("commitmentProject") private var projectChoice = "*"
+    @State private var adding = false
+
+    private var grouping: Binding<String> { mode == .mine ? $oweGrouping : $waitingGrouping }
+
+    private var entries: [ActionEntry] {
+        let all = mode == .mine ? model.iOwe : model.waitingOn
+        guard projectChoice != "*" else { return all }
+        return all.filter { model.projectOf($0) == projectChoice }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 12) {
-                Text("Action Items").font(.title2.bold())
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(mode == .mine ? "I Owe" : "Waiting On").font(.title2.bold())
+                    Text(mode == .mine ? "What you owe, from calls and typed in" : "What other people owe you")
+                        .font(.callout).foregroundColor(.secondary)
+                }
                 Spacer()
-                Picker("Group by", selection: $grouping) {
-                    Text("Meeting").tag("meeting")
+                Picker("Project", selection: $projectChoice) {
+                    Text("All Projects").tag("*")
+                    Divider()
+                    ForEach(model.knownProjects, id: \.self) { Text($0).tag($0) }
+                    Text("No Project").tag("")
+                }
+                .fixedSize()
+                Picker("Group by", selection: grouping) {
+                    Text("Project").tag("project")
                     Text("Person").tag("person")
                     Text("Due date").tag("due")
+                    Text("Source").tag("meeting")
                 }
                 .fixedSize()
                 Picker("", selection: $model.showDoneActions) {
@@ -2423,11 +2892,331 @@ struct ActionItemsView: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .fixedSize()
+                Button {
+                    adding = true
+                } label: {
+                    Label("Add", systemImage: "plus")
+                }
+                .help("Add a commitment by hand (⌃⌥T from any app)")
             }
             .padding(16)
             Divider()
-            ActionList(model: model, entries: model.actions, showMeeting: true, grouping: grouping)
+            ActionList(model: model, entries: entries, showMeeting: true, grouping: grouping.wrappedValue,
+                       emptyTitle: mode == .mine ? "Nothing you owe yet" : "Nobody owes you anything yet",
+                       emptyDetail: mode == .mine
+                           ? "Action items from your calls show up here once the local model lists them. "
+                               + "Press ⌃⌥T in any app to add one by hand."
+                           : "When someone on a call says they'll do something for you, it shows up here, "
+                               + "grouped by person.")
         }
+        .sheet(isPresented: $adding) {
+            QuickAddForm(projects: model.knownProjects, myName: model.myName,
+                         initialProject: projectChoice == "*" ? "" : projectChoice,
+                         waiting: mode == .theirs,
+                         save: { text, owner, project, due in
+                             model.addTyped(text: text, owner: owner, project: project, dueDate: due)
+                             adding = false
+                         },
+                         cancel: { adding = false })
+        }
+    }
+}
+
+/// The quick add form, in the window (Add) and in the ⌃⌥T panel.
+struct QuickAddForm: View {
+    let projects: [String]
+    let myName: String
+    var initialProject = ""
+    var waiting = false
+    /// text, owner, project ("" = none), due date (YYYY-MM-DD or nil)
+    let save: (String, String?, String, String?) -> Void
+    let cancel: () -> Void
+
+    @State private var text = ""
+    @State private var owner = ""
+    @State private var project = ""
+    @State private var due = "none"
+    @State private var pickedDate = Date()
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(waiting ? "Someone owes you" : "Add a commitment").font(.headline)
+            TextField(waiting ? "What they'll do for you" : "What you owe", text: $text)
+                .textFieldStyle(.roundedBorder)
+                .font(.title3)
+                .focused($focused)
+                .onSubmit(commit)
+            HStack(spacing: 12) {
+                TextField("Who owes it", text: $owner, prompt: Text(waiting ? "Their name" : "\(myName) (you)"))
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 170)
+                Picker("Project", selection: $project) {
+                    Text("No Project").tag("")
+                    ForEach(projects, id: \.self) { Text($0).tag($0) }
+                }
+                .fixedSize()
+                Picker("Due", selection: $due) {
+                    Text("No date").tag("none")
+                    Text("Today").tag("today")
+                    Text("Tomorrow").tag("tomorrow")
+                    Text("Next Monday").tag("monday")
+                    Text("In a week").tag("week")
+                    Text("Choose…").tag("pick")
+                }
+                .fixedSize()
+                if due == "pick" {
+                    DatePicker("", selection: $pickedDate, displayedComponents: .date).labelsHidden()
+                }
+            }
+            HStack {
+                Text("Dated items can go to Reminders from their right-click menu.")
+                    .font(.caption).foregroundColor(.secondary)
+                Spacer()
+                Button("Cancel", action: cancel).keyboardShortcut(.cancelAction)
+                Button("Add", action: commit)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(text.trimmingCharacters(in: .whitespaces).isEmpty
+                              || (waiting && owner.trimmingCharacters(in: .whitespaces).isEmpty))
+            }
+        }
+        .padding(18)
+        .frame(width: 560)
+        .onAppear {
+            project = projects.contains(initialProject) ? initialProject : ""
+            focused = true
+        }
+    }
+
+    private var dueDate: String? {
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: Date())
+        let date: Date?
+        switch due {
+        case "today": date = today
+        case "tomorrow": date = calendar.date(byAdding: .day, value: 1, to: today)
+        case "monday": date = calendar.nextDate(after: today, matching: DateComponents(weekday: 2), matchingPolicy: .nextTime)
+        case "week": date = calendar.date(byAdding: .day, value: 7, to: today)
+        case "pick": date = pickedDate
+        default: date = nil
+        }
+        return date.map { DigestModel.dayString($0) }
+    }
+
+    private func commit() {
+        let line = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let who = owner.trimmingCharacters(in: .whitespaces)
+        guard !line.isEmpty, !(waiting && who.isEmpty) else { NSSound.beep(); return }
+        save(line, who.isEmpty ? myName : who, project, dueDate)
+        text = ""
+        owner = ""
+        due = "none"
+    }
+}
+
+/// ⌃⌥T: a small floating panel to add a commitment from any app, then back to that app.
+final class QuickAddController: NSObject, NSWindowDelegate {
+    var rootPath = ""
+    var projects: () -> [String] = { [] }
+    var myName: () -> String = { "Me" }
+    /// Called after an item is saved (the window's lists reload).
+    var added: (() -> Void)?
+    private var panel: NSPanel?
+    private var previousApp: NSRunningApplication?
+
+    func toggle() {
+        if let panel, panel.isVisible { close(); return }
+        let front = NSWorkspace.shared.frontmostApplication
+        previousApp = front?.bundleIdentifier == Bundle.main.bundleIdentifier ? nil : front
+        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 560, height: 170),
+                            styleMask: [.titled, .closable, .utilityWindow],
+                            backing: .buffered, defer: false)
+        panel.title = "Add a Commitment"
+        panel.isFloatingPanel = true
+        panel.hidesOnDeactivate = false
+        panel.isReleasedWhenClosed = false
+        panel.sharingType = .none
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        panel.delegate = self
+        let root = URL(fileURLWithPath: rootPath)
+        panel.contentView = NSHostingView(rootView: QuickAddForm(
+            projects: projects(), myName: myName(),
+            save: { [weak self] text, owner, project, due in
+                if TypedCommitments.add(root: root, text: text, owner: owner, project: project, dueDate: due) == nil {
+                    NSSound.beep()
+                    return
+                }
+                NSSound(named: "Tink")?.play()
+                self?.added?()
+                self?.close()
+            },
+            cancel: { [weak self] in self?.close() }))
+        panel.setContentSize(panel.contentView?.fittingSize ?? NSSize(width: 560, height: 170))
+        if let screen = NSScreen.main {
+            let frame = screen.visibleFrame
+            let size = panel.frame.size
+            panel.setFrameOrigin(NSPoint(x: frame.midX - size.width / 2, y: frame.maxY - size.height - frame.height * 0.2))
+        }
+        self.panel = panel
+        NSApp.activate()
+        panel.makeKeyAndOrderFront(nil)
+    }
+
+    func close() {
+        panel?.close()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        panel = nil
+        if let app = previousApp {
+            previousApp = nil
+            app.activate()
+        }
+    }
+}
+
+/// "File 3 emails under: Northwind ▾", shown when emails are dropped on the window.
+struct EmailFilingSheet: View {
+    @ObservedObject var model: LibraryModel
+    @State private var project = ""
+    @State private var extract = true
+
+    var body: some View {
+        let count = model.pendingEmails.count
+        VStack(alignment: .leading, spacing: 14) {
+            Text("File \(count) email\(count == 1 ? "" : "s")").font(.headline)
+            Picker("Project", selection: $project) {
+                Text("No Project").tag("")
+                ForEach(model.knownProjects, id: \.self) { Text($0).tag($0) }
+            }
+            .fixedSize()
+            Toggle("Find commitments in them with the local model", isOn: $extract)
+            Text("A copy is kept; the originals aren't moved. The same email twice is skipped, and one that "
+                 + "looks like a copy of an email already in is reported, not added again.")
+                .font(.caption)
+                .foregroundColor(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Spacer()
+                Button("Cancel") { model.pendingEmails = [] }.keyboardShortcut(.cancelAction)
+                Button("File") { model.importEmails(model.pendingEmails, project: project, extract: extract) }
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(18)
+        .frame(width: 440)
+        .onAppear {
+            project = model.knownProjects.contains(model.pendingEmailProject) ? model.pendingEmailProject : ""
+        }
+    }
+}
+
+/// A project's emails (the Email tab), or every email with *project* nil.
+struct EmailsPage: View {
+    @ObservedObject var model: LibraryModel
+    let project: String?
+
+    private static let format: DateFormatter = {
+        let f = DateFormatter()
+        f.setLocalizedDateFormatFromTemplate("EEE MMM d")
+        return f
+    }()
+
+    private var emails: [EmailItem] {
+        guard let project else { return model.emails }
+        return model.emails.filter { $0.project == project }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text("Drag emails from Outlook or Mail onto this window, or add saved .eml files.")
+                    .font(.callout).foregroundColor(.secondary)
+                Spacer()
+                Button("Add Emails…") { model.chooseEmailsToFile(project: project ?? "") }
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 10)
+            Divider()
+            if emails.isEmpty {
+                EmptyState(symbol: "envelope", title: "No emails yet",
+                           detail: "Emails you file here become a source of commitments: what people promised you "
+                               + "goes to Waiting On, what you promised goes to I Owe.")
+            } else {
+                List(emails) { email in row(email) }
+            }
+        }
+    }
+
+    private func row(_ email: EmailItem) -> some View {
+        let items = model.actions.filter { $0.meetingID == email.id }
+        let open = items.filter { !$0.done }.count
+        return VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(email.subject).font(.body.weight(.medium)).lineLimit(1)
+                Spacer()
+                if let sent = email.sent {
+                    Text(Self.format.string(from: sent)).font(.caption.monospacedDigit()).foregroundColor(.secondary)
+                }
+            }
+            Text("From \(email.from)" + (email.to.isEmpty ? "" : " to \(email.to.prefix(3).joined(separator: ", "))"))
+                .font(.caption).foregroundColor(.secondary)
+            if !email.preview.isEmpty {
+                Text(email.preview).font(.callout).foregroundColor(.secondary).lineLimit(2)
+            }
+            if !items.isEmpty {
+                Text("\(items.count) commitment\(items.count == 1 ? "" : "s"), \(open) open")
+                    .font(.caption).foregroundColor(.orange)
+            }
+        }
+        .padding(.vertical, 3)
+        .contentShape(Rectangle())
+        .onTapGesture(count: 2) { NSWorkspace.shared.open(email.message) }
+        .contextMenu {
+            Button("Open in Mail") { NSWorkspace.shared.open(email.message) }
+            Menu("Move to Project") {
+                ForEach(model.knownProjects, id: \.self) { name in
+                    Button(name) { if EmailsFile.setProject(email, name) { model.reload() } }
+                }
+                Divider()
+                Button("No Project") { if EmailsFile.setProject(email, "") { model.reload() } }
+            }
+            Divider()
+            Button("Remove from TeamsWatcher") {
+                NSWorkspace.shared.recycle([email.folder]) { _, _ in DispatchQueue.main.async { model.reload() } }
+            }
+        }
+    }
+}
+
+/// "Looks done? “I've attached the invoice template” · email, Mar 3   [Mark done] [No]"
+struct LooksDoneRow: View {
+    @ObservedObject var model: LibraryModel
+    let entry: ActionEntry
+    let suggestion: Suggestion
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: "questionmark.circle.fill").foregroundColor(.teal)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Looks done? “\(suggestion.evidence)”").lineLimit(2)
+                Button("\(suggestion.sourceKind == "email" ? "Email" : "Meeting"): \(suggestion.sourceTitle), "
+                       + String(suggestion.sourceDate.prefix(10))) {
+                    model.openSuggestionSource(suggestion)
+                }
+                .buttonStyle(.link)
+                .font(.caption2)
+            }
+            Spacer(minLength: 8)
+            Button("Mark done") { model.setDone(entry, true) }
+                .controlSize(.small)
+            Button("No") { model.rejectSuggestion(entry) }
+                .controlSize(.small)
+                .help("Not done yet. This won't be suggested again for that meeting or email.")
+        }
+        .font(.caption)
+        .padding(6)
+        .background(RoundedRectangle(cornerRadius: 6).fill(Color.teal.opacity(0.10)))
     }
 }
 
@@ -2435,8 +3224,11 @@ struct ActionList: View {
     @ObservedObject var model: LibraryModel
     let entries: [ActionEntry]
     let showMeeting: Bool
-    /// "meeting", "person" or "due".
+    /// "project", "meeting" (source), "person" or "due".
     var grouping = "meeting"
+    var emptyTitle = "No action items yet"
+    var emptyDetail = "They're listed after each call by the local model. For older meetings, use "
+        + "Settings › Notes › Review Older Meetings."
     @State private var picking: ActionEntry?
     @State private var pickedDate = Date()
 
@@ -2453,12 +3245,10 @@ struct ActionList: View {
     var body: some View {
         if visible.isEmpty {
             if entries.isEmpty {
-                EmptyState(symbol: "checklist", title: "No action items yet",
-                           detail: "They're listed after each call by the local model. For older meetings, use "
-                               + "Settings › Notes › Review Older Meetings.")
+                EmptyState(symbol: "checklist", title: emptyTitle, detail: emptyDetail)
             } else {
                 EmptyState(symbol: "checkmark.circle", title: "Nothing open",
-                           detail: "Every action item is done. Choose All to see them again.")
+                           detail: "Everything here is done. Choose All to see it again.")
             }
         } else {
             List {
@@ -2500,7 +3290,14 @@ struct ActionList: View {
     }
 
     @ViewBuilder private func header(_ group: (key: String, title: String, items: [ActionEntry])) -> some View {
-        if grouping == "meeting", showMeeting, let first = group.items.first {
+        if grouping == "meeting", showMeeting, let first = group.items.first, first.isTyped {
+            Text("Added by you")
+        } else if grouping == "meeting", showMeeting, let first = group.items.first, first.isEmail {
+            Button("Email · \(first.meetingTitle) · from \(first.sender ?? "someone"), \(Self.format.string(from: first.started))") {
+                model.openSource(first)
+            }
+            .buttonStyle(.link)
+        } else if grouping == "meeting", showMeeting, let first = group.items.first {
             Button("\(Self.format.string(from: first.started)) · \(first.meetingTitle)") {
                 model.selection = group.key
                 model.tab = .summary
@@ -2518,6 +3315,16 @@ struct ActionList: View {
 
     private var groups: [(key: String, title: String, items: [ActionEntry])] {
         switch grouping {
+        case "project":
+            let byProject = Dictionary(grouping: visible) { model.projectOf($0) }
+            return byProject.sorted { a, b in
+                if a.key.isEmpty != b.key.isEmpty { return !a.key.isEmpty }
+                return a.key.localizedCaseInsensitiveCompare(b.key) == .orderedAscending
+            }
+            .map { pair in
+                (pair.key.isEmpty ? "~none" : pair.key, pair.key.isEmpty ? "No project" : pair.key,
+                 pair.value.sorted { a, b in (a.dueDate ?? "9999") < (b.dueDate ?? "9999") })
+            }
         case "person":
             let byOwner = Dictionary(grouping: visible) { ($0.owner ?? "").trimmingCharacters(in: .whitespaces) }
             return byOwner.sorted { a, b in
@@ -2560,8 +3367,28 @@ struct ActionList: View {
                     .strikethrough(entry.done)
                     .foregroundColor(entry.done ? .secondary : .primary)
                     .textSelection(.enabled)
+                if let suggestion = model.suggestion(for: entry) {
+                    LooksDoneRow(model: model, entry: entry, suggestion: suggestion)
+                }
+                if !entry.done, let blocker = model.blocker(of: entry) {
+                    Label(blocker.done ? "Unblocked: “\(blocker.text)” is done"
+                                       : "Waiting for: \(blocker.text)" + (blocker.owner.map { " (\($0))" } ?? ""),
+                          systemImage: blocker.done ? "lock.open" : "lock")
+                        .font(.caption)
+                        .foregroundColor(blocker.done ? .green : .orange)
+                        .lineLimit(1)
+                }
                 HStack(spacing: 8) {
-                    if let owner = entry.owner, !owner.isEmpty { Label(owner, systemImage: "person") }
+                    if let owner = entry.owner, !owner.isEmpty {
+                        Label(owner, systemImage: "person")
+                    } else if showMeeting {
+                        Button("No owner yet · Mine") { model.setOwner(entry, model.myName) }
+                            .buttonStyle(.link)
+                            .help("Put your name on it. Right-click › Owner for someone else.")
+                    }
+                    if grouping != "project", showMeeting, !model.projectOf(entry).isEmpty {
+                        Label(model.projectOf(entry), systemImage: "folder")
+                    }
                     if let due = entry.dueDate ?? entry.due {
                         Label(due, systemImage: "calendar")
                             .foregroundColor(isOverdue(entry) ? .red : .secondary)
@@ -2571,10 +3398,14 @@ struct ActionList: View {
                             .buttonStyle(.link)
                             .help("Show this moment in the transcript")
                     }
-                    if showMeeting && grouping != "meeting" {
-                        Button("\(entry.meetingTitle) · \(Self.format.string(from: entry.started))") {
-                            model.selection = entry.meetingID
-                            model.tab = .summary
+                    if showMeeting && grouping != "meeting" && entry.isTyped {
+                        Label(model.sourceLabel(entry, format: Self.format), systemImage: "keyboard")
+                    } else if showMeeting && grouping != "meeting" {
+                        Button {
+                            model.openSource(entry)
+                        } label: {
+                            Label(model.sourceLabel(entry, format: Self.format),
+                                  systemImage: entry.isEmail ? "envelope" : "waveform")
                         }
                         .buttonStyle(.link)
                     }
@@ -2615,6 +3446,8 @@ struct ActionList: View {
             }
         }
         Menu("Owner") {
+            Button("Me (\(model.myName))") { model.setOwner(entry, model.myName) }
+            Divider()
             ForEach(model.actionOwners.prefix(12), id: \.self) { name in
                 Button {
                     model.setOwner(entry, name)
@@ -2627,15 +3460,57 @@ struct ActionList: View {
                 Button("No One") { model.setOwner(entry, nil) }
             }
         }
+        Menu("Project") {
+            let current = model.projectOf(entry)
+            ForEach(model.knownProjects, id: \.self) { name in
+                Button {
+                    model.setItemProject(entry, name)
+                } label: {
+                    if name == current { Label(name, systemImage: "checkmark") } else { Text(name) }
+                }
+            }
+            Divider()
+            Button("No Project") { model.setItemProject(entry, "") }
+        }
+        Menu("Blocked By") {
+            let project = model.projectOf(entry)
+            let others = model.actions.filter { other in
+                !other.done && other.key != entry.key && (project.isEmpty || model.projectOf(other) == project)
+            }
+            ForEach(others.prefix(20), id: \.key) { other in
+                Button {
+                    model.setBlockedBy(entry, other)
+                } label: {
+                    if other.key == entry.blockedBy { Label(other.text, systemImage: "checkmark") } else { Text(other.text) }
+                }
+            }
+            if others.isEmpty { Text("No other open items" + (project.isEmpty ? "" : " in \(project)")) }
+            if entry.blockedBy != nil {
+                Divider()
+                Button("Not Blocked") { model.setBlockedBy(entry, nil) }
+            }
+        }
+        if entry.dueDate != nil, !entry.done, !RemindersAdded.contains(entry) {
+            Button("Add to Reminders") { model.addToReminders([entry]) }
+        }
         Divider()
         if let at = entry.at {
             Button("Show in Transcript") { model.show(meetingID: entry.meetingID, at: at) }
         }
-        Button("Open Meeting") { model.selection = entry.meetingID; model.tab = .summary }
+        if entry.isMeeting {
+            Button("Open Meeting") { model.selection = entry.meetingID; model.tab = .summary }
+        } else if entry.isEmail {
+            Button("Open Email") { model.openSource(entry) }
+        }
         Button("Copy") {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(entry.text, forType: .string)
         }
+        if model.owed(entry) == .theirs, !entry.done {
+            Button("Draft a Nudge…") { model.draftNudge(entry) }
+        }
+        Divider()
+        Button(entry.isTyped ? "Delete" : "Not a Commitment") { model.dismissItem(entry) }
     }
 }
 
