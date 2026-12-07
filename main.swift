@@ -1775,6 +1775,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 self?.openLibrary()
                 self?.libraryModel?.selection = LibraryModel.todayID
             },
+            QuickCommand(title: "Home", symbol: "house", keywords: "home projects overview portfolio") { [weak self] in
+                self?.openLibrary()
+                self?.libraryModel?.selection = LibraryModel.homeID
+            },
             QuickCommand(title: "I Owe", symbol: "checklist", keywords: "i owe action items tasks todo commitments") {
                 [weak self] in
                 self?.openLibrary()

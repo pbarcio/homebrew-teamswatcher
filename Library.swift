@@ -371,6 +371,7 @@ final class LibraryModel: ObservableObject {
     /// I Owe (the old Action Items page's ID, so links to it still work) and Waiting On.
     static let actionsID = "__actions__"
     static let waitingID = "__waiting__"
+    static let homeID = "__home__"
     static let liveID = "__live__"
     static let decisionsID = "__decisions__"
     static let peopleID = "__people__"
@@ -451,7 +452,7 @@ final class LibraryModel: ObservableObject {
                 self.index = [:]
                 self.indexReady = false
                 if !self.searchText.isEmpty { self.buildIndexIfNeeded() }
-                if self.selection == nil { self.selection = found.first?.id }
+                if self.selection == nil { self.selection = Self.homeID }
                 self.insights.refresh(self.ownscribePath)
                 done?()
             }
@@ -1214,6 +1215,7 @@ struct LibraryView: View {
                     .listRowBackground(RoundedRectangle(cornerRadius: 6).fill(Color.red.opacity(0.12)).padding(.horizontal, 8))
                 }
                 Section {
+                    Label("Home", systemImage: "house").tag(LibraryModel.homeID)
                     Label("Today", systemImage: "sun.max").tag(LibraryModel.todayID)
                     Label("Ask All Meetings", systemImage: "sparkle.magnifyingglass").tag(LibraryModel.askAllID)
                     Label {
@@ -1338,6 +1340,8 @@ struct LibraryView: View {
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
+            } else if model.selection == LibraryModel.homeID {
+                HomeView(model: model, insights: model.insights)
             } else if model.selection == LibraryModel.actionsID {
                 ActionItemsView(model: model, mode: .mine)
             } else if model.selection == LibraryModel.waitingID {
