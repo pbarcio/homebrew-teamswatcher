@@ -85,7 +85,7 @@ Group by project, person, due date or source, or show one project. Every row say
 
 - **⌃⌥T: add one from any app.** Type what you owe (or what someone owes you, with their name), pick a project and optionally a date, and press Return.
 - **Emails.** Drag emails from Outlook or Mail onto the window (or drop saved .eml files) and choose a project. The local model finds the commitments in them, each linking back to the email. Originals aren't moved. The same email twice is skipped, a likely copy is reported, and a reply's quoted text isn't read again. Each project has an **Email** tab, and a person's page lists their emails.
-- **Looks done?** When a later meeting or email seems to settle an open item ("I've attached the invoice template"), the item shows **Looks done?** with that sentence and its source. **Mark Done** ticks it off; **No** hides the suggestion for good. You get a notification for new ones.
+- **Looks done?** When a later meeting or email seems to settle an open item ("I've attached the invoice template"), the item shows **Looks done?** with that sentence and its source. **Mark done** ticks it off; **No** hides the suggestion for good. You get a notification for new ones.
 - **Draft a Nudge…** (right-click something you're waiting on) writes a short reminder to copy into Outlook or Teams.
 - **Blocked By** (right-click) says an item waits for another one in the same project. The row reads "Waiting for: …" until that item is done.
 
