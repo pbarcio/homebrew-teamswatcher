@@ -1400,6 +1400,110 @@ struct CaptionRowView: View {
     }
 }
 
+// MARK: - Language controls that stay open
+//
+// The caption views redraw several times a second as words arrive. A menu inside them is rebuilt
+// each time, which closes it while you're choosing. These views only look at the model when
+// they're made, so new captions don't touch them.
+
+/// The ⚙︎ menu on the Live now page: languages, translation, text size, clear.
+@available(macOS 26.0, *)
+struct LiveOptionsMenu: View, Equatable {
+    let model: LiveCaptionsModel
+    @State private var language: String
+    @State private var translateTo: String
+    @AppStorage("liveCaptionsTextSize") private var textSize = 15.0
+    @AppStorage("liveCaptionsTranslationFirst") private var translationFirst = false
+
+    init(model: LiveCaptionsModel) {
+        self.model = model
+        _language = State(initialValue: model.language)
+        _translateTo = State(initialValue: model.translateTo)
+    }
+
+    static func == (a: Self, b: Self) -> Bool { a.model === b.model }
+
+    var body: some View {
+        Menu {
+            Picker("Spoken", selection: $language) {
+                ForEach(liveLanguages, id: \.id) { Text($0.name).tag($0.id) }
+            }
+            Picker("Translate to", selection: $translateTo) {
+                Text("Off").tag("")
+                ForEach(liveLanguages, id: \.id) { Text($0.name).tag(liveLanguageCode($0.id)) }
+            }
+            if !translateTo.isEmpty && translateTo != liveLanguageCode(language) {
+                Toggle("Show the Translation First", isOn: $translationFirst)
+            }
+            Divider()
+            Button("Larger Text") { textSize = min(32, textSize + 2) }
+            Button("Smaller Text") { textSize = max(11, textSize - 2) }
+            Divider()
+            Button("Clear Captions") { model.clear() }
+        } label: {
+            Image(systemName: "slider.horizontal.3")
+        }
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("Language, translation and text size")
+        .onChange(of: language) { _, value in if model.language != value { model.language = value } }
+        .onChange(of: translateTo) { _, value in if model.translateTo != value { model.translateTo = value } }
+        .onAppear {
+            language = model.language
+            translateTo = model.translateTo
+        }
+    }
+}
+
+/// "Spoken" and "Translate to" in the floating strip's options.
+@available(macOS 26.0, *)
+struct LiveLanguagePickers: View, Equatable {
+    let model: LiveCaptionsModel
+    let labelColor: Color
+    @State private var language: String
+    @State private var translateTo: String
+
+    init(model: LiveCaptionsModel, labelColor: Color) {
+        self.model = model
+        self.labelColor = labelColor
+        _language = State(initialValue: model.language)
+        _translateTo = State(initialValue: model.translateTo)
+    }
+
+    static func == (a: Self, b: Self) -> Bool { a.model === b.model && a.labelColor == b.labelColor }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 14) {
+            labeled("Spoken") {
+                Picker("Spoken", selection: $language) {
+                    ForEach(liveLanguages, id: \.id) { Text($0.name).tag($0.id) }
+                }
+            }
+            labeled("Translate to") {
+                Picker("Translate to", selection: $translateTo) {
+                    Text("Off").tag("")
+                    ForEach(liveLanguages, id: \.id) { Text($0.name).tag(liveLanguageCode($0.id)) }
+                }
+            }
+        }
+        .gridCellColumns(2)
+        .onChange(of: language) { _, value in if model.language != value { model.language = value } }
+        .onChange(of: translateTo) { _, value in if model.translateTo != value { model.translateTo = value } }
+        .onAppear {
+            language = model.language
+            translateTo = model.translateTo
+        }
+    }
+
+    private func labeled(_ label: String, @ViewBuilder content: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label).font(.caption).foregroundColor(labelColor)
+            content().labelsHidden().pickerStyle(.menu).fixedSize()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
 /// Language choices, download prompt and status under the captions.
 @available(macOS 26.0, *)
 struct LiveStatusBar: View {
@@ -1454,28 +1558,7 @@ struct LiveCallPage: View {
                 Button(action: bookmark) { Image(systemName: "bookmark") }
                     .help("Bookmark this moment (\(bookmarkShortcutLabel))")
                     .disabled(!model.recording)
-                Menu {
-                    Picker("Spoken", selection: $model.language) {
-                        ForEach(liveLanguages, id: \.id) { Text($0.name).tag($0.id) }
-                    }
-                    Picker("Translate to", selection: $model.translateTo) {
-                        Text("Off").tag("")
-                        ForEach(liveLanguages, id: \.id) { Text($0.name).tag(liveLanguageCode($0.id)) }
-                    }
-                    if model.translating {
-                        Toggle("Show the Translation First", isOn: $translationFirst)
-                    }
-                    Divider()
-                    Button("Larger Text") { textSize = min(32, textSize + 2) }
-                    Button("Smaller Text") { textSize = max(11, textSize - 2) }
-                    Divider()
-                    Button("Clear Captions", action: model.clear)
-                } label: {
-                    Image(systemName: "slider.horizontal.3")
-                }
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .help("Language, translation and text size")
+                LiveOptionsMenu(model: model).equatable()
                 Button(action: popOut) { Image(systemName: "pip.exit") }
                     .help("Pop out a small caption strip that floats over the meeting")
             }
@@ -1604,19 +1687,7 @@ struct LivePanelView: View {
     private var options: some View {
         VStack(alignment: .leading, spacing: 10) {
             Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 10) {
-                GridRow {
-                    option("Spoken") {
-                        Picker("Spoken", selection: $model.language) {
-                            ForEach(liveLanguages, id: \.id) { Text($0.name).tag($0.id) }
-                        }
-                    }
-                    option("Translate to") {
-                        Picker("Translate to", selection: $model.translateTo) {
-                            Text("Off").tag("")
-                            ForEach(liveLanguages, id: \.id) { Text($0.name).tag(liveLanguageCode($0.id)) }
-                        }
-                    }
-                }
+                LiveLanguagePickers(model: model, labelColor: subtleColor).equatable()
                 GridRow {
                     option("Text size") {
                         HStack(spacing: 10) {
@@ -1631,6 +1702,7 @@ struct LivePanelView: View {
                             Text("Original").tag(false)
                             Text("Translation").tag(true)
                         }
+                        .pickerStyle(.segmented)  // not a pop-up menu, so new captions can't close it
                         .disabled(!model.translating)
                     }
                 }
