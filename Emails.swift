@@ -259,9 +259,23 @@ struct EmailReader: View {
 struct EmailWebView: NSViewRepresentable {
     let html: String
 
+    // WebKit's url-filter has no "|": one rule per scheme.
     private static let blockRemote = """
-    [{"trigger": {"url-filter": "^(https?|ftp|wss?):"}, "action": {"type": "block"}}]
+    [{"trigger": {"url-filter": "^https?:"}, "action": {"type": "block"}},
+     {"trigger": {"url-filter": "^ftp:"}, "action": {"type": "block"}},
+     {"trigger": {"url-filter": "^wss?:"}, "action": {"type": "block"}}]
     """
+
+    /// A content security policy in the page too, so nothing remote loads even without the rules:
+    /// only inline styles and embedded (data:) images.
+    private static func locked(_ html: String) -> String {
+        let meta = "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; "
+            + "img-src data:; style-src 'unsafe-inline'; font-src data:\">"
+        if let head = html.range(of: "<head>", options: .caseInsensitive) {
+            return html.replacingCharacters(in: head, with: "<head>" + meta)
+        }
+        return "<!DOCTYPE html><html><head>" + meta + "</head><body>" + html + "</body></html>"
+    }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -282,14 +296,20 @@ struct EmailWebView: NSViewRepresentable {
 
     private func load(_ html: String, into view: WKWebView, context: Context) {
         context.coordinator.html = html
-        // The page is only shown once remote loads are blocked.
-        WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "TeamsWatcherEmailBlockRemote",
-                                                               encodedContentRuleList: Self.blockRemote) { list, _ in
+        // Remote loads are blocked twice: by the page's own policy and by WebKit rules. The page
+        // still shows if the rules don't compile.
+        let page = Self.locked(html)
+        WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "TeamsWatcherEmailBlockRemote2",
+                                                               encodedContentRuleList: Self.blockRemote) { list, error in
             DispatchQueue.main.async {
-                guard let list else { return }
                 view.configuration.userContentController.removeAllContentRuleLists()
-                view.configuration.userContentController.add(list)
-                view.loadHTMLString(html, baseURL: nil)
+                if let list {
+                    view.configuration.userContentController.add(list)
+                } else {
+                    log("Email reader: couldn't compile the remote-content rules: \(error?.localizedDescription ?? "?")")
+                }
+                guard context.coordinator.html == html else { return }
+                view.loadHTMLString(page, baseURL: nil)
             }
         }
     }
