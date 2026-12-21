@@ -1,0 +1,82 @@
+from __future__ import annotations
+
+import os
+import time
+
+from ownscribe.emails import all_emails
+from ownscribe.mail_sync import read_emlx, sync
+
+
+def _eml(mid, subject, sender, to, body="Can you send the plan?", extra=""):
+    return (f"Message-ID: <{mid}>\nSubject: {subject}\nFrom: {sender}\nTo: {to}\n"
+            f"Date: Mon, 21 Dec 2026 10:00:00 +0000\n{extra}Content-Type: text/plain\n\n{body}\n").encode()
+
+
+def _put(root, mailbox, n, raw):
+    folder = root / "V10" / "ACCOUNT" / f"{mailbox}.mbox" / "UUID" / "Data" / "Messages"
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"{n}.emlx"
+    path.write_bytes(str(len(raw)).encode() + b"\n" + raw + b"<?xml version='1.0'?><plist></plist>")
+    return path
+
+
+def test_read_emlx(tmp_path):
+    raw = _eml("a@x", "Hi", "a@x.com", "b@y.com")
+    assert read_emlx(_put(tmp_path, "Inbox", 1, raw)) == raw
+
+
+def test_sync_files_by_keyword_thread_and_domain(tmp_path):
+    mail, out = tmp_path / "Mail", tmp_path / "notes"
+    rules = [("Tela", ["tela"]), ("Kelo", [])]
+    _put(mail, "Inbox", 1, _eml("1@t", "Tela cutover plan", "Anton <anton@telacanada.com>", "me@acme.test"))
+    _put(mail, "Inbox", 2, _eml("2@t", "RE: Tela cutover plan", "Ali <ali@acme.test>", "me@acme.test",
+                                extra="In-Reply-To: <1@t>\nReferences: <1@t>\n"))
+    _put(mail, "Inbox", 3, _eml("3@t", "Firewall rules", "Anton <anton@telacanada.com>",
+                                "me@acme.test, Corey <corey@telacanada.com>"))
+    _put(mail, "Inbox", 4, _eml("4@t", "Lunch?", "Friend <pal@gmail.com>", "me@acme.test"))
+    _put(mail, "Inbox", 5, _eml("5@t", "Automatic reply: Tela", "Linda <l@acme.test>", "me@acme.test"))
+    _put(mail, "Junk", 6, _eml("6@t", "Tela prize", "x@spam.com", "me@acme.test"))
+    _put(mail, "Sent Items", 7, _eml("7@t", "Kelo sync", "Me <me@acme.test>", "dev@kelo.example"))
+    state = tmp_path / "state.json"
+    result = sync(out, days=30, root=mail, state_path=state, rules=rules)
+    by_subject = {r["subject"]: (r["project"], r["reason"], r["status"]) for r in result["filed"]}
+    assert by_subject["Tela cutover plan"] == ("Tela", "keyword", "added")
+    assert by_subject["RE: Tela cutover plan"] == ("Tela", "thread", "updated")
+    assert by_subject["Kelo sync"] == ("Kelo", "keyword", "added")
+    assert "Tela prize" not in by_subject and "Lunch?" not in by_subject
+    assert result["skipped"].get("automatic") == 1
+    assert result["unsorted"] >= 1
+    # Firewall rules: telacanada.com was filed under Tela once only; not yet enough to go by.
+    assert "Firewall rules" not in by_subject
+
+    # A second Tela email from that domain makes the domain telling; new mail is picked up.
+    _put(mail, "Inbox", 8, _eml("8@t", "Tela go-live", "Corey <corey@telacanada.com>", "me@acme.test"))
+    later = _put(mail, "Inbox", 9, _eml("9@t", "Labels", "Anton <anton@telacanada.com>", "me@acme.test"))
+    future = time.time() + 5
+    for p in later.parent.glob("*.emlx"):
+        if p.name in ("8.emlx", "9.emlx"):
+            os.utime(p, (future, future))
+    result = sync(out, root=mail, state_path=state, rules=rules)
+    by_subject = {r["subject"]: (r["project"], r["reason"]) for r in result["filed"]}
+    assert by_subject == {"Tela go-live": ("Tela", "keyword"), "Labels": ("Tela", "domain")}
+    assert len(all_emails(out)) == 4  # the Tela thread, Kelo, Tela go-live and Labels
+
+
+def test_no_access_is_reported(tmp_path, monkeypatch):
+    mail = tmp_path / "Mail"
+    mail.mkdir()
+
+    def refuse(_):
+        raise PermissionError
+
+    monkeypatch.setattr("ownscribe.mail_sync.os.listdir", refuse)
+    assert sync(tmp_path / "notes", root=mail, state_path=tmp_path / "s.json", rules=[])["error"] == "full_disk_access"
+
+
+def test_dry_run_files_nothing(tmp_path):
+    mail = tmp_path / "Mail"
+    _put(mail, "Inbox", 1, _eml("1@t", "Tela plan", "s@telacanada.com", "me@acme.test"))
+    result = sync(tmp_path / "notes", root=mail, state_path=tmp_path / "s.json", rules=[("Tela", [])],
+                  dry_run=True, days=30)
+    assert result["filed"][0]["status"] == "would file"
+    assert all_emails(tmp_path / "notes") == []

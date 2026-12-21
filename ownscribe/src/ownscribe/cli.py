@@ -1271,6 +1271,52 @@ def email_import(ctx: click.Context, files: tuple[str, ...], project: str | None
             summarizer.close()
 
 
+@email.command("sync")
+@click.option("--days", type=int, default=14, help="The first time: look back this many days.")
+@click.option("--limit", type=int, default=40, help="File at most this many per run (the rest next time).")
+@click.option("--extract/--no-extract", default=True, help="Find commitments with the local model.")
+@click.option("--dry-run", is_flag=True, help="Only say what would be filed.")
+@click.option("--json", "as_json", is_flag=True)
+@click.pass_context
+def email_sync(ctx: click.Context, days: int, limit: int, extract: bool, dry_run: bool, as_json: bool) -> None:
+    """File new emails from Apple Mail under their projects (needs Full Disk Access).
+
+    An email is filed when it continues a filed thread, has a project's keywords in its
+    subject, or comes from a company or people only ever filed under one project.
+    """
+    import json
+
+    from ownscribe.mail_sync import sync
+
+    config = ctx.obj["config"]
+    summarizer = None
+    if extract and not dry_run and config.summarization.enabled:
+        from ownscribe.pipeline import create_summarizer
+
+        summarizer = create_summarizer(config)
+        if not summarizer.is_available():
+            summarizer.close()
+            summarizer = None
+    try:
+        result = sync(config.output.resolved_dir, summarizer=summarizer, me=config.speakers.me_label,
+                      days=days, limit=limit, dry_run=dry_run)
+    finally:
+        if summarizer is not None:
+            summarizer.close()
+    if as_json:
+        click.echo(json.dumps(result, ensure_ascii=False))  # an error is in the JSON, for apps
+        return
+    if result.get("error"):
+        click.echo(f"Error: {result['message']} Allow it in System Settings, Privacy & Security, "
+                   "Full Disk Access.", err=True)
+        raise SystemExit(1)
+    for row in result["filed"]:
+        click.echo(f"{row['project'] or 'No project'}: {row['subject']} ({row['status']}, by {row['reason']})")
+    skipped = sum(result["skipped"].values())
+    click.echo(f"{len(result['filed'])} filed, {result['unsorted']} with no project, {skipped} skipped"
+               + (f", {result['left']} left for next time" if result["left"] else "") + ".")
+
+
 @email.command("show")
 @click.argument("folder", type=click.Path(exists=True, file_okay=False))
 def email_show(folder: str) -> None:

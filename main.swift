@@ -159,6 +159,8 @@ struct Config: Codable {
     var briefAtCallStart = true
     /// On Friday afternoon, save the week's digest and send a notification.
     var weeklyDigest = true
+    /// Every 15 minutes, file new emails from Apple Mail under their projects (needs Full Disk Access).
+    var mailSync = false
     /// Read the Mac's Calendar app: meeting names, who's invited, the Today page. Off by default:
     /// it needs full calendar access, and Outlook calendars only show there via Internet Accounts.
     var useCalendar = false
@@ -215,6 +217,7 @@ struct Config: Codable {
         if let v = try c.decodeIfPresent(Bool.self, forKey: .dictationShortcut) { dictationShortcut = v }
         if let v = try c.decodeIfPresent(Bool.self, forKey: .briefAtCallStart) { briefAtCallStart = v }
         if let v = try c.decodeIfPresent(Bool.self, forKey: .weeklyDigest) { weeklyDigest = v }
+        if let v = try c.decodeIfPresent(Bool.self, forKey: .mailSync) { mailSync = v }
         if let v = try c.decodeIfPresent(Bool.self, forKey: .useCalendar) { useCalendar = v }
         // The calendar used to be on by default: turn it off once for configs from then.
         if try c.decodeIfPresent(Bool.self, forKey: .calendarOffByDefault) == nil { useCalendar = false }
@@ -774,6 +777,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     /// DictationController (macOS 26+), kept untyped so the app still runs on macOS 14.
     var dictationController: AnyObject?
     var lastDigestCheck = Date.distantPast
+    var lastMailSync = Date.distantPast
+    var mailSyncRunning = false
     var lastCalendarCheck = Date.distantPast
     /// Calendar meetings already announced ("starts in 2 minutes").
     var announcedMeetings: Set<String> = []
@@ -1286,6 +1291,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         if now.timeIntervalSince(lastDigestCheck) >= 600 {
             lastDigestCheck = now
             checkWeeklyDigest()
+        }
+        if config.mailSync, now.timeIntervalSince(lastMailSync) >= 900, current == nil, processing.isEmpty {
+            lastMailSync = now
+            syncMail()
         }
         if now.timeIntervalSince(lastCalendarCheck) >= 60 {
             lastCalendarCheck = now
@@ -1924,6 +1933,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         libraryModel?.selection = LibraryModel.projectID
     }
 
+    /// Files new emails from Apple Mail under their projects (ownscribe email sync). Quiet unless
+    /// something was filed, or Full Disk Access is missing (said once a day).
+    func syncMail() {
+        guard !mailSyncRunning else { return }
+        mailSyncRunning = true
+        OwnscribeJSON.run(expand(config.ownscribePath), ["email", "sync", "--json"]) { [weak self] data in
+            guard let self else { return }
+            self.mailSyncRunning = false
+            guard let data, let result = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                log("Mail sync failed")
+                return
+            }
+            if result["error"] as? String == "full_disk_access" {
+                let key = "mailAccessWarned"
+                let today = DigestModel.dayString(Date())
+                if UserDefaults.standard.string(forKey: key) != today {
+                    UserDefaults.standard.set(today, forKey: key)
+                    self.notify("Can't read Mail yet",
+                                "Allow TeamsWatcher in System Settings › Privacy & Security › Full Disk Access to file your emails.")
+                }
+                return
+            }
+            let filed = result["filed"] as? [[String: Any]] ?? []
+            guard !filed.isEmpty else { return }
+            var byProject: [String: Int] = [:]
+            for row in filed { byProject[(row["project"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "No project", default: 0] += 1 }
+            let parts = byProject.sorted { $0.value > $1.value }.map { "\($0.key) \($0.value)" }
+            log("Mail sync filed \(filed.count): \(parts)")
+            self.libraryModel?.reload()
+            self.notify(filed.count == 1 ? "Filed 1 email" : "Filed \(filed.count) emails", parts.joined(separator: " · "))
+            if (result["left"] as? Int ?? 0) > 0 { self.lastMailSync = Date().addingTimeInterval(-840) }  // more in a minute
+        }
+    }
+
     /// Friday from 4 pm: saves the week's digest (with highlights from the local model when
     /// summaries are on) and sends a notification, once a week. Waits while a call is recorded.
     func checkWeeklyDigest() {
@@ -2423,6 +2466,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         config.dictationShortcut = model.dictationShortcut
         config.briefAtCallStart = model.briefAtCallStart
         config.weeklyDigest = model.weeklyDigest
+        if model.mailSync && !config.mailSync { lastMailSync = .distantPast }
+        config.mailSync = model.mailSync
         if model.useCalendar && !config.useCalendar { eventKit.requestCalendar() }
         config.useCalendar = model.useCalendar
         config.meetingReminders = model.meetingReminders

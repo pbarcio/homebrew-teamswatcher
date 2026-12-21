@@ -54,6 +54,7 @@ final class SettingsModel: ObservableObject {
     @Published var dictationShortcut = true
     @Published var briefAtCallStart = true
     @Published var weeklyDigest = true
+    @Published var mailSync = false
     @Published var useCalendar = false
     @Published var meetingReminders = true
     @Published var appearance = "light"
@@ -125,6 +126,7 @@ final class SettingsModel: ObservableObject {
         dictationShortcut = config.dictationShortcut
         briefAtCallStart = config.briefAtCallStart
         weeklyDigest = config.weeklyDigest
+        mailSync = config.mailSync
         useCalendar = config.useCalendar
         meetingReminders = config.meetingReminders
         appearance = config.appearance
@@ -446,6 +448,24 @@ struct RecordingTab: View {
                 footnote("Off by default. Reads Apple's Calendar app on this Mac (it asks for full calendar access) "
                          + "for meeting names, who was invited and the Today page. Outlook meetings only show there if "
                          + "your work account is added in System Settings › Internet Accounts. Nothing leaves your Mac.")
+            }
+
+            Section {
+                Toggle("File new emails from Apple Mail under their projects", isOn: $model.mailSync)
+                if model.mailSync {
+                    Button("Open Full Disk Access Settings") {
+                        NSWorkspace.shared.open(URL(string:
+                            "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!)
+                    }
+                }
+            } header: {
+                Text("Email")
+            } footer: {
+                footnote("Every 15 minutes (not during calls), new emails in Mail are filed when they continue a "
+                         + "thread you've filed, have a project's keywords in the subject, or come from a company or "
+                         + "people only ever filed under one project. Others are left alone. Reads Mail's copies on "
+                         + "this Mac, so TeamsWatcher needs Full Disk Access (turn it on for TeamsWatcher there). "
+                         + "Mail itself is never changed and nothing leaves your Mac.")
             }
 
             Section {
