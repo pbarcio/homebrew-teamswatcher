@@ -1196,6 +1196,16 @@ final class LibraryModel: ObservableObject {
         return model
     }
 
+    /// Makes *old* the same person as *new* in every meeting, action item and remembered voice.
+    func mergePeople(_ old: String, into new: String) {
+        run(["people", "merge", old, new], message: "Merging \(old) into \(new)…") { [weak self] in
+            guard let self else { return }
+            self.speakersModels = [:]
+            self.insights.refresh(self.ownscribePath)
+            self.revision += 1
+        }
+    }
+
     /// Runs ownscribe in the background, then reloads. With *follow*, stays on that meeting
     /// even if ownscribe renamed its folder (Create Summary retitles it).
     func run(_ args: [String], message: String, follow: MeetingItem? = nil, then done: (() -> Void)? = nil) {

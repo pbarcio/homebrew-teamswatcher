@@ -169,7 +169,7 @@ The sidebar lists every meeting, grouped by date, project or type (click a heade
 Built from what's already saved, so these open instantly and need no model:
 
 - **Decisions:** what each meeting decided, newest first, or switch to **Open Questions**.
-- **People:** everyone you've named, with what's open with them, what you've discussed and decided, their emails, and every meeting together.
+- **People:** everyone you've named, with what's open with them, what you've discussed and decided, their emails, and every meeting together. When one person shows up under two names ("Arthur" and "Arthur Nettleton"), right-click › **Merge Into…**, or use **Same person as…?** on their page. Their transcript lines, action items and remembered voice all move to the name you keep.
 - **Topics:** every meeting's chapters, recurring ones first.
 - **Weekly Digest:** a week on one page: meetings, hours, people, decisions, open questions and action items. **Write Highlights** adds the main points. On Friday afternoons it's saved to `Digests/` and you get a notification.
 - **Last time:** when a call starts and matches an earlier meeting, a notification says what happened last time (two minutes before, with the calendar on).
@@ -220,7 +220,7 @@ Ask across all your transcripts ("what did we decide about the go-live date?"). 
 Your own lines always carry your name. The other side is one audio track, so voices are told apart on the Mac with two small models (about 40 MB).
 
 - **Named from the conversation:** when the same name ("Hey Mike", "This is Dev from IT") points at the same voice at least twice, that voice is named, with **Show Why** and **Undo**. A single clue becomes a suggestion.
-- **Name Speakers…** shows each voice with a few things they said. Type a name or click a suggestion; **Accept All** takes them all. Giving two voices the same name merges them.
+- **Name Speakers…** shows each voice with a few things they said, with ▶ to hear each line when the audio was kept. As you type a name, matching people from your meetings appear below: click one or press ⇥. **Accept All** takes every suggestion. Giving two voices the same name merges them.
 - **Remember voices** (off by default, **Settings › People & Language**) recognizes people you've named in later calls. Voiceprints stay in `~/.local/share/ownscribe/voices.json`.
 
 Similar voices can share a label, and a bad line can split one person in two; fix either in Name Speakers.
@@ -245,6 +245,7 @@ Everything is in the app, but `ownscribe` (in `~/.local/bin`) can do much of it 
 |---|---|
 | `ownscribe ask "…" [--project Northwind]` | Ask My Meetings |
 | `ownscribe correct "Will Rocks" "Will Rox" --remember` | Correct Spelling |
+| `ownscribe people merge "Arthur" "Arthur Nettleton"` | Merge two people |
 | `ownscribe commitments list\|add\|set` | Commitments |
 | `ownscribe email import *.eml --project Northwind` | File emails |
 | `ownscribe update --project Northwind` | Draft the weekly update |

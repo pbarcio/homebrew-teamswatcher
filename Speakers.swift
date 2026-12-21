@@ -108,6 +108,8 @@ final class SpeakersModel: ObservableObject {
     @Published var attendees: [String] = []
     /// The recording, when its audio was kept, for playing what each voice said.
     @Published var audio: URL?
+    /// Everyone named in your meetings or remembered by voice, with how many meetings they're in.
+    @Published var knownPeople: [String: Int] = [:]
     let player = SnippetPlayer()
     var ownscribePath = ""
     var onSaved: ((String) -> Void)?
@@ -128,6 +130,10 @@ final class SpeakersModel: ObservableObject {
         attendees = []
         player.stop()
         audio = MeetingFiles.audio(URL(fileURLWithPath: folder))
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let names = KnownPeople.load()
+            DispatchQueue.main.async { self?.knownPeople = names }
+        }
         if let data = try? Data(contentsOf: URL(fileURLWithPath: folder).appendingPathComponent("meeting.json")),
            let info = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
             attendees = (info["attendees"] as? [String]) ?? []
@@ -157,6 +163,13 @@ final class SpeakersModel: ObservableObject {
             guard let self, data != nil, self.folder == folder, self.changes.isEmpty else { return }
             self.load(folder: folder)
         }
+    }
+
+    /// Names offered while typing: people invited to this meeting first, then everyone you've met.
+    var namesToSuggest: [String: Int] {
+        var names = knownPeople
+        for name in attendees { names[name, default: 0] += 1000 }
+        return names
     }
 
     /// Unnamed voices with a suggested name.
@@ -300,7 +313,8 @@ struct SpeakersView: View {
                     ForEach(model.speakers) { entry in
                         SpeakerRow(entry: entry, attendees: model.attendees.filter { name in
                             !model.speakers.contains { $0 !== entry && $0.name == name }
-                        }, undo: { model.undo(entry) }, audio: model.audio, player: model.player)
+                        }, undo: { model.undo(entry) }, audio: model.audio, player: model.player,
+                           knownPeople: model.namesToSuggest)
                     }
                     Section {
                         if model.canRemember {
@@ -353,6 +367,7 @@ struct SpeakerRow: View {
     var undo: () -> Void = {}
     var audio: URL? = nil
     var player: SnippetPlayer? = nil
+    var knownPeople: [String: Int] = [:]
 
     var body: some View {
         Section {
@@ -371,8 +386,7 @@ struct SpeakerRow: View {
                 }
             }
             HStack {
-                TextField("Name", text: $entry.name, prompt: Text(entry.label))
-                    .textFieldStyle(.roundedBorder)
+                NameField(text: $entry.name, prompt: entry.label, names: knownPeople)
                 if !attendees.isEmpty {
                     Menu("Invited") {
                         ForEach(attendees, id: \.self) { name in
@@ -501,5 +515,90 @@ struct PlaySnippetButton: View {
         .buttonStyle(.borderless)
         .help(isPlaying ? "Stop" : "Hear this line")
         .alignmentGuide(.firstTextBaseline) { d in d[VerticalAlignment.center] + 4 }
+    }
+}
+
+// MARK: - Names as you type
+
+/// Everyone in your meetings (from ownscribe's meetings index) and every remembered voice,
+/// with how many meetings each is in. Read from disk, so it works without the main window.
+enum KnownPeople {
+    static func load() -> [String: Int] {
+        var counts: [String: Int] = [:]
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let index = home.appendingPathComponent(".cache/ownscribe/meetings-index.json")
+        if let data = try? Data(contentsOf: index),
+           let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let meetings = object["meetings"] as? [String: Any] {
+            for case let meeting as [String: Any] in meetings.values {
+                let entry = meeting["entry"] as? [String: Any] ?? [:]
+                for name in entry["people"] as? [String] ?? [] { counts[name, default: 0] += 1 }
+            }
+        }
+        let dataHome = ProcessInfo.processInfo.environment["XDG_DATA_HOME"].map { URL(fileURLWithPath: $0) }
+            ?? home.appendingPathComponent(".local/share")
+        if let data = try? Data(contentsOf: dataHome.appendingPathComponent("ownscribe/voices.json")),
+           let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            for case let person as [String: Any] in object["people"] as? [Any] ?? [] {
+                if let name = person["name"] as? String { counts[name, default: 0] += 1 }
+            }
+        }
+        return counts
+    }
+
+    /// Up to *limit* names matching what's typed: whole-name matches first, then any word
+    /// ("net" finds "Arthur Nettleton"), the people you meet most first.
+    static func matches(_ typed: String, in names: [String: Int], excluding: Set<String> = [],
+                        limit: Int = 5) -> [String] {
+        let query = typed.trimmingCharacters(in: .whitespaces).lowercased()
+        guard !query.isEmpty else { return [] }
+        let skip = Set(excluding.map { $0.lowercased() })
+        let found = names.compactMap { name, count -> (String, Int, Int)? in
+            let lower = name.lowercased()
+            guard lower != query, !skip.contains(lower) else { return nil }
+            if lower.hasPrefix(query) { return (name, 0, count) }
+            if lower.split(separator: " ").contains(where: { $0.hasPrefix(query) }) { return (name, 1, count) }
+            return nil
+        }
+        return found.sorted { a, b in
+            if a.1 != b.1 { return a.1 < b.1 }
+            if a.2 != b.2 { return a.2 > b.2 }
+            return a.0.localizedCaseInsensitiveCompare(b.0) == .orderedAscending
+        }
+        .prefix(limit).map(\.0)
+    }
+}
+
+/// A name field that offers matching names as you type: click one, or press Tab for the first.
+struct NameField: View {
+    @Binding var text: String
+    var prompt = "Name"
+    let names: [String: Int]
+    var excluding: Set<String> = []
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        let suggestions = focused ? KnownPeople.matches(text, in: names, excluding: excluding) : []
+        VStack(alignment: .leading, spacing: 5) {
+            TextField("Name", text: $text, prompt: Text(prompt))
+                .textFieldStyle(.roundedBorder)
+                .focused($focused)
+                .onKeyPress(.tab) {
+                    guard let first = suggestions.first else { return .ignored }
+                    text = first
+                    return .handled
+                }
+            if !suggestions.isEmpty {
+                HStack(spacing: 6) {
+                    ForEach(suggestions, id: \.self) { name in
+                        Button(name) { text = name }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                    }
+                    Text("⇥ uses the first").font(.caption2).foregroundColor(.secondary)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 }

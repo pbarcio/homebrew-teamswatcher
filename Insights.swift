@@ -324,6 +324,7 @@ struct PeopleView: View {
     @ObservedObject var insights: InsightsModel
     @State private var selected: String?
     @State private var query = ""
+    @State private var merging: (String, String)?
 
     var body: some View {
         let everyone = insights.peopleOf(model.visibleEntries)
@@ -348,12 +349,17 @@ struct PeopleView: View {
                                 Text("\(person.meetings.count)").foregroundColor(.secondary).monospacedDigit()
                             }
                             .tag(person.name)
+                            .contextMenu {
+                                Button("Merge Into…") { merging = (person.name, "") }
+                            }
                         }
                     }
                     .frame(width: 230)
                     Divider()
                     if let person = everyone.first(where: { $0.name == selected }) ?? people.first {
-                        PersonDetail(model: model, person: person)
+                        PersonDetail(model: model, person: person,
+                                     sameAs: Self.lookAlikes(person.name, in: everyone.map(\.name)),
+                                     merge: { other in merging = Self.direction(person.name, other) })
                             .id(person.name)
                     } else {
                         Spacer()
@@ -362,12 +368,96 @@ struct PeopleView: View {
             }
         }
         .modifier(RefreshesIndex(model: model))
+        .sheet(isPresented: Binding(get: { merging != nil }, set: { if !$0 { merging = nil } })) {
+            let counts = Dictionary(everyone.map { ($0.name, $0.meetings.count) }, uniquingKeysWith: +)
+            MergePeopleSheet(source: merging?.0 ?? "", target: merging?.1 ?? "", people: counts,
+                             merge: { old, new in
+                                 merging = nil
+                                 selected = new
+                                 model.mergePeople(old, into: new)
+                             },
+                             cancel: { merging = nil })
+        }
+    }
+
+    /// Other names that look like the same person: "Arthur" and "Arthur Nettleton".
+    static func lookAlikes(_ name: String, in names: [String]) -> [String] {
+        let key = name.lowercased()
+        return names.filter { other in
+            let o = other.lowercased()
+            return o != key && (o.hasPrefix(key + " ") || key.hasPrefix(o + " "))
+        }
+    }
+
+    /// Merge the shorter name into the longer one, so the full name is kept.
+    static func direction(_ a: String, _ b: String) -> (String, String) {
+        a.count <= b.count ? (a, b) : (b, a)
+    }
+}
+
+/// Merges two names for one person: "Arthur" becomes "Arthur Nettleton" everywhere.
+struct MergePeopleSheet: View {
+    @State var source: String
+    @State var target: String
+    let people: [String: Int]
+    let merge: (String, String) -> Void
+    let cancel: () -> Void
+
+    var body: some View {
+        let ready = !target.trimmingCharacters(in: .whitespaces).isEmpty
+            && target.trimmingCharacters(in: .whitespaces).lowercased() != source.lowercased()
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Merge two people").font(.headline)
+            Text("Use this when one person shows up under two names. Their lines in every transcript, "
+                 + "the action items they own and their remembered voice all move to the name you keep.")
+                .font(.callout)
+                .foregroundColor(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(source).fontWeight(.semibold)
+                    Text(meetings(source)).font(.caption).foregroundColor(.secondary)
+                }
+                .frame(width: 150, alignment: .leading)
+                Image(systemName: "arrow.right").foregroundColor(.secondary)
+                VStack(alignment: .leading, spacing: 2) {
+                    NameField(text: $target, prompt: "Name to keep", names: people, excluding: [source])
+                    if ready, people[target] != nil {
+                        Text(meetings(target)).font(.caption).foregroundColor(.secondary)
+                    }
+                }
+            }
+            HStack {
+                Button {
+                    let old = source
+                    source = target
+                    target = old
+                } label: {
+                    Label("Swap", systemImage: "arrow.left.arrow.right")
+                }
+                .disabled(!ready)
+                Spacer()
+                Button("Cancel", action: cancel).keyboardShortcut(.cancelAction)
+                Button("Merge") { merge(source, target.trimmingCharacters(in: .whitespaces)) }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!ready)
+            }
+        }
+        .padding(18)
+        .frame(width: 520)
+    }
+
+    private func meetings(_ name: String) -> String {
+        let n = people[name] ?? 0
+        return n == 0 ? "a new name" : "\(n) meeting\(n == 1 ? "" : "s")"
     }
 }
 
 private struct PersonDetail: View {
     let model: LibraryModel
     let person: InsightsModel.Person
+    var sameAs: [String] = []
+    var merge: (String) -> Void = { _ in }
 
     var body: some View {
         let key = person.name.lowercased()
@@ -383,6 +473,15 @@ private struct PersonDetail: View {
                     let count = person.meetings.count
                     Text("\(count) meeting\(count == 1 ? "" : "s") · last on \(shortDay.string(from: person.last))")
                         .foregroundColor(.secondary)
+                    ForEach(sameAs, id: \.self) { other in
+                        HStack(spacing: 6) {
+                            Image(systemName: "person.2").foregroundColor(.secondary)
+                            Text("Same person as \(other)?").foregroundColor(.secondary)
+                            Button("Merge…") { merge(other) }.buttonStyle(.link)
+                        }
+                        .font(.callout)
+                        .padding(.top, 2)
+                    }
                 }
                 if !open.isEmpty {
                     section("Open with \(person.name)") {

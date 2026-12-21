@@ -1272,6 +1272,40 @@ def mcp_cmd(ctx: click.Context) -> None:
 
 
 @cli.group()
+def people() -> None:
+    """The people in your meetings."""
+
+
+@people.command("merge")
+@click.argument("old")
+@click.argument("new")
+@click.option("--json", "as_json", is_flag=True, help="Print the result as JSON.")
+@click.pass_context
+def people_merge(ctx: click.Context, old: str, new: str, as_json: bool) -> None:
+    """Make OLD the same person as NEW in every meeting, action item and remembered voice:
+    ownscribe people merge "Arthur" "Arthur Nettleton"."""
+    from ownscribe.output.export import resolve_export_dir
+    from ownscribe.speakers.merge import merge_people
+    from ownscribe.speakers.rename import notes_copy_path
+
+    config = ctx.obj["config"]
+    target = resolve_export_dir(config.export.copy_target)
+    result = merge_people(config.output.resolved_dir, old, new, me=config.speakers.me_label,
+                          them=config.speakers.them_label,
+                          extra_notes_for=lambda folder: notes_copy_path(target, folder))
+    if as_json:
+        click.echo(json.dumps({"meetings": result.meetings, "items": result.items,
+                               "voice_moved": result.voice_moved, "problems": result.problems}))
+    else:
+        click.echo(f"{old} is now {new} in {len(result.meetings)} meetings"
+                   + (f" and {result.items} more items" if result.items else "") + ".")
+        for problem in result.problems:
+            click.echo(f"Warning: {problem}", err=True)
+    if result.problems and not result.meetings:
+        raise SystemExit(1)
+
+
+@cli.group()
 def voices() -> None:
     """Remembered voices (kept only on this Mac)."""
 
