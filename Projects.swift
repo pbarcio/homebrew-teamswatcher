@@ -15,7 +15,9 @@ struct ProjectStatusView: View {
     @ObservedObject var insights: InsightsModel
     @AppStorage("statusProject") private var chosen = ""
     @AppStorage("statusDays") private var days = 30
-    @State private var tab: Tab = .overview
+    @AppStorage("statusTab") private var tab: Tab = .overview
+    /// Weekly Update shows this project's update ("project") or the week across all meetings ("all").
+    @AppStorage("updateScope") private var updateScope = "project"
     @State private var query = ""
     @State private var gists: [String: String] = [:]
     @State private var showDone = false
@@ -41,7 +43,9 @@ struct ProjectStatusView: View {
         VStack(alignment: .leading, spacing: 0) {
             header
             Divider()
-            if project.isEmpty {
+            if tab == .update {
+                weeklyUpdate
+            } else if project.isEmpty {
                 EmptyState(symbol: "folder", title: "No projects yet",
                            detail: "Add projects in Settings › Notes › Projects, or put a meeting in a project from "
                                + "its right-click menu. Each project then gets a page here.")
@@ -57,10 +61,7 @@ struct ProjectStatusView: View {
                     .id(project)
                 case .actions: actionsPage
                 case .meetings: meetingsPage
-                case .update: ProjectUpdatePanel(ownscribePath: model.ownscribePath, project: project) { folder in
-                    model.selection = folder
-                }
-                .id(project)
+                case .update: weeklyUpdate
                 case .email: EmailsPage(model: model, project: project)
                 }
             }
@@ -75,6 +76,32 @@ struct ProjectStatusView: View {
                              shown: Binding(get: { scopeDecision != nil }, set: { if !$0 { scopeDecision = nil } }))
         }
         .onChange(of: insights.generation) { loadGists() }
+    }
+
+    // MARK: Weekly Update
+
+    /// This project's status email, or the week across every meeting (what was the Weekly Digest).
+    private var weeklyUpdate: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Picker("", selection: Binding(get: { project.isEmpty ? "all" : updateScope }, set: { updateScope = $0 })) {
+                Text(project.isEmpty ? "This Project" : project).tag("project")
+                Text("All Meetings This Week").tag("all")
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
+            .disabled(project.isEmpty)
+            .padding(.horizontal, 16)
+            .padding(.top, 10)
+            if project.isEmpty || updateScope == "all" {
+                DigestView(model: model, digestModel: model.digest, embedded: true)
+            } else {
+                ProjectUpdatePanel(ownscribePath: model.ownscribePath, project: project) { folder in
+                    model.selection = folder
+                }
+                .id(project)
+            }
+        }
     }
 
     // MARK: Header

@@ -1806,7 +1806,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             QuickCommand(title: "Open TeamsWatcher", symbol: "macwindow", keywords: "open window library meetings") {
                 [weak self] in self?.openLibrary()
             },
-            QuickCommand(title: "Weekly Digest", symbol: "calendar", keywords: "weekly digest week summary") {
+            QuickCommand(title: "Weekly Update", symbol: "calendar", keywords: "weekly update digest week summary status") {
                 [weak self] in self?.openDigest()
             },
             QuickCommand(title: "Draft a Reply", symbol: "square.and.pencil", keywords: "draft reply email write rewrite") {
@@ -1920,10 +1920,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         if current != nil { libraryModel?.selection = LibraryModel.liveID }
     }
 
-    /// Opens the TeamsWatcher window on the weekly digest.
+    /// Opens the TeamsWatcher window on the week across all meetings (Project Status › Weekly Update).
     func openDigest() {
         openLibrary()
-        libraryModel?.selection = LibraryModel.digestID
+        UserDefaults.standard.set("Weekly Update", forKey: "statusTab")
+        UserDefaults.standard.set("all", forKey: "updateScope")
+        libraryModel?.selection = LibraryModel.projectID
     }
 
     /// Friday from 4 pm: saves the week's digest (with highlights from the local model when
@@ -1951,7 +1953,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             var parts = ["\(count) meeting\(count == 1 ? "" : "s")"]
             if !digest.decisions.isEmpty { parts.append("\(digest.decisions.count) decisions") }
             if !digest.actions_open.isEmpty { parts.append("\(digest.actions_open.count) open items") }
-            self.notify("Your week", parts.joined(separator: " · ") + ". Click to read the digest.", openDigest: true)
+            self.notify("Your week", parts.joined(separator: " · ") + ". Click to read it.", openDigest: true)
         }
     }
 

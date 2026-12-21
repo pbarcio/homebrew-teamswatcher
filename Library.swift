@@ -463,8 +463,6 @@ final class LibraryModel: ObservableObject {
     static let liveID = "__live__"
     static let decisionsID = "__decisions__"
     static let peopleID = "__people__"
-    static let topicsID = "__topics__"
-    static let digestID = "__digest__"
     static let todayID = "__today__"
     static let askAllID = "__ask__"
     static let reviewID = "__review__"
@@ -1620,11 +1618,7 @@ struct LibraryView: View {
                 Section {
                     Label("Decisions", systemImage: "checkmark.seal").tag(LibraryModel.decisionsID)
                     Label("People", systemImage: "person.2").tag(LibraryModel.peopleID)
-                    Label("Topics", systemImage: "number").tag(LibraryModel.topicsID)
-                    Label("Weekly Digest", systemImage: "calendar").tag(LibraryModel.digestID)
-                    if !model.knownProjects.isEmpty {
-                        Label("Project Status", systemImage: "folder.badge.gearshape").tag(LibraryModel.projectID)
-                    }
+                    Label("Project Status", systemImage: "folder.badge.gearshape").tag(LibraryModel.projectID)
                 }
                 ForEach(groups, id: \.0) { name, items in
                     // The whole header row opens and closes the group, with the arrow always showing on the
@@ -1713,14 +1707,10 @@ struct LibraryView: View {
                 DecisionsView(model: model, insights: model.insights)
             } else if model.selection == LibraryModel.peopleID {
                 PeopleView(model: model, insights: model.insights)
-            } else if model.selection == LibraryModel.topicsID {
-                TopicsView(model: model, insights: model.insights)
             } else if model.selection == LibraryModel.todayID {
                 TodayView(model: model)
             } else if model.selection == LibraryModel.projectID {
                 ProjectStatusView(model: model, insights: model.insights)
-            } else if model.selection == LibraryModel.digestID {
-                DigestView(model: model, digestModel: model.digest)
             } else if let meeting = model.selectedMeeting {
                 MeetingDetailView(model: model, audio: audio, meeting: meeting)
                     .id(meeting.id)
@@ -1771,7 +1761,7 @@ struct LibraryView: View {
         .frame(minWidth: 860, minHeight: 520)
     }
 
-    /// "All meetings ▾": show one project's meetings, here and on the Decisions, People and Topics pages.
+    /// "All meetings ▾": show one project's meetings, here and on the Decisions, People and Project Status pages.
     private var projectBar: some View {
         let projects = model.knownProjects
         return HStack(spacing: 10) {

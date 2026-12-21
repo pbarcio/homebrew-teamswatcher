@@ -727,92 +727,6 @@ private struct PersonDetail: View {
     }
 }
 
-// MARK: - Topics
-
-struct TopicsView: View {
-    @ObservedObject var model: LibraryModel
-    @ObservedObject var insights: InsightsModel
-    @State private var query = ""
-
-    struct Topic: Identifiable {
-        let title: String
-        var mentions: [(IndexEntry, IndexChapter)]
-        var id: String { title.lowercased() }
-    }
-
-    var body: some View {
-        let topics = self.topics
-        let recurring = topics.filter { Set($0.mentions.map(\.0.folder)).count > 1 }
-        VStack(alignment: .leading, spacing: 0) {
-            PageHeader(title: "Topics", subtitle: "What your meetings talked about: their chapters, newest first.") {
-                EmptyView()
-            }
-            TextField("Filter topics", text: $query)
-                .textFieldStyle(.roundedBorder)
-                .padding(.horizontal, 16)
-                .padding(.bottom, 10)
-            Divider()
-            if topics.isEmpty {
-                EmptyNote(title: insights.loading && !insights.loaded ? "Reading your meetings…" : "No topics yet.",
-                          detail: query.isEmpty
-                              ? "Topics are the chapters found in each meeting. Open a meeting's transcript and "
-                                + "click Find Chapters for older ones."
-                              : "Nothing matches “\(query)”.")
-            } else {
-                List {
-                    if !recurring.isEmpty {
-                        Section("Comes up again and again") {
-                            ForEach(recurring) { topic in topicRow(topic) }
-                        }
-                    }
-                    Section(recurring.isEmpty ? "Recent" : "Everything") {
-                        ForEach(topics) { topic in topicRow(topic) }
-                    }
-                }
-            }
-        }
-        .modifier(RefreshesIndex(model: model))
-    }
-
-    /// Chapters grouped by title (same words, any case or punctuation), newest first.
-    private var topics: [Topic] {
-        var order: [String] = []
-        var map: [String: Topic] = [:]
-        for entry in model.visibleEntries {
-            for chapter in entry.chapters where matches(query, chapter.title, chapter.gist ?? "", entry.title) {
-                let key = chapter.title.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted)
-                    .filter { !$0.isEmpty }.joined(separator: " ")
-                guard !key.isEmpty else { continue }
-                if map[key] == nil {
-                    order.append(key)
-                    map[key] = Topic(title: chapter.title, mentions: [])
-                }
-                map[key]?.mentions.append((entry, chapter))
-            }
-        }
-        return order.compactMap { map[$0] }
-    }
-
-    private func topicRow(_ topic: Topic) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(topic.title).font(.body.weight(.medium))
-            if let gist = topic.mentions.first?.1.gist, !gist.isEmpty {
-                Text(gist).font(.callout).foregroundColor(.secondary).lineLimit(2)
-            }
-            HStack(spacing: 10) {
-                ForEach(Array(topic.mentions.prefix(4).enumerated()), id: \.offset) { _, mention in
-                    MeetingLink(model: model, folder: mention.0.folder, label: mention.0.dayTitle, at: mention.1.start)
-                }
-                if topic.mentions.count > 4 {
-                    Text("+\(topic.mentions.count - 4) more").foregroundColor(.secondary)
-                }
-            }
-            .font(.caption)
-        }
-        .padding(.vertical, 3)
-    }
-}
-
 // MARK: - Weekly digest
 
 struct DigestMeetingRef: Codable, Hashable {
@@ -971,6 +885,8 @@ final class DigestModel: ObservableObject {
 struct DigestView: View {
     @ObservedObject var model: LibraryModel
     @ObservedObject var digestModel: DigestModel
+    /// Inside Project Status › Weekly Update: no page title, just the week and its controls.
+    var embedded = false
 
     private static let range: DateFormatter = {
         let f = DateFormatter()
@@ -980,16 +896,16 @@ struct DigestView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            PageHeader(title: "Weekly Digest", subtitle: subtitle) {
-                HStack(spacing: 6) {
-                    Button { digestModel.move(-1) } label: { Image(systemName: "chevron.left") }
-                        .help("The week before")
-                    Button("This Week") { digestModel.thisWeek() }
-                        .disabled(digestModel.isThisWeek)
-                    Button { digestModel.move(1) } label: { Image(systemName: "chevron.right") }
-                        .help("The week after")
-                        .disabled(digestModel.isThisWeek)
+            if embedded {
+                HStack(spacing: 8) {
+                    Text(subtitle).font(.headline)
+                    Spacer()
+                    weekButtons
                 }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+            } else {
+                PageHeader(title: "Weekly Digest", subtitle: subtitle) { weekButtons }
             }
             HStack(spacing: 10) {
                 Button {
@@ -1030,6 +946,18 @@ struct DigestView: View {
             digestModel.load()
         }
         .onChange(of: model.revision) { _, _ in digestModel.load() }
+    }
+
+    private var weekButtons: some View {
+        HStack(spacing: 6) {
+            Button { digestModel.move(-1) } label: { Image(systemName: "chevron.left") }
+                .help("The week before")
+            Button("This Week") { digestModel.thisWeek() }
+                .disabled(digestModel.isThisWeek)
+            Button { digestModel.move(1) } label: { Image(systemName: "chevron.right") }
+                .help("The week after")
+                .disabled(digestModel.isThisWeek)
+        }
     }
 
     private var subtitle: String {

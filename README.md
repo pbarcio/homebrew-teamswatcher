@@ -122,7 +122,7 @@ A project's page covers the last 7, 30 or 90 days or all time:
   - **Risks and issues:** add your own, or turn an open question from the project's calls into one. You set the severity and close them.
   - **People:** Sponsor, Approver, Decision maker, Contributor or Informed. It says so if nobody is named as approver.
   - **Resources:** links (SOW, board, shared folder), snippets to copy in one click, and a context note for before a call.
-- **Weekly Update:** **Draft Weekly Update** writes this week's status email for the client in 10 to 30 seconds, using the status you set, the meetings, commitments, milestones, risks and scope changes. Edit, then **Copy** or **Open as Email**.
+- **Weekly Update:** **Draft Weekly Update** writes this week's status email for the client in 10 to 30 seconds, using the status you set, the meetings, commitments, milestones, risks and scope changes. Edit, then **Copy** or **Open as Email**. Switch to **All Meetings This Week** for the week across every meeting: meetings, hours, people, decisions, open questions and action items, with **Write Highlights** for the main points. On Friday afternoons that week is saved to `Digests/` and you get a notification.
 - **Email:** the emails filed under the project.
 
 **Export to Markdown** (Home's **Export**, or the share button on a project page) writes one file per project into a folder you choose, plus `Index.md`: status, note, milestones, commitments, risks, people, decisions, open questions, linked meetings, links and snippets. Good for Obsidian, a wiki or a readable backup. The files are rewritten on each export.
@@ -153,7 +153,7 @@ The sidebar lists every meeting, grouped by date, project or type (click a heade
 - **Home**, **Today**, **I Owe** and **Waiting On** (see above).
 - **Ask All Meetings** (see [Ask My Meetings](#ask-my-meetings)).
 - **To Review:** meetings with voices to name or no summary yet, and pairs of recordings that look like one call (Teams dropped and rejoined), with **Join**.
-- **Decisions**, **People**, **Topics** and **Weekly Digest** (see [Across meetings](#across-meetings)), and **Project Status**.
+- **Decisions** and **People** (see [Across meetings](#across-meetings)), and **Project Status** (see [Projects](#projects)).
 
 **A meeting's page** has four tabs (⌘1–⌘4). Chips under the title show the date, length, project, who was there and what's open. Share it with **Copy Summary**, **Save as PDF**, **Word Document** or **Add Action Items to Reminders**. When the audio was kept, a playback bar shows who talked when, with bookmarks and action items as pins.
 
@@ -176,8 +176,6 @@ Built from what's already saved, so these open instantly and need no model:
 
 - **Decisions:** what each meeting decided, newest first, or switch to **Open Questions**.
 - **People:** everyone you've named, with what's open with them, what you've discussed and decided, their emails, and every meeting together. When one person shows up under two names ("Arthur" and "Arthur Nettleton"), right-click › **Merge Into…**, or use **Same person as…?** on their page. **Rename…** (right-click, or beside their name) changes a name everywhere the same way. Set each person's **Company** and **Project** on their page; they show in the list and the filter finds them. Their transcript lines, action items and remembered voice all move to the name you keep.
-- **Topics:** every meeting's chapters, recurring ones first.
-- **Weekly Digest:** a week on one page: meetings, hours, people, decisions, open questions and action items. **Write Highlights** adds the main points. On Friday afternoons it's saved to `Digests/` and you get a notification.
 - **Last time:** when a call starts and matches an earlier meeting, a notification says what happened last time (two minutes before, with the calendar on).
 
 ## Shortcuts in any app
