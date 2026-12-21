@@ -97,15 +97,18 @@ Group by project, person, due date or source, or show one project. Every row say
 
 Nothing is ever ticked off or closed for you.
 
-## Home and Today
+## Home
 
-![Home: every project ranked by what's overdue and due, with the status you set](docs/images/home.png)
+**Home** is what needs you now.
 
-**Home** shows every project on one page, ranked by facts: overdue first, then what's due soonest. Each row shows what you owe, what's overdue, what you're waiting on and for how long, the next due date and milestone, and the last meeting. Tiles at the top count what you owe, what's due today and what you're waiting on. **Export** writes the projects as Markdown (see [Projects](#projects)).
+- **Up next** (with the calendar on): today's remaining meetings, each with what happened last time: what was left open, what's owed and by whom. The next one opens expanded. Earlier meetings fold away, with their recordings.
+- **Today's calls** (or the last day's, first thing): the gist of each, with **Follow-up Email** and **Name voices** one click away.
+- **Due:** what you owe that's overdue or due today, to tick off (and say what you did). With nothing due, the newest things you owe without a date.
+- **New from recent calls and emails:** items to sort while they're fresh: **Mine** or **Not a commitment**.
+- **Looks done?** suggestions, and **Waiting a week or more** with **Nudge…**.
+- **Active projects:** only those with a meeting in the last two weeks or something due within a week, with what you owe, what you're waiting on, the last meeting and the next milestone. The rest are a click away in Project Status.
 
-**Project status** (On track, At risk or Stalled) is set only by you, from the chip on Home or the project's page, and shown as "set by you · Dec 7". TeamsWatcher never changes it.
-
-**Today** shows what you owe today and what's overdue, new items from yesterday's calls to sort (**Mine** or **Not a Commitment**), "Looks done?" suggestions, things others owe you that have gone quiet for a week, today's and yesterday's meetings, and today's calendar if it's on.
+**Export** writes the projects as Markdown (see [Projects](#projects)). **Project status** (On track, At risk or Stalled) is set only by you, from the chip on a project's card or page, and shown as "set by you · Dec 7". TeamsWatcher never changes it.
 
 ## Projects
 
@@ -116,7 +119,7 @@ Put meetings under a client, team or piece of work. In **Settings › Notes**, g
 A project's page covers the last 7, 30 or 90 days or all time:
 
 - **Overview:** "Where it stands" from the latest meeting, plus cards for decisions, open questions, milestones, commitments, meetings, people and topics.
-- **Commitments**, **Meetings** and **Decisions.** Right-click a decision › **Mark as Scope Change…** to record what it was before and after.
+- **Commitments**, **Meetings** and **Decisions** (switch to **Open Questions** there). Right-click a decision › **Mark as Scope Change…** to record what it was before and after.
 - **Plan**, set by you and never worked out for you:
   - **Milestones:** key dates with a plain countdown ("in 5 days", "3 days past its date").
   - **Risks and issues:** add your own, or turn an open question from the project's calls into one. You set the severity and close them.
@@ -150,10 +153,10 @@ While a TeamsWatcher window is open, the app is in the Dock and the ⌘Tab switc
 The sidebar lists every meeting, grouped by date, project or type (click a header to collapse it, ⌥-click for all). Rows show the call's length and an orange count of open action items, or a person icon when voices need names. Above the list:
 
 - **Live now:** the call being recorded (see [Live Captions](#live-captions)).
-- **Home**, **Today**, **I Owe** and **Waiting On** (see above).
+- **Home**, **I Owe** and **Waiting On** (see above).
 - **Ask All Meetings** (see [Ask My Meetings](#ask-my-meetings)).
 - **To Review:** meetings with voices to name or no summary yet, and pairs of recordings that look like one call (Teams dropped and rejoined), with **Join**.
-- **Decisions** and **People** (see [Across meetings](#across-meetings)), and **Project Status** (see [Projects](#projects)).
+- **People** (see [Across meetings](#across-meetings)) and **Project Status** (see [Projects](#projects)).
 
 **A meeting's page** has four tabs (⌘1–⌘4). Chips under the title show the date, length, project, who was there and what's open. Share it with **Copy Summary**, **Save as PDF**, **Word Document** or **Add Action Items to Reminders**. When the audio was kept, a playback bar shows who talked when, with bookmarks and action items as pins.
 
@@ -174,7 +177,6 @@ The sidebar lists every meeting, grouped by date, project or type (click a heade
 
 Built from what's already saved, so these open instantly and need no model:
 
-- **Decisions:** what each meeting decided, newest first, or switch to **Open Questions**.
 - **People:** everyone you've named, with what's open with them, what you've discussed and decided, their emails, and every meeting together. When one person shows up under two names ("Arthur" and "Arthur Nettleton"), right-click › **Merge Into…**, or use **Same person as…?** on their page. **Rename…** (right-click, or beside their name) changes a name everywhere the same way. Set each person's **Company** and **Project** on their page; they show in the list and the filter finds them. Their transcript lines, action items and remembered voice all move to the name you keep.
 - **Last time:** when a call starts and matches an earlier meeting, a notification says what happened last time (two minutes before, with the calendar on).
 

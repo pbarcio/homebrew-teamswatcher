@@ -973,7 +973,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         } else if info["today"] as? Bool == true {
             DispatchQueue.main.async {
                 self.openLibrary()
-                self.libraryModel?.selection = LibraryModel.todayID
+                self.libraryModel?.selection = LibraryModel.homeID
             }
         } else if let folder = info["speakers"] as? String {
             DispatchQueue.main.async {
@@ -1782,11 +1782,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             }
         }
         list += [
-            QuickCommand(title: "Today", symbol: "sun.max", keywords: "today yesterday open action items") { [weak self] in
-                self?.openLibrary()
-                self?.libraryModel?.selection = LibraryModel.todayID
-            },
-            QuickCommand(title: "Home", symbol: "house", keywords: "home projects overview portfolio") { [weak self] in
+            QuickCommand(title: "Home", symbol: "house", keywords: "home today calendar next due projects overview") { [weak self] in
                 self?.openLibrary()
                 self?.libraryModel?.selection = LibraryModel.homeID
             },

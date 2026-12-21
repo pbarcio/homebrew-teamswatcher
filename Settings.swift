@@ -864,7 +864,7 @@ struct ProjectsSection: View {
             } footer: {
                 Text("A meeting goes under the first project whose words appear in its name (with no words, the "
                      + "project's own name). You can also choose a project on a meeting's page; later meetings "
-                     + "with the same name follow it. The sidebar, Decisions, People, Project Status and Ask can then show "
+                     + "with the same name follow it. The sidebar, People, Project Status and Ask can then show "
                      + "just one project.")
                     .font(.caption)
                     .foregroundColor(.secondary)
@@ -1122,8 +1122,8 @@ struct BackfillSection: View {
         } header: {
             Text("Older meetings")
         } footer: {
-            footnote("Writes what's missing with the local model, newest meetings first, so Decisions, People, "
-                     + "Project Status, briefs and Ask can use them. It runs in the background (about a minute per meeting) "
+            footnote("Writes what's missing with the local model, newest meetings first, so Project Status, People, "
+                     + "briefs and Ask can use them. It runs in the background (about a minute per meeting) "
                      + "and pauses during calls. Stop any time; it carries on from there next time. Meetings that "
                      + "only have a generic name, like \"Microsoft Teams call\", get a title from their summary, and a "
                      + "name many meetings share gets the topic added: \"Teams NRC · Label printing fix\".")

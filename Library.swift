@@ -461,7 +461,6 @@ final class LibraryModel: ObservableObject {
     static let waitingID = "__waiting__"
     static let homeID = "__home__"
     static let liveID = "__live__"
-    static let decisionsID = "__decisions__"
     static let peopleID = "__people__"
     static let todayID = "__today__"
     static let askAllID = "__ask__"
@@ -1569,7 +1568,6 @@ struct LibraryView: View {
                 }
                 Section {
                     Label("Home", systemImage: "house").tag(LibraryModel.homeID)
-                    Label("Today", systemImage: "sun.max").tag(LibraryModel.todayID)
                     Label("Ask All Meetings", systemImage: "sparkle.magnifyingglass").tag(LibraryModel.askAllID)
                     Label {
                         HStack {
@@ -1616,7 +1614,6 @@ struct LibraryView: View {
                     .help("Voices to name and meetings without a summary")
                 }
                 Section {
-                    Label("Decisions", systemImage: "checkmark.seal").tag(LibraryModel.decisionsID)
                     Label("People", systemImage: "person.2").tag(LibraryModel.peopleID)
                     Label("Project Status", systemImage: "folder.badge.gearshape").tag(LibraryModel.projectID)
                 }
@@ -1689,7 +1686,7 @@ struct LibraryView: View {
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-            } else if model.selection == LibraryModel.homeID {
+            } else if model.selection == LibraryModel.homeID || model.selection == LibraryModel.todayID {
                 HomeView(model: model, insights: model.insights)
             } else if model.selection == LibraryModel.actionsID {
                 ActionItemsView(model: model, mode: .mine)
@@ -1703,12 +1700,8 @@ struct LibraryView: View {
                 }
             } else if model.selection == LibraryModel.reviewID {
                 ToReviewView(model: model, openSettings: model.openSettings)
-            } else if model.selection == LibraryModel.decisionsID {
-                DecisionsView(model: model, insights: model.insights)
             } else if model.selection == LibraryModel.peopleID {
                 PeopleView(model: model, insights: model.insights)
-            } else if model.selection == LibraryModel.todayID {
-                TodayView(model: model)
             } else if model.selection == LibraryModel.projectID {
                 ProjectStatusView(model: model, insights: model.insights)
             } else if let meeting = model.selectedMeeting {
@@ -1761,7 +1754,7 @@ struct LibraryView: View {
         .frame(minWidth: 860, minHeight: 520)
     }
 
-    /// "All meetings ▾": show one project's meetings, here and on the Decisions, People and Project Status pages.
+    /// "All meetings ▾": show one project's meetings, here and on the People and Project Status pages.
     private var projectBar: some View {
         let projects = model.knownProjects
         return HStack(spacing: 10) {
