@@ -180,6 +180,8 @@ struct Config: Codable {
     var lightByDefault = true
     /// The Live Captions panel stays dark (readable over a meeting) whatever the appearance.
     var liveCaptionsDark = true
+    /// In the Dock and ⌘Tab: "whileOpen" (while a TeamsWatcher window is open), "always" or "never".
+    var dockIcon = "whileOpen"
 
     init() {}
 
@@ -225,6 +227,7 @@ struct Config: Codable {
         if let v = try c.decodeIfPresent(Bool.self, forKey: .menuBarTimer) { menuBarTimer = v }
         if let v = try c.decodeIfPresent(Bool.self, forKey: .quietMenuIcon) { quietMenuIcon = v }
         if let v = try c.decodeIfPresent(Bool.self, forKey: .liveCaptionsDark) { liveCaptionsDark = v }
+        if let v = try c.decodeIfPresent(String.self, forKey: .dockIcon) { dockIcon = v }
         // Settings from the Teams-only version.
         let legacy = try decoder.container(keyedBy: LegacyKeys.self)
         if !c.contains(.captureAppAudioOnly),
@@ -810,6 +813,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     var lastUpdateCheck = UserDefaults.standard.object(forKey: "lastUpdateCheck") as? Date ?? Date()
 
     var current: Session?
+    /// Set once Quit was confirmed, so the system quit goes ahead.
+    var confirmedQuit = false
     var processing: [Session] = []
     var paused = false
     var skipCurrentCall = false
@@ -821,6 +826,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         applyConfig(loadConfig())
+        watchWindowsForDock()
         buildMenu()
         registerHotKey()
         setUpNotifications()
@@ -862,6 +868,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     /// Light, dark or the Mac's own appearance, for every TeamsWatcher window and the menu.
     func applyAppearance() {
+        updateDockIcon()
         switch config.appearance {
         case "light": NSApp.appearance = NSAppearance(named: .aqua)
         case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
@@ -2419,6 +2426,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         config.menuBarTimer = model.menuBarTimer
         config.quietMenuIcon = model.quietMenuIcon
         config.liveCaptionsDark = model.liveCaptionsDark
+        config.dockIcon = model.dockIcon
         libraryModel?.calendarEnabled = model.useCalendar
         ProjectsFile.save(model.projects)
         libraryModel?.insights.refresh(expand(config.ownscribePath))
@@ -2490,21 +2498,69 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             guard alert.runModal() == .alertFirstButtonReturn else { return }
             if current != nil { stopRecording(reason: "app quit") }
         }
+        confirmedQuit = true
         NSApp.terminate(nil)
+    }
+
+    // MARK: Dock and ⌘Tab
+
+    /// Quit from the Dock or ⌘Q asks first while a call is recording or processing, like the menu's Quit.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if confirmedQuit || (current == nil && processing.isEmpty) { return .terminateNow }
+        DispatchQueue.main.async { [weak self] in self?.quit() }
+        return .terminateCancel
+    }
+
+    /// Clicking the Dock icon with no window open opens the meetings window.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag { openLibrary() }
+        return true
+    }
+
+    private func watchWindowsForDock() {
+        let center = NotificationCenter.default
+        for name in [NSWindow.didBecomeKeyNotification, NSWindow.didBecomeMainNotification,
+                     NSWindow.didDeminiaturizeNotification] {
+            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in self?.updateDockIcon() }
+        }
+        center.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { [weak self] note in
+            self?.updateDockIcon(closing: note.object as? NSWindow)
+        }
+    }
+
+    /// TeamsWatcher shows in the Dock and ⌘Tab while one of its windows is open (or always,
+    /// or never, from Settings), and goes back to the menu bar alone when they're closed.
+    func updateDockIcon(closing: NSWindow? = nil) {
+        let open = NSApp.windows.contains { window in
+            window !== closing && !(window is NSPanel) && window.styleMask.contains(.titled)
+                && (window.isVisible || window.isMiniaturized)
+        }
+        let want: NSApplication.ActivationPolicy
+        switch config.dockIcon {
+        case "always": want = .regular
+        case "never": want = .accessory
+        default: want = open ? .regular : .accessory
+        }
+        guard NSApp.activationPolicy() != want else { return }
+        NSApp.setActivationPolicy(want)
+        if want == .regular, open { NSApp.activate() }
     }
 }
 
 // MARK: - Keyboard menu
 
-/// A menu bar app has no menu bar, but macOS still looks in the main menu for ⌘C, ⌘V and the
-/// other standard shortcuts. Without this menu they do nothing in text fields and lists.
-/// It's never shown; it only makes the keys work.
+/// macOS looks in the main menu for ⌘C, ⌘V and the other standard shortcuts; without it they do
+/// nothing in text fields and lists. It shows in the menu bar while TeamsWatcher is in the Dock.
 func makeKeyboardMenu() -> NSMenu {
     let main = NSMenu()
 
     let appItem = NSMenuItem()
     let appMenu = NSMenu(title: "TeamsWatcher")
+    appMenu.addItem(withTitle: "Settings…", action: #selector(AppDelegate.openSettings), keyEquivalent: ",")
+    appMenu.addItem(.separator())
     appMenu.addItem(withTitle: "Hide TeamsWatcher", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+    appMenu.addItem(.separator())
+    appMenu.addItem(withTitle: "Quit TeamsWatcher", action: #selector(AppDelegate.quit), keyEquivalent: "q")
     appItem.submenu = appMenu
     main.addItem(appItem)
 

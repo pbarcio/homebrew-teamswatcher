@@ -57,6 +57,7 @@ final class SettingsModel: ObservableObject {
     @Published var useCalendar = false
     @Published var meetingReminders = true
     @Published var appearance = "light"
+    @Published var dockIcon = "whileOpen"
     @Published var menuBarTimer = false
     @Published var quietMenuIcon = false
     @Published var liveCaptionsDark = true
@@ -127,6 +128,7 @@ final class SettingsModel: ObservableObject {
         useCalendar = config.useCalendar
         meetingReminders = config.meetingReminders
         appearance = config.appearance
+        dockIcon = config.dockIcon
         menuBarTimer = config.menuBarTimer
         quietMenuIcon = config.quietMenuIcon
         liveCaptionsDark = config.liveCaptionsDark
@@ -688,10 +690,15 @@ struct AboutTab: View {
                         Text("Easier to read over a meeting. Off, the panel follows the appearance above.")
                     }
                 }
+                Picker("In the Dock and ⌘Tab", selection: $model.dockIcon) {
+                    Text("While a window is open").tag("whileOpen")
+                    Text("Always").tag("always")
+                    Text("Never (menu bar only)").tag("never")
+                }
             } header: {
                 Text("Appearance")
             } footer: {
-                footnote("System follows your Mac's Light or Dark Mode.")
+                footnote("System follows your Mac's Light or Dark Mode. TeamsWatcher always stays in the menu bar.")
             }
             Section("TeamsWatcher \(version)") {
                 HStack {

@@ -142,6 +142,8 @@ During a call the icon turns red and the menu adds **Live Captions** (⌥⌘L), 
 
 ## The meetings window
 
+While a TeamsWatcher window is open, the app is in the Dock and the ⌘Tab switcher like any other app; close the windows and it's back to the menu bar alone. **Settings › About › In the Dock and ⌘Tab** can make it always or never show there.
+
 The sidebar lists every meeting, grouped by date, project or type (click a header to collapse it, ⌥-click for all). Rows show the call's length and an orange count of open action items, or a person icon when voices need names. Above the list:
 
 - **Live now:** the call being recorded (see [Live Captions](#live-captions)).
@@ -276,7 +278,7 @@ Everything is set in the app (**Settings…**, ⌘,).
 | **Recording** | What's written after each call, which apps start a recording, options during a call, the calendar, briefs and weekly digest, shortcuts in any app |
 | **People & Language** | Your name, telling voices apart, remembered voices, languages and translation, Spell These Correctly, the Whisper model |
 | **Notes** | The recordings folder, meeting names, the notes file and an extra copy, projects, Review Older Meetings, skipping short calls, Tidy |
-| **About** | Appearance (light by default), version and updates, logs, the welcome tour |
+| **About** | Appearance (light by default), whether TeamsWatcher shows in the Dock and ⌘Tab, version and updates, logs, the welcome tour |
 
 Settings are stored in `~/.config/teamswatcher/config.json` and `~/.config/ownscribe/config.toml`. Updates never overwrite your changes to the latter; new defaults are saved alongside as `config.toml.new`.
 
