@@ -782,6 +782,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     var lastCalendarCheck = Date.distantPast
     /// Calendar meetings already announced ("starts in 2 minutes").
     var announcedMeetings: Set<String> = []
+    /// Meetings announced today, for when their notification is clicked.
+    var upcoming: [String: CalendarMeeting] = [:]
     let eventKit = CalendarLink()
     /// The menu bar icon shows a bookmark until then, confirming a bookmark.
     var bookmarkFlashUntil = Date.distantPast
@@ -911,7 +913,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     /// with `reveal`, it shows the file selected in its Finder folder instead.
     func notify(_ title: String, _ body: String, open path: String? = nil, reveal: Bool = false,
                 nameSpeakersIn speakersFolder: String? = nil, openLive: Bool = false, openDigest: Bool = false,
-                openToday: Bool = false, meeting: String? = nil) {
+                openToday: Bool = false, meeting: String? = nil, prepare: String? = nil) {
         guard config.notifications else { return }
         guard clickableNotifications else {
             notifyViaAppleScript(title, body)
@@ -925,6 +927,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         if openLive { content.userInfo["live"] = true }
         if openDigest { content.userInfo["digest"] = true }
         if openToday { content.userInfo["today"] = true }
+        if let prepare { content.userInfo["prepare"] = prepare }
         if let meeting {
             // Buttons on the notification: Open Follow-up Email, and Name Speakers when voices are left.
             content.userInfo["meeting"] = meeting
@@ -976,6 +979,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             DispatchQueue.main.async { self.openLiveInLibrary() }
         } else if info["digest"] as? Bool == true {
             DispatchQueue.main.async { self.openDigest() }
+        } else if let id = info["prepare"] as? String {
+            DispatchQueue.main.async {
+                self.openLibrary()
+                if let meeting = self.upcoming[id] {
+                    self.libraryModel?.prepare(meeting)
+                } else {  // from before the app was last started
+                    self.libraryModel?.selection = LibraryModel.homeID
+                }
+            }
         } else if info["today"] as? Bool == true {
             DispatchQueue.main.async {
                 self.openLibrary()
@@ -1963,7 +1975,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 return
             }
             let filed = result["filed"] as? [[String: Any]] ?? []
-            guard !filed.isEmpty else { return }
+            guard !filed.isEmpty else {
+                self.libraryModel?.reloadUnsorted()
+                return
+            }
             var byProject: [String: Int] = [:]
             for row in filed { byProject[(row["project"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "No project", default: 0] += 1 }
             let parts = byProject.sorted { $0.value > $1.value }.map { "\($0.key) \($0.value)" }
@@ -2003,17 +2018,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         }
     }
 
-    /// A couple of minutes before a calendar meeting you've had before: what happened last time.
+    /// About ten minutes before a calendar meeting: what's between you and the people in it, if anything.
     func announceUpcomingMeetings() {
         guard config.useCalendar, config.meetingReminders, current == nil else { return }
         let now = Date()
-        for meeting in eventKit.meetings(from: now.addingTimeInterval(30), to: now.addingTimeInterval(180))
+        upcoming = upcoming.filter { $0.value.end > now }
+        for meeting in eventKit.meetings(from: now.addingTimeInterval(30), to: now.addingTimeInterval(10 * 60 + 30))
         where meeting.start > now.addingTimeInterval(30) && !announcedMeetings.contains(meeting.id) {
             announcedMeetings.insert(meeting.id)
-            Brief.load(expand(config.ownscribePath), title: meeting.title, before: meeting.start) { [weak self] brief in
-                guard let self, let brief else { return }
+            guard !meeting.attendees.isEmpty || meeting.isOnline else { continue }  // focus time, reminders to yourself
+            Prep.load(expand(config.ownscribePath), meeting) { [weak self] prep in
+                guard let self, let prep else { return }
                 let time = clockFormatter.string(from: meeting.start)
-                self.notify("\(meeting.title) at \(time)", brief.oneLine, openToday: true)
+                self.upcoming[meeting.id] = meeting
+                self.notify("\(meeting.title) at \(time)", prep.oneLine + ". Click to prepare.", prepare: meeting.id)
             }
         }
     }
@@ -2042,10 +2060,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         }
         let model = askModel ?? AskModel()
         model.ownscribePath = expand(config.ownscribePath)
+        model.openSource = { [weak self] source in
+            guard let self else { return }
+            self.openLibrary()
+            self.libraryModel?.reload { [weak self] in self?.libraryModel?.open(source) }
+        }
         askModel = model
         let window = askWindow ?? {
             let w = NSWindow(contentViewController: NSHostingController(rootView: AskView(model: model).themed()))
-            w.title = "Ask My Meetings"
+            w.title = "Ask"
             w.styleMask = [.titled, .closable, .resizable, .miniaturizable]
             w.isReleasedWhenClosed = false
             w.setContentSize(NSSize(width: 620, height: 640))

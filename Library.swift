@@ -23,7 +23,7 @@ struct MeetingItem: Identifiable, Hashable {
     var unnamed: Int
     /// "call", "room" (in person) or "memo", from meeting.json.
     var kind = "call"
-    /// Taken off To Review by hand (meeting.json "review_dismissed").
+    /// Taken off the Inbox by hand (meeting.json "review_dismissed").
     var dismissed = false
 
     var kindLabel: String { kind == "room" ? "In person" : kind == "memo" ? "Memo" : "Call" }
@@ -76,12 +76,48 @@ struct ActionEntry: Identifiable, Hashable {
     var touched: String? = nil
     /// Brought back from before the fresh-start date.
     var kept = false
+    /// The model missed it; you typed it in on the meeting's page.
+    var added = false
 
     /// The key other items use to point at this one.
     var key: String { LibraryModel.suggestionKey(folder: meetingID, id: id) }
     var isTyped: Bool { source == "typed" }
     var isEmail: Bool { source == "email" }
     var isMeeting: Bool { source == "meeting" }
+}
+
+/// The small JSON files in the recording folders, kept parsed until they change (by date and size),
+/// so reloading the lists only reads what's new.
+enum JSONCache {
+    private struct Kept {
+        let seconds: Int
+        let nanoseconds: Int
+        let size: Int64
+        let object: [String: Any]
+    }
+
+    private static let lock = NSLock()
+    private static var kept: [String: Kept] = [:]
+
+    static func object(_ url: URL) -> [String: Any]? {
+        let path = url.path
+        var info = stat()
+        guard stat(path, &info) == 0 else { return nil }
+        let seconds = Int(info.st_mtimespec.tv_sec), nanoseconds = Int(info.st_mtimespec.tv_nsec)
+        let size = Int64(info.st_size)
+        lock.lock()
+        let known = kept[path]
+        lock.unlock()
+        if let known, known.seconds == seconds, known.nanoseconds == nanoseconds, known.size == size {
+            return known.object
+        }
+        guard let data = try? Data(contentsOf: url),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        lock.lock()
+        kept[path] = Kept(seconds: seconds, nanoseconds: nanoseconds, size: size, object: object)
+        lock.unlock()
+        return object
+    }
 }
 
 /// An email dragged in (`.emails/<folder>/email.json` in the notes folder).
@@ -102,19 +138,35 @@ enum EmailsFile {
     static func folder(_ root: URL) -> URL { root.appendingPathComponent(".emails", isDirectory: true) }
 
     static func info(_ folder: URL) -> [String: Any]? {
-        guard let data = try? Data(contentsOf: folder.appendingPathComponent("email.json")) else { return nil }
-        return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        JSONCache.object(folder.appendingPathComponent("email.json"))
     }
+
+    private static let sentFormats: [DateFormatter] = ["yyyy-MM-dd'T'HH:mmXXXXX", "yyyy-MM-dd'T'HH:mm", "yyyy-MM-dd"]
+        .map { format in
+            let f = DateFormatter()
+            f.locale = Locale(identifier: "en_US_POSIX")
+            f.timeZone = .autoupdatingCurrent
+            f.dateFormat = format
+            return f
+        }
 
     static func parseSent(_ value: String?) -> Date? {
         guard let value else { return nil }
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        for format in ["yyyy-MM-dd'T'HH:mmXXXXX", "yyyy-MM-dd'T'HH:mm", "yyyy-MM-dd"] {
-            f.dateFormat = format
-            if let date = f.date(from: value) { return date }
+        for format in sentFormats {
+            if let date = format.date(from: value) { return date }
         }
         return nil
+    }
+
+    /// Emails to you that Mail sync found no project for (`.emails/unsorted.json`), newest first.
+    static func unsorted(_ root: URL) -> [InboxEmail] {
+        let rows = JSONCache.object(folder(root).appendingPathComponent("unsorted.json"))?["emails"] as? [[String: Any]]
+        return (rows ?? []).compactMap { row -> InboxEmail? in
+            guard let id = row["id"] as? String, let path = row["path"] as? String else { return nil }
+            return InboxEmail(id: id, path: path, subject: row["subject"] as? String ?? "(no subject)",
+                              from: row["from"] as? String ?? "", fromAddress: row["from_address"] as? String ?? "",
+                              sent: parseSent(row["sent"] as? String), preview: row["preview"] as? String ?? "")
+        }
     }
 
     /// Every imported email, newest first.
@@ -153,22 +205,11 @@ enum TypedCommitments {
     static func add(root: URL, text: String, owner: String?, project: String?, dueDate: String?) -> String? {
         let dir = Self.folder(root)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let url = ActionsFile.url(dir)
-        var object: [String: Any] = ["version": 1, "items": []]
-        if let data = try? Data(contentsOf: url),
-           let existing = try? JSONSerialization.jsonObject(with: data) as? [String: Any] { object = existing }
-        var items = object["items"] as? [[String: Any]] ?? []
-        let id = String(UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased().prefix(8))
-        var item: [String: Any] = ["id": id, "text": text, "done": false, "dismissed": false,
-                                   "created": DigestModel.dayString(Date())]
+        var item: [String: Any] = ["text": text, "created": DigestModel.dayString(Date())]
         if let owner, !owner.isEmpty { item["owner"] = owner }
         if let project, !project.isEmpty { item["project"] = project }
         if let dueDate { item["due_date"] = dueDate }
-        items.append(item)
-        object["items"] = items
-        guard let out = try? JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys]),
-              (try? out.write(to: url)) != nil else { return nil }
-        return id
+        return ActionsFile.append(dir, item)
     }
 }
 
@@ -397,9 +438,7 @@ enum ActionsFile {
     static func url(_ folder: URL) -> URL { folder.appendingPathComponent("actions.json") }
 
     static func read(_ folder: URL) -> [[String: Any]] {
-        guard let data = try? Data(contentsOf: url(folder)),
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [] }
-        return object["items"] as? [[String: Any]] ?? []
+        JSONCache.object(url(folder))?["items"] as? [[String: Any]] ?? []
     }
 
     /// Sets (or, with nil, removes) one field of one item, keeping everything else in the file.
@@ -408,12 +447,54 @@ enum ActionsFile {
               var object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               var items = object["items"] as? [[String: Any]],
               let index = items.firstIndex(where: { $0["id"] as? String == id }) else { return false }
+        // What the model had said, the first time you change it, so the next lists learn from it.
+        if let was = ["owner": "owner_was", "due_date": "due_was"][key], items[index][was] == nil {
+            let old = items[index][key] as? String ?? ""
+            if old != (value as? String ?? "") { items[index][was] = old }
+        }
         if let value { items[index][key] = value } else { items[index].removeValue(forKey: key) }
         if key != "touched" { items[index]["touched"] = DigestModel.dayString(Date()) }  // keeps it from going stale
         object["items"] = items
         guard let out = try? JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys])
         else { return false }
         return (try? out.write(to: url(folder))) != nil
+    }
+
+    /// Puts back several fields at once (nil removes one), for Undo.
+    static func setFields(_ folder: URL, id: String, _ fields: [String: Any?]) -> Bool {
+        guard let data = try? Data(contentsOf: url(folder)),
+              var object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              var items = object["items"] as? [[String: Any]],
+              let index = items.firstIndex(where: { $0["id"] as? String == id }) else { return false }
+        for (key, value) in fields {
+            if let value { items[index][key] = value } else { items[index].removeValue(forKey: key) }
+        }
+        object["items"] = items
+        guard let out = try? JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys])
+        else { return false }
+        return (try? out.write(to: url(folder))) != nil
+    }
+
+    /// Adds an item to a folder's list and returns its id (nil if it couldn't be saved).
+    @discardableResult
+    static func append(_ folder: URL, _ fields: [String: Any]) -> String? {
+        let url = Self.url(folder)
+        var object: [String: Any] = ["version": 1, "items": []]
+        if FileManager.default.fileExists(atPath: url.path) {
+            // A list that can't be read is left alone, never replaced.
+            guard let data = try? Data(contentsOf: url),
+                  let existing = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+            object = existing
+        }
+        var items = object["items"] as? [[String: Any]] ?? []
+        let id = String(UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased().prefix(8))
+        var item: [String: Any] = ["id": id, "done": false, "dismissed": false]
+        item.merge(fields) { _, new in new }
+        items.append(item)
+        object["items"] = items
+        guard let out = try? JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys]),
+              (try? out.write(to: url)) != nil else { return nil }
+        return id
     }
 
     /// Puts the items in the order of *ids*; items not named keep their places.
@@ -473,16 +554,35 @@ final class LibraryModel: ObservableObject {
     static let askAllID = "__ask__"
     static let reviewID = "__review__"
     static let projectID = "__project__"
+    static let prepID = "__prep__"
 
-    @Published var meetings: [MeetingItem] = []
+    @Published var meetings: [MeetingItem] = [] { didSet { meetingsVersion += 1 } }
     @Published var selection: String?
     @Published var searchText = "" { didSet { if !searchText.isEmpty { buildIndexIfNeeded() } } }
     @Published var tab: Tab = .summary
-    @Published var actions: [ActionEntry] = []
+    @Published var actions: [ActionEntry] = [] { didSet { actionsVersion += 1 } }
     /// Emails dragged in, newest first.
     @Published var emails: [EmailItem] = []
     /// "Looks done?" suggestions, by "<folder name>|<item id>".
-    @Published var suggestions: [String: Suggestion] = [:]
+    @Published var suggestions: [String: Suggestion] = [:] { didSet { suggestionsVersion += 1 } }
+    /// Emails to you that Mail sync found no project for: sorted in the Inbox.
+    @Published var unsorted: [InboxEmail] = [] { didSet { unsortedVersion += 1 } }
+    /// Emails being filed from the Inbox right now.
+    @Published var filing = 0
+    private var filingQueue: [(email: InboxEmail, project: String)] = []
+    private var filingNow = false
+    /// Filed or skipped here, so a list read before that was saved doesn't bring them back.
+    private var handledEmails: Set<String> = []
+    /// The meeting on the Prepare page (from its notification or Home).
+    @Published var preparing: CalendarMeeting?
+    /// Meetings whose action items you've checked, by the date and time in the folder's name.
+    @Published var checkedStamps: Set<String> = []
+    private var recheck: [String: DispatchWorkItem] = [:]
+    /// Go up when what they count changes: the lists below are worked out once per change.
+    private var meetingsVersion = 0
+    private var actionsVersion = 0
+    private var suggestionsVersion = 0
+    private var unsortedVersion = 0
     /// Posts a notification (set by the app).
     var notify: ((String, String) -> Void)?
     /// Emails dropped on the window, waiting for a project to be chosen.
@@ -517,10 +617,11 @@ final class LibraryModel: ObservableObject {
     @Published var speakersSheet: String?
     /// Correct Spelling…: the meeting it was opened on, and the words to replace.
     @Published var correction: (meetingID: String, wrong: String)?
-    /// Questions across every meeting (the sidebar's Ask All Meetings).
+    /// Questions across every meeting (the sidebar's Ask).
     lazy var askAll: AskModel = {
         let model = AskModel()
         model.ownscribePath = ownscribePath
+        model.openSource = { [weak self] in self?.open($0) }
         return model
     }()
     /// Show only this project's meetings ("" = meetings in no project; nil = all).
@@ -530,7 +631,11 @@ final class LibraryModel: ObservableObject {
 
     init() {
         // The sidebar's project filter reads the index: redraw when it changes.
-        insightsWatcher = insights.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+        insightsWatcher = insights.$entries.dropFirst().sink { [weak self] _ in self?.objectWillChange.send() }
+        // Items from before the Inbox existed aren't "new": it starts with the last three days.
+        if UserDefaults.standard.string(forKey: "inboxStart") == nil {
+            UserDefaults.standard.set(DigestModel.dayString(Date().addingTimeInterval(-3 * 86400)), forKey: "inboxStart")
+        }
         // Redraw the lists when the fresh-start date is changed in Settings.
         var lastFresh = UserDefaults.standard.string(forKey: "freshStart") ?? ""
         freshStartWatcher = NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
@@ -550,7 +655,11 @@ final class LibraryModel: ObservableObject {
     var openNotes: ((String) -> Void)?
     /// Opens the Settings window (on Notes, for Review Older Meetings).
     var openSettings: (() -> Void)?
-    private var index: [String: String] = [:]  // folder → lowercased transcript + summary
+    /// folder → lowercased transcript + summary, and the files' dates they were read at
+    private var index: [String: (stamp: String, text: String)] = [:]
+    private var indexing = false
+    private var indexVersion = 0
+    private var reloads = 0
     private var askModels: [String: AskModel] = [:]
     private var speakersModels: [String: SpeakersModel] = [:]
 
@@ -560,16 +669,22 @@ final class LibraryModel: ObservableObject {
         let root = URL(fileURLWithPath: rootPath)
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let found = Self.scan(root)
-            let actions = Self.loadActions(found, root: root)
             let emails = EmailsFile.scan(root)
+            let actions = Self.loadActions(found, root: root, emails: emails)
+            let unsorted = EmailsFile.unsorted(root)
+            let checked = Self.readChecked(root)
             DispatchQueue.main.async {
                 guard let self else { return }
-                self.meetings = found
-                self.actions = actions
-                self.emails = emails
+                // Only what changed, so an open page isn't redrawn for nothing.
+                if self.meetings != found { self.meetings = found }
+                if self.actions != actions { self.actions = actions }
+                if self.emails != emails { self.emails = emails }
+                let waiting = unsorted.filter { !self.handledEmails.contains($0.id) }
+                if self.unsorted != waiting { self.unsorted = waiting }
+                if self.checkedStamps != checked { self.checkedStamps = checked }
                 self.refreshSuggestions()
-                self.index = [:]
-                self.indexReady = false
+                self.reloads += 1
+                if self.indexReady { self.indexReady = false }
                 if !self.searchText.isEmpty { self.buildIndexIfNeeded() }
                 if self.selection == nil { self.selection = Self.homeID }
                 self.insights.refresh(self.ownscribePath)
@@ -604,8 +719,7 @@ final class LibraryModel: ObservableObject {
             let actions = ActionsFile.read(folder)
             var unnamed = 0
             var hasSpeakers = false
-            if let data = try? Data(contentsOf: folder.appendingPathComponent("speakers.json")),
-               let record = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+            if let record = JSONCache.object(folder.appendingPathComponent("speakers.json")),
                let speakers = record["speakers"] as? [[String: Any]] {
                 hasSpeakers = !speakers.isEmpty
                 unnamed = speakers.filter {
@@ -615,8 +729,7 @@ final class LibraryModel: ObservableObject {
             }
             var kind = "call"
             var dismissed = false
-            if let data = try? Data(contentsOf: folder.appendingPathComponent("meeting.json")),
-               let info = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            if let info = JSONCache.object(folder.appendingPathComponent("meeting.json")) {
                 if let value = info["kind"] as? String, ["room", "memo"].contains(value) { kind = value }
                 dismissed = info["review_dismissed"] as? Bool ?? false
             }
@@ -628,7 +741,7 @@ final class LibraryModel: ObservableObject {
         return items.sorted { $0.started > $1.started }
     }
 
-    static func loadActions(_ meetings: [MeetingItem], root: URL) -> [ActionEntry] {
+    static func loadActions(_ meetings: [MeetingItem], root: URL, emails: [EmailItem]? = nil) -> [ActionEntry] {
         func entries(_ folder: URL, meetingID: String, title: String, started: Date, source: String) -> [ActionEntry] {
             ActionsFile.read(folder).compactMap { raw -> ActionEntry? in
                 guard let text = raw["text"] as? String, let id = raw["id"] as? String,
@@ -644,7 +757,7 @@ final class LibraryModel: ObservableObject {
                                    doneAt: raw["done_at"] as? String,
                                    snoozedUntil: raw["snoozed_until"] as? String,
                                    touched: raw["touched"] as? String,
-                                   kept: raw["kept"] as? Bool ?? false)
+                                   kept: raw["kept"] as? Bool ?? false, added: raw["added"] as? Bool ?? false)
             }
         }
         let fromMeetings = meetings.flatMap { meeting in
@@ -655,7 +768,7 @@ final class LibraryModel: ObservableObject {
         let typed = entries(typedFolder, meetingID: typedFolder.path, title: "Added by you", started: Date(),
                             source: "typed")
             .sorted { $0.started > $1.started }
-        let fromEmails = EmailsFile.scan(root).flatMap { email -> [ActionEntry] in
+        let fromEmails = (emails ?? EmailsFile.scan(root)).flatMap { email -> [ActionEntry] in
             entries(email.folder, meetingID: email.id, title: email.subject, started: email.sent ?? Date(),
                     source: "email").map { found -> ActionEntry in
                 var item = found
@@ -667,39 +780,63 @@ final class LibraryModel: ObservableObject {
         return typed + fromMeetings + fromEmails
     }
 
+    /// Reads the transcripts and summaries for the search field; after the first time, only those that changed.
     private func buildIndexIfNeeded() {
-        guard index.isEmpty, !indexReady else { return }
-        let meetings = self.meetings
+        guard !indexReady, !indexing else { return }
+        indexing = true
+        let meetings = self.meetings, kept = index, asOf = reloads
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            var built: [String: String] = [:]
+            var built: [String: (stamp: String, text: String)] = [:]
             for meeting in meetings {
-                var text = ""
-                for url in [MeetingFiles.transcript(meeting.folder), MeetingFiles.summary(meeting.folder)].compactMap({ $0 }) {
-                    text += ((try? String(contentsOf: url, encoding: .utf8)) ?? "") + "\n"
+                let files = [MeetingFiles.transcript(meeting.folder), MeetingFiles.summary(meeting.folder)].compactMap { $0 }
+                let stamp = files.map { url -> String in
+                    let values = try? FileManager.default.attributesOfItem(atPath: url.path)
+                    let date = (values?[.modificationDate] as? Date)?.timeIntervalSinceReferenceDate ?? 0
+                    return "\(url.lastPathComponent)|\(date)|\((values?[.size] as? NSNumber)?.intValue ?? 0)"
+                }.joined(separator: "|")
+                if let known = kept[meeting.id], known.stamp == stamp {
+                    built[meeting.id] = known
+                    continue
                 }
-                built[meeting.id] = text.lowercased()
+                var text = ""
+                for url in files { text += ((try? String(contentsOf: url, encoding: .utf8)) ?? "") + "\n" }
+                built[meeting.id] = (stamp, text.lowercased())
             }
             DispatchQueue.main.async {
-                self?.index = built
-                self?.indexReady = true
+                guard let self else { return }
+                self.index = built
+                self.indexVersion += 1
+                self.indexing = false
+                if self.reloads == asOf { self.indexReady = true } else { self.buildIndexIfNeeded() }
             }
         }
     }
 
+    private struct FilterKey: Equatable {
+        let meetings: Int, index: Int, entries: Int
+        let query: String
+        let project: String?
+    }
+    private var filteredCache: (key: FilterKey, meetings: [MeetingItem])?
+
     /// Meetings matching the search: title, or (once indexed) anything said or summarized.
     var filtered: [MeetingItem] {
         let query = searchText.trimmingCharacters(in: .whitespaces).lowercased()
-        var meetings = self.meetings
-        if let projectFilter {
-            let projects = Dictionary(insights.entries.map { ($0.folder, $0.project ?? "") }, uniquingKeysWith: { a, _ in a })
-            meetings = meetings.filter { (projects[$0.id] ?? "") == projectFilter }
+        let key = FilterKey(meetings: meetingsVersion, index: indexVersion, entries: insights.generation,
+                            query: query, project: projectFilter)
+        if let filteredCache, filteredCache.key == key { return filteredCache.meetings }
+        var found = meetings
+        if let projectFilter { found = found.filter { (entry($0.id)?.project ?? "") == projectFilter } }
+        if !query.isEmpty {
+            let words = query.split(separator: " ").map(String.init)
+            found = found.filter { meeting in
+                let title = meeting.title.lowercased()
+                let text = index[meeting.id]?.text ?? ""
+                return words.allSatisfy { title.contains($0) || text.range(of: $0, options: .literal) != nil }
+            }
         }
-        guard !query.isEmpty else { return meetings }
-        let words = query.split(separator: " ").map(String.init)
-        return meetings.filter { meeting in
-            let haystack = meeting.title.lowercased() + "\n" + (index[meeting.id] ?? "")
-            return words.allSatisfy { haystack.contains($0) }
-        }
+        filteredCache = (key, found)
+        return found
     }
 
     var openActionCount: Int { actions.filter { !$0.done }.count }
@@ -714,10 +851,7 @@ final class LibraryModel: ObservableObject {
         return entryCache.entries[id]
     }
 
-    /// Meetings that need something from you: voices to name, or no summary yet.
-    var toReview: [MeetingItem] { meetings.filter { !$0.dismissed && ($0.unnamed > 0 || !$0.hasSummary) } }
-
-    /// Takes meetings off To Review (they stay in the list); saved in each meeting.json.
+    /// Takes meetings off the Inbox (they stay in the list); saved in each meeting.json.
     func dismissReview(_ items: [MeetingItem]) {
         for item in items {
             let url = item.folder.appendingPathComponent("meeting.json")
@@ -961,6 +1095,7 @@ final class LibraryModel: ObservableObject {
             actions[i].owner = owner
             actions[i].touched = DigestModel.dayString(Date())
         }
+        checkAgain(entry.meetingID)
     }
 
     // MARK: Commitments
@@ -987,11 +1122,252 @@ final class LibraryModel: ObservableObject {
         return entry.isTyped ? "" : (self.entry(entry.meetingID)?.project ?? "")
     }
 
+    // MARK: Lists worked out once
+
+    /// Everything the lists below depend on besides the files: a new day, the fresh-start date, your name.
+    private struct ListsKey: Equatable {
+        let actions: Int
+        let day: Date
+        let fresh: String?
+        let me: String
+        let account: String
+    }
+
+    private struct Lists {
+        var mine: [ActionEntry] = []
+        var theirs: [ActionEntry] = []
+        var activeMine = 0
+        var activeTheirs = 0
+        var byMeeting: [String: [ActionEntry]] = [:]
+        var byKey: [String: ActionEntry] = [:]
+    }
+
+    private var listsCache: (key: ListsKey, lists: Lists)?
+    private var listsKey: ListsKey {
+        ListsKey(actions: actionsVersion, day: Calendar.current.startOfDay(for: Date()), fresh: freshStart,
+                 me: MyName.value, account: Self.myName)
+    }
+
+    private var lists: Lists {
+        let key = listsKey
+        if let listsCache, listsCache.key == key { return listsCache.lists }
+        var lists = Lists()
+        for entry in actions {
+            let theirs = owed(entry) == .theirs
+            if theirs { lists.theirs.append(entry) } else { lists.mine.append(entry) }
+            if isActive(entry) { if theirs { lists.activeTheirs += 1 } else { lists.activeMine += 1 } }
+            lists.byMeeting[entry.meetingID, default: []].append(entry)
+            lists.byKey[entry.key] = entry
+        }
+        listsCache = (key, lists)
+        return lists
+    }
+
     /// What you owe (including items nobody has been given yet), and what others owe you.
-    var iOwe: [ActionEntry] { actions.filter { owed($0) != .theirs } }
-    var waitingOn: [ActionEntry] { actions.filter { owed($0) == .theirs } }
-    var openIOweCount: Int { iOwe.filter(isActive).count }
-    var openWaitingCount: Int { waitingOn.filter(isActive).count }
+    var iOwe: [ActionEntry] { lists.mine }
+    var waitingOn: [ActionEntry] { lists.theirs }
+    var openIOweCount: Int { lists.activeMine }
+    var openWaitingCount: Int { lists.activeTheirs }
+    func actions(of meetingID: String) -> [ActionEntry] { lists.byMeeting[meetingID] ?? [] }
+    /// An item by its "<folder name>|<id>" key.
+    func action(_ key: String) -> ActionEntry? { lists.byKey[key] }
+
+    // MARK: Inbox
+
+    private struct InboxKey: Equatable {
+        let lists: ListsKey
+        let meetings: Int, suggestions: Int, unsorted: Int, entries: Int
+    }
+    private var inboxCache: (key: InboxKey, inbox: Inbox)?
+
+    /// Everything waiting to be sorted, in one list. New items leave it by themselves after two weeks
+    /// (they stay in I Owe and Waiting On); older recordings are listed but not counted.
+    var inbox: Inbox {
+        let key = InboxKey(lists: listsKey, meetings: meetingsVersion, suggestions: suggestionsVersion,
+                           unsorted: unsortedVersion, entries: insights.generation)
+        if let inboxCache, inboxCache.key == key { return inboxCache.inbox }
+        var inbox = Inbox()
+        let start = max(UserDefaults.standard.string(forKey: "inboxStart") ?? "",
+                        DigestModel.dayString(Date().addingTimeInterval(-14 * 86400)))
+        for entry in actions where isActive(entry) {
+            if let suggestion = suggestion(for: entry) {
+                inbox.done.append(.done(entry, suggestion))
+            } else if entry.touched == nil, !entry.added, !entry.isTyped, DigestModel.dayString(entry.started) >= start {
+                inbox.items.append(.item(entry))
+            }
+        }
+        inbox.emails = unsorted.map { InboxRow.email($0) }
+        let recent = Date().addingTimeInterval(-30 * 86400)
+        for pair in splitCalls {
+            let row = InboxRow.split(pair.first, pair.second)
+            if pair.second.started >= recent { inbox.recordings.append(row) } else { inbox.older.append(row) }
+        }
+        for meeting in meetings where !meeting.dismissed {
+            let row: InboxRow
+            if meeting.unnamed > 0 { row = .voices(meeting) }
+            else if !meeting.hasSummary, MeetingFiles.transcript(meeting.folder) != nil { row = .noSummary(meeting) }
+            else { continue }
+            if meeting.started >= recent { inbox.recordings.append(row) } else { inbox.older.append(row) }
+        }
+        inboxCache = (key, inbox)
+        return inbox
+    }
+
+    /// "Keep": it's right as it is, so it's no longer new.
+    func keep(_ entry: ActionEntry) {
+        let today = DigestModel.dayString(Date())
+        guard ActionsFile.setField(folder(entry.meetingID), id: entry.id, "touched", today) else { return }
+        update(entry) { $0.touched = today }
+    }
+
+    /// Undo in the Inbox: the item as it was before.
+    func restore(_ entry: ActionEntry) {
+        let fields: [String: Any?] = ["owner": entry.owner, "project": entry.project, "touched": entry.touched,
+                                      "done": entry.done, "done_at": entry.doneAt, "dismissed": false]
+        guard ActionsFile.setFields(folder(entry.meetingID), id: entry.id, fields) else { return }
+        if actions.contains(where: { $0.id == entry.id && $0.meetingID == entry.meetingID }) {
+            update(entry) { $0 = entry }
+        } else {
+            actions.insert(entry, at: actions.firstIndex { $0.meetingID == entry.meetingID } ?? 0)
+        }
+        countOpen(entry.meetingID)
+        checkAgain(entry.meetingID)
+    }
+
+    private func countOpen(_ meetingID: String) {
+        guard let m = meetings.firstIndex(where: { $0.id == meetingID }) else { return }
+        meetings[m].openActions = actions.filter { $0.meetingID == meetingID && !$0.done }.count
+    }
+
+    /// Files an unsorted email under *project*. Several in a row are filed together, in the background:
+    /// finding what they commit you to takes the local model a little while.
+    func fileUnsorted(_ email: InboxEmail, project: String) {
+        handledEmails.insert(email.id)
+        unsorted.removeAll { $0.id == email.id }
+        filingQueue.append((email, project))
+        filing += 1
+        fileNext()
+    }
+
+    private func fileNext() {
+        guard !filingNow, let project = filingQueue.first?.project else { return }
+        let batch = filingQueue.filter { $0.project == project }.map(\.email)
+        filingQueue.removeAll { $0.project == project }
+        filingNow = true
+        let args = ["email", "unsorted", "--project", project, "--json"] + batch.flatMap { ["--file", $0.id] }
+        OwnscribeJSON.run(ownscribePath, args) { [weak self] data in
+            guard let self else { return }
+            self.filingNow = false
+            self.filing -= batch.count
+            let result = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+            let failed = (result?["filed"] as? [[String: Any]] ?? []).filter { $0["status"] as? String == "failed" }
+            if result == nil {
+                for email in batch { self.handledEmails.remove(email.id) }  // back in the Inbox
+                self.lastError = "The emails couldn't be filed. They're still in the Inbox."
+            } else if !failed.isEmpty {
+                self.lastError = "\(failed.count) email\(failed.count == 1 ? "" : "s") couldn't be read: moved or deleted in Mail."
+            }
+            if self.filingQueue.isEmpty { self.reload() } else { self.fileNext() }
+        }
+    }
+
+    /// Takes an email off the Inbox; with *sender*, that address is never listed again.
+    func skipUnsorted(_ email: InboxEmail, sender: Bool = false) {
+        skipUnsorted(unsorted.filter { $0.id == email.id || (sender && $0.fromAddress == email.fromAddress) },
+                     sender: sender)
+    }
+
+    func skipUnsorted(_ emails: [InboxEmail], sender: Bool = false) {
+        guard !emails.isEmpty else { return }
+        let gone = Set(emails.map(\.id))
+        handledEmails.formUnion(gone)
+        unsorted.removeAll { gone.contains($0.id) }
+        OwnscribeJSON.run(ownscribePath, ["email", "unsorted", "--json"] + gone.flatMap { ["--skip", $0] }
+                                          + (sender ? ["--ignore-sender"] : [])) { _ in }
+    }
+
+    /// Mail sync ran: only the unsorted emails may have changed.
+    func reloadUnsorted() {
+        let waiting = EmailsFile.unsorted(URL(fileURLWithPath: rootPath)).filter { !handledEmails.contains($0.id) }
+        if waiting != unsorted { unsorted = waiting }
+    }
+
+    // MARK: Checked meetings (Settings › Notes › Quality scores against them)
+
+    /// "2026-11-20 Fri 09.30": the part of a folder's name that a rename keeps.
+    static func stamp(_ meetingID: String) -> String {
+        (meetingID as NSString).lastPathComponent.components(separatedBy: " – ")[0]
+    }
+
+    static func readChecked(_ root: URL) -> Set<String> {
+        let names = (try? FileManager.default.contentsOfDirectory(
+            atPath: root.appendingPathComponent(".checked").path)) ?? []
+        return Set(names.filter { $0.hasSuffix(".json") && $0 != "results.json" }.map { String($0.dropLast(5)) })
+    }
+
+    func isChecked(_ meetingID: String) -> Bool { checkedStamps.contains(Self.stamp(meetingID)) }
+
+    /// Marks a meeting's action items, as they are now, as the right answer (or takes that back).
+    func setChecked(_ meetingID: String, _ on: Bool) {
+        if on { checkedStamps.insert(Self.stamp(meetingID)) } else { checkedStamps.remove(Self.stamp(meetingID)) }
+        OwnscribeJSON.run(ownscribePath, ["score", on ? "--check" : "--uncheck", folder(meetingID).path, "--json"]) {
+            [weak self] data in
+            guard let self, data == nil else { return }
+            self.checkedStamps = Self.readChecked(URL(fileURLWithPath: self.rootPath))
+            self.lastError = "Couldn't save that. Update ownscribe with ./install.sh --upgrade."
+        }
+    }
+
+    /// A checked meeting's list was corrected again: the right answer follows, a moment later.
+    private func checkAgain(_ meetingID: String) {
+        guard isChecked(meetingID) else { return }
+        recheck[meetingID]?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.isChecked(meetingID) else { return }
+            self.setChecked(meetingID, true)
+        }
+        recheck[meetingID] = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: work)
+    }
+
+    /// An action item the model missed, typed in on the meeting's page. It teaches the next lists.
+    func addMissed(_ meeting: MeetingItem, text: String, owner: String?) {
+        let line = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !line.isEmpty else { return }
+        let today = DigestModel.dayString(Date())
+        var item: [String: Any] = ["text": line, "added": true, "touched": today]
+        if let owner, !owner.isEmpty { item["owner"] = owner }
+        guard let id = ActionsFile.append(folder(meeting.id), item) else { NSSound.beep(); return }
+        let entry = ActionEntry(id: id, text: line, owner: owner, due: nil, dueDate: nil, at: nil, done: false,
+                                meetingID: meeting.id, meetingTitle: meeting.title, started: meeting.started,
+                                touched: today, added: true)
+        actions.insert(entry, at: actions.lastIndex { $0.meetingID == meeting.id }.map { $0 + 1 } ?? actions.count)
+        countOpen(meeting.id)
+        checkAgain(meeting.id)
+    }
+
+    // MARK: Ask and Prepare
+
+    /// Opens what an answer cites: the moment in the call, the email, or where a commitment came from.
+    func open(_ source: AskSource) {
+        if source.kind == "email" || source.origin == "email" {
+            readEmail(at: source.folder)
+        } else if source.origin == "typed" {
+            let mine = action(Self.suggestionKey(folder: source.folder, id: source.item)).map { owed($0) != .theirs } ?? true
+            selection = mine ? Self.actionsID : Self.waitingID
+        } else if let start = source.start {
+            show(meetingID: source.folder, at: start)
+        } else {
+            selection = source.folder
+            tab = .summary
+        }
+    }
+
+    /// Opens the one-page prep for a calendar meeting.
+    func prepare(_ meeting: CalendarMeeting) {
+        preparing = meeting
+        selection = Self.prepID
+    }
 
     // MARK: Keeping the lists calm (nothing here closes anything)
 
@@ -1089,27 +1465,25 @@ final class LibraryModel: ObservableObject {
 
     /// The item this one waits for, if it's still on the list.
     func blocker(of entry: ActionEntry) -> ActionEntry? {
-        guard let key = entry.blockedBy else { return nil }
-        return actions.first { $0.key == key }
+        entry.blockedBy.flatMap { action($0) }
     }
 
     /// "Not a commitment": hidden everywhere, and kept hidden when the meeting's list is written again.
     func dismissItem(_ entry: ActionEntry) {
         guard ActionsFile.setField(folder(entry.meetingID), id: entry.id, "dismissed", true) else { return }
         actions.removeAll { $0.id == entry.id && $0.meetingID == entry.meetingID }
-        if let m = meetings.firstIndex(where: { $0.id == entry.meetingID }) {
-            meetings[m].openActions = actions.filter { $0.meetingID == entry.meetingID && !$0.done }.count
-        }
+        countOpen(entry.meetingID)
+        checkAgain(entry.meetingID)
     }
 
     // MARK: Closing the loop
 
     static func suggestionKey(folder: String, id: String) -> String {
-        URL(fileURLWithPath: folder).lastPathComponent + "|" + id
+        (folder as NSString).lastPathComponent + "|" + id
     }
 
     func suggestion(for entry: ActionEntry) -> Suggestion? {
-        entry.done ? nil : suggestions[Self.suggestionKey(folder: entry.meetingID, id: entry.id)]
+        entry.done || suggestions.isEmpty ? nil : suggestions[Self.suggestionKey(folder: entry.meetingID, id: entry.id)]
     }
 
     /// Asks ownscribe which open items a later meeting or email seems to settle. Changes nothing.
@@ -1137,7 +1511,7 @@ final class LibraryModel: ObservableObject {
                 }
             }
             UserDefaults.standard.set(Array(seen.suffix(2000)), forKey: seenKey)
-            self.suggestions = found
+            if self.suggestions != found { self.suggestions = found }
         }
     }
 
@@ -1329,6 +1703,7 @@ final class LibraryModel: ObservableObject {
         let model = AskModel()
         model.ownscribePath = ownscribePath
         model.folder = meeting.id
+        model.openSource = { [weak self] in self?.open($0) }
         askModels[meeting.id] = model
         return model
     }
@@ -1668,7 +2043,31 @@ struct LibraryView: View {
                 }
                 Section {
                     Label("Home", systemImage: "house").tag(LibraryModel.homeID)
-                    Label("Ask All Meetings", systemImage: "sparkle.magnifyingglass").tag(LibraryModel.askAllID)
+                    if let next = model.preparing, next.end > Date() {
+                        Label("Before \(next.title)", systemImage: "doc.text.magnifyingglass").lineLimit(1)
+                            .tag(LibraryModel.prepID)
+                            .help("What you owe these people, what they owe you, and what's still open")
+                    }
+                    Label {
+                        HStack {
+                            Text("Inbox")
+                            Spacer()
+                            let waiting = model.inbox.count
+                            if waiting > 0 {
+                                Text("\(waiting)")
+                                    .font(.ui(.caption).weight(.semibold)).monospacedDigit()
+                                    .foregroundColor(Color(red: 0.48, green: 0.29, blue: 0))
+                                    .padding(.horizontal, 7)
+                                    .background(Capsule().fill(Color(red: 1, green: 0.91, blue: 0.76)))
+                            }
+                        }
+                    } icon: {
+                        Image(systemName: "tray")
+                    }
+                    .tag(LibraryModel.reviewID)
+                    .help("Everything to sort: new items, things that look done, emails with no project, voices to name")
+                    Label("Ask", systemImage: "sparkle.magnifyingglass").tag(LibraryModel.askAllID)
+                        .help("Ask about your calls, emails and commitments")
                     Label {
                         HStack {
                             Text("I Owe")
@@ -1695,23 +2094,6 @@ struct LibraryView: View {
                     }
                     .tag(LibraryModel.waitingID)
                     .help("What other people owe you")
-                    Label {
-                        HStack {
-                            Text("To Review")
-                            Spacer()
-                            if !model.toReview.isEmpty {
-                                Text("\(model.toReview.count)")
-                                    .font(.ui(.caption).weight(.semibold)).monospacedDigit()
-                                    .foregroundColor(Color(red: 0.48, green: 0.29, blue: 0))
-                                    .padding(.horizontal, 7)
-                                    .background(Capsule().fill(Color(red: 1, green: 0.91, blue: 0.76)))
-                            }
-                        }
-                    } icon: {
-                        Image(systemName: "tray")
-                    }
-                    .tag(LibraryModel.reviewID)
-                    .help("Voices to name and meetings without a summary")
                 }
                 Section {
                     Label("People", systemImage: "person.2").tag(LibraryModel.peopleID)
@@ -1794,12 +2176,14 @@ struct LibraryView: View {
                 ActionItemsView(model: model, mode: .theirs)
             } else if model.selection == LibraryModel.askAllID {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text("Ask All Meetings").font(.ui(.title2).bold()).padding(16)
+                    Text("Ask").font(.ui(.title2).bold()).padding(16)
                     Divider()
                     AskView(model: model.askAll)
                 }
             } else if model.selection == LibraryModel.reviewID {
-                ToReviewView(model: model, openSettings: model.openSettings)
+                InboxView(model: model, openSettings: model.openSettings)
+            } else if model.selection == LibraryModel.prepID {
+                PrepView(model: model)
             } else if model.selection == LibraryModel.peopleID {
                 PeopleView(model: model, insights: model.insights)
             } else if model.selection == LibraryModel.projectID {
@@ -1922,9 +2306,10 @@ struct LibraryView: View {
         let key: (MeetingItem) -> String
         switch grouping {
         case "project":
-            let projects = Dictionary(model.insights.entries.map { ($0.folder, $0.project ?? "") },
-                                      uniquingKeysWith: { a, _ in a })
-            key = { (projects[$0.id] ?? "").isEmpty ? "No Project" : projects[$0.id]! }
+            key = { meeting in
+                let project = model.entry(meeting.id)?.project ?? ""
+                return project.isEmpty ? "No Project" : project
+            }
         case "type":
             key = { $0.kind == "room" ? "In Person" : $0.kind == "memo" ? "Voice Memos" : "Calls" }
         default:
@@ -2138,6 +2523,11 @@ struct MeetingDetailView: View {
     @State private var summary: String?
     @State private var template: String?
     @State private var chapters: [ChapterItem] = []
+    /// The model has listed this meeting's action items (maybe none).
+    @State private var hasActionsFile = false
+    /// "Add one it missed": the item being typed, and who it's for.
+    @State private var missed = ""
+    @State private var missedOwner = ""
     /// Show the summary as cards (two columns on a wide window) or as one document.
     @AppStorage("summaryCards") private var summaryCards = true
     /// After part of the transcript was removed: offer to rewrite the summary.
@@ -2427,23 +2817,70 @@ struct MeetingDetailView: View {
     }
 
     /// This meeting's action items, shown beside the summary.
-    private var meetingActions: [ActionEntry] { model.actions.filter { $0.meetingID == meeting.id } }
+    private var meetingActions: [ActionEntry] { model.actions(of: meeting.id) }
 
     @ViewBuilder private var actionsColumn: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text("Action items").font(.ui(.headline)).padding(.bottom, 6)
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
+                    if meetingActions.isEmpty {
+                        Text("None found in this meeting.").font(.ui(.callout)).foregroundColor(.secondary)
+                    }
                     ForEach(meetingActions) { entry in
                         Divider()
-                        CompactActionRow(model: model, entry: entry).padding(.vertical, 9)
+                        HStack(alignment: .firstTextBaseline, spacing: 4) {
+                            CompactActionRow(model: model, entry: entry)
+                            Spacer(minLength: 0)
+                            Menu {
+                                ActionMenu(model: model, entry: entry)
+                            } label: {
+                                Image(systemName: "ellipsis")
+                            }
+                            .menuStyle(.borderlessButton)
+                            .menuIndicator(.hidden)
+                            .fixedSize()
+                            .help("Owner, date, project, not a commitment")
+                        }
+                        .padding(.vertical, 9)
                     }
                 }
             }
+            Divider()
+            HStack(spacing: 6) {
+                Image(systemName: "plus").foregroundColor(.secondary)
+                TextField("Add one it missed", text: $missed)
+                    .textFieldStyle(.plain)
+                    .onSubmit {
+                        model.addMissed(meeting, text: missed, owner: missedOwner.isEmpty ? nil : missedOwner)
+                        missed = ""
+                    }
+                if !missed.isEmpty {
+                    Picker("", selection: $missedOwner) {
+                        Text("No owner").tag("")
+                        Text("Me").tag(model.myName)
+                        ForEach(speakerNames.filter { $0 != model.myName }, id: \.self) { Text($0).tag($0) }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                }
+            }
+            .padding(.vertical, 8)
+            Toggle("Checked: this list is right", isOn: Binding(
+                get: { model.isChecked(meeting.id) }, set: { model.setChecked(meeting.id, $0) }))
+                .font(.ui(.caption))
+                .help("Fix the list first: add what's missing, remove what isn't a commitment, set the owners. "
+                      + "Checked meetings are what Settings › Notes › Quality scores the local model against.")
+                .padding(.bottom, 12)
         }
         .padding(.top, 16)
         .padding(.trailing, 20)
         .frame(width: 320)
+    }
+
+    /// The named people in this meeting, for giving an added item an owner.
+    private var speakerNames: [String] {
+        (model.entry(meeting.id)?.people ?? []).filter { !$0.hasPrefix("Speaker ") }
     }
 
     private var languageNames: String? {
@@ -2464,6 +2901,7 @@ struct MeetingDetailView: View {
         }
         summary = MeetingFiles.summary(meeting.folder).flatMap { try? String(contentsOf: $0, encoding: .utf8) }
         loadSpeakerNotes()
+        hasActionsFile = FileManager.default.fileExists(atPath: ActionsFile.url(meeting.folder).path)
         template = MeetingFiles.template(meeting.folder)
         chapters = MeetingFiles.chapters(meeting.folder)
     }
@@ -2522,7 +2960,7 @@ struct MeetingDetailView: View {
                                          model.show(meetingID: meeting.id, at: seconds)
                                      })
                     }
-                    if !meetingActions.isEmpty { actionsColumn }
+                    if !meetingActions.isEmpty || hasActionsFile { actionsColumn }
                 }
             }
         } else if let transcript = MeetingFiles.transcript(meeting.folder) {
@@ -3556,7 +3994,12 @@ struct ActionList: View {
             }
         }
         .padding(.vertical, 2)
-        .contextMenu { menu(entry) }
+        .contextMenu {
+            ActionMenu(model: model, entry: entry) {
+                pickedDate = entry.dueDate.flatMap { DigestModel.parseDay($0) } ?? Date()
+                picking = entry
+            }
+        }
     }
 
     private func isOverdue(_ entry: ActionEntry) -> Bool {
@@ -3564,7 +4007,16 @@ struct ActionList: View {
         return d < DigestModel.dayString(Date())
     }
 
-    @ViewBuilder private func menu(_ entry: ActionEntry) -> some View {
+}
+
+/// What can be done with an item: its right-click menu, and the ⋯ beside a meeting's items. A view of
+/// its own, so it's only worked out when it opens.
+struct ActionMenu: View {
+    @ObservedObject var model: LibraryModel
+    let entry: ActionEntry
+    var chooseDate: (() -> Void)?
+
+    var body: some View {
         Button(entry.done ? "Mark as Not Done" : "Mark as Done") { model.complete(entry, !entry.done) }
         if entry.done {
             Button(entry.doneNote == nil ? "Add What You Did…" : "Edit What You Did…") { model.notingKey = entry.key }
@@ -3580,10 +4032,7 @@ struct ActionList: View {
                                                       matchingPolicy: .nextTime))
             }
             Button("In a Week") { model.setDue(entry, calendar.date(byAdding: .day, value: 7, to: today)) }
-            Button("Choose a Date…") {
-                pickedDate = entry.dueDate.flatMap { DigestModel.parseDay($0) } ?? Date()
-                picking = entry
-            }
+            if let chooseDate { Button("Choose a Date…", action: chooseDate) }
             if entry.dueDate != nil {
                 Divider()
                 Button("No Due Date") { model.setDue(entry, nil) }
@@ -3701,122 +4150,7 @@ struct CompactActionRow: View {
             }
         }
         .font(.ui(.callout))
-    }
-}
-
-/// Meetings that need something from you: voices to name, summaries not written yet.
-struct ToReviewView: View {
-    @ObservedObject var model: LibraryModel
-    var openSettings: (() -> Void)?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text("To Review").font(.ui(.title2).bold())
-                Spacer()
-                Menu("Dismiss…") {
-                    Button("Everything Older Than a Week") { dismissOlder(than: 7) }
-                    Button("Everything Older Than a Month") { dismissOlder(than: 30) }
-                    Divider()
-                    Button("All of It") { model.dismissReview(model.toReview) }
-                }
-                .fixedSize()
-                .help("Take meetings off this list. They stay in your meetings.")
-            }
-            .padding(16)
-            Divider()
-            let pending = model.toReview
-            let unnamed = pending.filter { $0.unnamed > 0 }
-            let unsummarized = pending.filter { !$0.hasSummary && MeetingFiles.transcript($0.folder) != nil }
-            let splits = model.splitCalls
-            if unnamed.isEmpty && unsummarized.isEmpty && splits.isEmpty {
-                EmptyState(symbol: "checkmark.seal", title: "Nothing to review",
-                           detail: "Every voice has a name and every meeting has a summary.")
-            } else {
-                List {
-                    if unsummarized.count > 3 {
-                        HStack(spacing: 10) {
-                            Image(systemName: "sparkles").foregroundColor(Theme.accentText)
-                            Text("\(unsummarized.count) meetings have no summary. Review Older Meetings writes them "
-                                 + "in the background, newest first.")
-                                .font(.ui(.callout))
-                            Spacer()
-                            if let openSettings { Button("Open Settings…", action: openSettings) }
-                        }
-                        .padding(.vertical, 4)
-                    }
-                    if !splits.isEmpty {
-                        Section("Looks like one call") {
-                            ForEach(splits, id: \.second.id) { pair in
-                                HStack {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text("\(pair.first.title)  +  \(pair.second.title)")
-                                        Text(MeetingRow.subtitle(pair.first) + " and "
-                                             + DateFormatter.localizedString(from: pair.second.started, dateStyle: .none,
-                                                                            timeStyle: .short))
-                                            .font(.ui(.caption)).foregroundColor(.secondary)
-                                    }
-                                    Spacer()
-                                    Button("Join") { model.merge(pair.first, pair.second) }
-                                        .disabled(model.busyMessage != nil)
-                                    Button("Not the Same") { model.dismissReview([pair.second]) }
-                                        .buttonStyle(.borderless)
-                                }
-                                .padding(.vertical, 2)
-                            }
-                        }
-                    }
-                    if !unnamed.isEmpty {
-                        Section("Voices to name") {
-                            ForEach(unnamed) { meeting in
-                                row(meeting) {
-                                    Button("Name Speakers…") { model.nameSpeakers(meetingID: meeting.id) }
-                                }
-                            }
-                        }
-                    }
-                    if !unsummarized.isEmpty {
-                        Section("No summary") {
-                            ForEach(unsummarized) { meeting in
-                                row(meeting) {
-                                    Button("Create Summary") {
-                                        guard let transcript = MeetingFiles.transcript(meeting.folder) else { return }
-                                        model.run(["summarize", transcript.path], message: "Summarizing \(meeting.title)…")
-                                    }
-                                    .disabled(model.busyMessage != nil)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    private func dismissOlder(than days: Double) {
-        let cutoff = Date().addingTimeInterval(-days * 86400)
-        model.dismissReview(model.toReview.filter { $0.started < cutoff })
-    }
-
-    private func row(_ meeting: MeetingItem, @ViewBuilder action: () -> some View) -> some View {
-        HStack {
-            Button {
-                model.selection = meeting.id
-                model.tab = .summary
-            } label: {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(meeting.title)
-                    Text(MeetingRow.subtitle(meeting)).font(.ui(.caption)).foregroundColor(.secondary)
-                }
-            }
-            .buttonStyle(.plain)
-            Spacer()
-            action()
-            Button { model.dismissReview([meeting]) } label: { Image(systemName: "xmark") }
-                .buttonStyle(.borderless)
-                .help("Take it off this list")
-        }
-        .padding(.vertical, 2)
+        .contextMenu { ActionMenu(model: model, entry: entry) }
     }
 }
 

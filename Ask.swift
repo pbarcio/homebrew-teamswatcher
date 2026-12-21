@@ -1,4 +1,4 @@
-// Ask My Meetings: a small window that asks questions across all transcripts.
+// Ask: questions across your calls, emails and commitments, in the window and in a small panel.
 //
 // Each question runs `ownscribe ask --json "<question>"`, which finds the relevant
 // passages and has the local model (llama.cpp) answer with numbered sources. Its output
@@ -16,8 +16,22 @@ struct AskSource: Identifiable {
     let time: String
     let at: String
     let notes: String
+    /// "transcript", "summary", …, "email" or "commitment".
+    let kind: String
+    let folder: String
+    /// Seconds into the call, when it's from the transcript.
+    let start: Double?
+    /// For a commitment: its ID, and where it came from ("meeting", "email" or "typed").
+    let item: String
+    let origin: String
+
+    var symbol: String {
+        kind == "commitment" ? "checklist" : kind == "email" ? "envelope" : "waveform"
+    }
 
     var label: String {
+        if kind == "commitment" { return "[\(ref)] Commitment · \(date) · \(title)" }
+        if kind == "email" { return "[\(ref)] Email · \(date) · \(title)" }
         let place = at.isEmpty ? "summary" : "at \(at)"
         return "[\(ref)] \(date) \(time) · \(title) (\(place))"
     }
@@ -27,7 +41,7 @@ final class AskExchange: ObservableObject, Identifiable {
     let id = UUID()
     let question: String
     @Published var answer = ""
-    @Published var status: String? = "Searching your meetings…"
+    @Published var status: String? = "Searching…"
     @Published var sources: [AskSource] = []
     @Published var error: String?
     @Published var done = false
@@ -42,6 +56,8 @@ final class AskModel: ObservableObject {
     var ownscribePath = ""
     /// When set, questions are about this one meeting's folder.
     var folder: String?
+    /// Opens what a source points at: the moment in the call, the email or the commitment.
+    var openSource: ((AskSource) -> Void)?
     /// When set (and there's no folder), only this project's meetings are searched.
     @Published var project = ""
     private var process: Process?
@@ -49,7 +65,7 @@ final class AskModel: ObservableObject {
     static let examples = [
         "What did we decide in yesterday's meetings?",
         "What was I asked to do last week?",
-        "When is the go-live date?",
+        "What do I owe the client this week?",
     ]
 
     static let meetingExamples = [
@@ -152,7 +168,12 @@ final class AskModel: ObservableObject {
                           date: s["date"] as? String ?? "",
                           time: s["time"] as? String ?? "",
                           at: s["at"] as? String ?? "",
-                          notes: s["notes"] as? String ?? "")
+                          notes: s["notes"] as? String ?? "",
+                          kind: s["kind"] as? String ?? "",
+                          folder: s["folder"] as? String ?? "",
+                          start: (s["start"] as? NSNumber)?.doubleValue,
+                          item: s["item"] as? String ?? "",
+                          origin: s["origin"] as? String ?? "")
             }
         case "error":
             exchange.error = object["message"] as? String
@@ -191,7 +212,7 @@ struct AskView: View {
                             AskIntro(model: model)
                         }
                         ForEach(model.exchanges) { exchange in
-                            ExchangeView(exchange: exchange).id(exchange.id)
+                            ExchangeView(exchange: exchange, openSource: model.openSource).id(exchange.id)
                         }
                         Color.clear.frame(height: 1).id("bottom")
                     }
@@ -218,15 +239,15 @@ struct AskView: View {
                     let projects = ProjectsFile.names
                     if !projects.isEmpty {
                         Picker("", selection: $model.project) {
-                            Text("All meetings").tag("")
+                            Text("Everything").tag("")
                             ForEach(projects, id: \.self) { Text($0).tag($0) }
                         }
                         .labelsHidden()
                         .fixedSize()
-                        .help("Search all your meetings, or just one project's")
+                        .help("Search everything, or just one project's calls and emails")
                     }
                 }
-                TextField("Ask about your meetings…", text: $model.input, axis: .vertical)
+                TextField(model.folder == nil ? "Ask about your calls, emails and to-dos…" : "Ask about this meeting…", text: $model.input, axis: .vertical)
                     .textFieldStyle(.roundedBorder)
                     .lineLimit(1...4)
                     .onSubmit { model.ask() }
@@ -249,7 +270,7 @@ struct AskIntro: View {
     @ObservedObject var model: AskModel
 
     static let blurb = """
-        Answers come from the local model on this Mac and cite the meetings they're based on. \
+        Answers come from the local model on this Mac and link to the call, email or commitment they're based on. \
         Each question is answered on its own, so say what you mean in full. You can name a time, \
         like "yesterday", "last week" or "on Monday". If setup couldn't download the model, \
         the first question does (about 21 GB).
@@ -261,7 +282,7 @@ struct AskIntro: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(model.folder == nil ? "Ask questions across your meeting transcripts."
+            Text(model.folder == nil ? "Ask across your calls, emails and commitments."
                                      : "Ask about this meeting.")
                 .font(.ui(.headline))
             Text(model.folder == nil ? Self.blurb : Self.meetingBlurb)
@@ -277,6 +298,7 @@ struct AskIntro: View {
 
 struct ExchangeView: View {
     @ObservedObject var exchange: AskExchange
+    var openSource: ((AskSource) -> Void)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -304,9 +326,13 @@ struct ExchangeView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Sources").font(.ui(.caption)).foregroundColor(.secondary)
                     ForEach(exchange.sources) { source in
-                        Button(source.label) { openInTextEditor(source.notes) }
+                        Button {
+                            if let openSource { openSource(source) } else { openInTextEditor(source.notes) }
+                        } label: {
+                            Label(source.label, systemImage: source.symbol)
+                        }
                             .buttonStyle(.link)
-                            .help("Open the notes for this meeting")
+                            .help("Open where this came from")
                             .contextMenu {
                                 Button("Show in Finder") { openOrReveal(source.notes, reveal: true) }
                             }

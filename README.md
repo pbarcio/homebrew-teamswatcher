@@ -72,6 +72,7 @@ Calls under two minutes with almost nothing said (test calls, dropped joins) go 
   .emails/                <- copies of emails you dragged in
   .projects/plans.json    <- milestones, risks, people, links and notes per project
   .people/people.json     <- each person's company and project
+  .checked/               <- meetings you've checked, and past quality scores
 ```
 
 **Settings › Notes** can also copy each notes file to OneDrive or another folder. **Tidy…** there converts folders from older versions.
@@ -89,28 +90,54 @@ Group by project, person, due date or source, or show one project. Every row say
 
 - **⌃⌥T: add one from any app.** Type what you owe (or what someone owes you, with their name), pick a project and optionally a date, and press Return.
 - **Emails.** Drag emails straight from Outlook or Mail onto the window (or drop saved .eml files) and choose a project. The local model finds the commitments in them, each linking back to the email. Originals aren't moved. Each project has an **Email** tab that lists its emails and shows the one you pick, with its formatting, attachments (click to save to Downloads) and the commitments found in it. Pictures from the internet and scripts aren't loaded, and links open in your browser.
-- **Keep up with Mail** (Settings › Recording › Email, off by default). Every 15 minutes, outside calls, new emails in Apple Mail are filed on their own when they continue a thread you've filed, have a project's keywords in the subject, or come from a company or people that have only ever been filed under one project (learned from what you file). Everything else, automatic replies, no-reply senders and mailing lists are left alone, and you get a notification saying what was filed where. It reads Mail's copies on this Mac, so give TeamsWatcher **Full Disk Access** (System Settings › Privacy & Security); Mail itself is never changed. From Terminal: `ownscribe email sync --dry-run` shows what it would file.
+- **Keep up with Mail** (Settings › Recording › Email, off by default). Every 15 minutes, outside calls, new emails in Apple Mail are filed on their own when they continue a thread you've filed, have a project's keywords in the subject, or come from a company or people that have only ever been filed under one project (learned from what you file). Other emails sent to you wait in the [Inbox](#inbox) for two weeks; file one there and similar ones go the same way next time. Automatic replies, no-reply senders and mailing lists are left alone. A notification says what was filed where. It reads Mail's copies on this Mac, so give TeamsWatcher **Full Disk Access** (System Settings › Privacy & Security); Mail itself is never changed. From Terminal: `ownscribe email sync --dry-run` shows what it would file.
 - **Threads.** A newer reply in a thread you've already filed updates that thread instead of adding another email: the latest message is shown, the earlier ones are kept with it, and commitments in the new text are added (ticked ones stay ticked). An older email of a thread already in, or the same email twice, is skipped.
 - **Looks done?** When a later meeting or email seems to settle an open item ("I've attached the invoice template"), the item shows **Looks done?** with that sentence and its source. **Mark done** ticks it off; **No** hides the suggestion for good. You get a notification for new ones.
 - **Draft a Nudge…** (right-click something you're waiting on) writes a short reminder to copy into Outlook or Teams.
 - **What you did.** When you tick an item off, a field under it asks what you did ("Sent the runbook to Dev"). Press Return to save it or Esc to skip. The row then reads "Done Dec 21: Sent the runbook to Dev", and the note goes into the project's Weekly Update and Markdown export. Right-click › **Edit What You Did…** changes it later.
 - **Blocked By** (right-click) says an item waits for another one in the same project. The row reads "Waiting for: …" until that item is done.
 
+- **It learns from you.** **Not a Commitment**, a changed owner or an item you added are shown to the local model as examples the next time it lists action items, for calls and emails. Listing a meeting's items again keeps what you changed.
+
 Nothing is ever ticked off or closed for you.
+
+## Inbox
+
+Everything that needs sorting, in one list, with a count in the sidebar:
+
+- **Looks done?** items a later meeting or email seems to settle.
+- **New items** from calls and emails. They leave by themselves after two weeks and stay in I Owe and Waiting On.
+- **Emails with no project** (with Keep up with Mail on).
+- **Recordings** with voices to name or no summary, and pairs that look like one call (Teams dropped and rejoined). Those older than a month are listed below, not counted.
+
+| Key | What it does |
+|---|---|
+| ↑ ↓ (or K, J) | Move. **S** also moves on and leaves it for later. |
+| A or Return | Keep the item (or name speakers, create the summary, join the recordings) |
+| D | Dismiss: not a commitment, not done yet, or no need to file the email |
+| X | Done |
+| M | Mine |
+| P | Choose a project: type a few letters, Return |
+| O | Open where it came from |
+| Z | Undo a decision about an item |
 
 ## Home
 
 **Home** is what needs you now.
 
-- **The top card** (with the calendar on): your next meeting, how long until it starts, who's invited and what happened last time, with the rest of today beside it. Without a meeting ahead, it shows your latest call with its gist and **Follow-up Email**.
+- **The top card** (with the calendar on): your next meeting, how long until it starts, who's invited and a line on what's between you, with **Prepare** for the whole page, and the rest of today beside it. Without a meeting ahead, it shows your latest call with its gist and **Follow-up Email**.
 - **Later today:** the remaining meetings, each with its brief. Earlier meetings fold away, with their recordings.
 - **Today's calls** (or the last day's, first thing): the gist of each, with **Follow-up Email** and **Name voices** one click away.
 - **Due:** what you owe that's overdue or due today, to tick off (and say what you did). With nothing due, the newest things you owe without a date.
-- **New from recent calls and emails:** items to sort while they're fresh: **Mine** or **Not a commitment**.
-- **Looks done?** suggestions, and **Waiting a week or more** with **Nudge…**.
+- **Inbox:** how much there is to sort, by kind.
+- **Waiting a week or more**, with **Nudge…**.
 - **Active projects:** only those with a meeting in the last two weeks or something due within a week, with what you owe, what you're waiting on, the last meeting and the next milestone. The rest are a click away in Project Status.
 
 **Text size:** ⌘+ and ⌘− make the text bigger or smaller in every window, ⌘0 puts it back. It's remembered.
+
+### Prepare for a call
+
+About ten minutes before a meeting in your calendar, a notification says what's between you and the people invited. Click it (or **Prepare** on Home) for one page: what you owe them, what they owe you, their emails since last time, the questions still open and what was decided. Tick things off right there, or **Copy** it as text. It works for people you've met in other meetings too, and stays quiet when there's nothing. Turn it off in **Settings › Recording**.
 
 ### Keeping it calm
 
@@ -167,14 +194,13 @@ While a TeamsWatcher window is open, the app is in the Dock and the ⌘Tab switc
 The sidebar lists every meeting, grouped by date, project or type (click a header to collapse it, ⌥-click for all). Rows show the call's length and an orange count of open action items, or a person icon when voices need names. Above the list:
 
 - **Live now:** the call being recorded (see [Live Captions](#live-captions)).
-- **Home**, **I Owe** and **Waiting On** (see above).
-- **Ask All Meetings** (see [Ask My Meetings](#ask-my-meetings)).
-- **To Review:** meetings with voices to name or no summary yet, and pairs of recordings that look like one call (Teams dropped and rejoined), with **Join**.
+- **Home**, **Inbox**, **I Owe** and **Waiting On** (see above).
+- **Ask** (see [Ask](#ask)).
 - **People** (see [Across meetings](#across-meetings)) and **Project Status** (see [Projects](#projects)).
 
 **A meeting's page** has four tabs (⌘1–⌘4). Chips under the title show the date, length, project, who was there and what's open. Share it with **Copy Summary**, **Save as PDF**, **Word Document** or **Add Action Items to Reminders**. When the audio was kept, a playback bar shows who talked when, with bookmarks and action items as pins.
 
-- **Summary:** cards for the overview, key points, decisions and open questions, with action items alongside and chapters below. **Last time** shows what a recurring meeting left open the week before. **Template** rewrites it as another kind of meeting.
+- **Summary:** cards for the overview, key points, decisions and open questions, with action items alongside (right-click or ⋯ to correct one, **Add one it missed** below) and chapters below. **Last time** shows what a recurring meeting left open the week before. **Template** rewrites it as another kind of meeting.
 - **Transcript:** who said what, with translations under other-language lines and a chapters bar. Click a time to play from there. Select lines and right-click to **Copy as Quote**, **Save Audio Clip** or **Remove from Transcript**.
 - **Follow-up Email:** the email you'd send after the call: decisions, next steps with who and when, and what's still open. Redraft it **More Detailed** (the full picture for someone who missed it, about 20 seconds), **Shorter**, **More Formal** or **Friendlier**, then **Copy** or **Open as Email**. TeamsWatcher never sends anything.
 - **Ask:** questions about this meeting.
@@ -192,7 +218,7 @@ The sidebar lists every meeting, grouped by date, project or type (click a heade
 Built from what's already saved, so these open instantly and need no model:
 
 - **People:** everyone you've named, with what's open with them, what you've discussed and decided, their emails, and every meeting together. When one person shows up under two names ("Arthur" and "Arthur Nettleton"), right-click › **Merge Into…**, or use **Same person as…?** on their page. **Rename…** (right-click, or beside their name) changes a name everywhere the same way. Set each person's **Company** and **Project** on their page; they show in the list and the filter finds them. Their transcript lines, action items and remembered voice all move to the name you keep.
-- **Last time:** when a call starts and matches an earlier meeting, a notification says what happened last time (two minutes before, with the calendar on).
+- **Last time:** when a call starts and matches an earlier meeting, its page shows what happened last time. With the calendar on, [Prepare](#prepare-for-a-call) says so beforehand.
 
 ## Shortcuts in any app
 
@@ -203,7 +229,7 @@ These work in any app and never show when you share your screen. Turn each on or
 | Shortcut | What it does |
 |---|---|
 | ⌃⇧Space | **Search my meetings.** Every place the words were said, instantly; ↩ opens the meeting at that moment. Narrow it with `@ana`, `project:northwind` or dates ("last week", "monday"). It also runs commands: "record", "stop", "bookmark", "today", "digest", "settings". |
-| ⌃⌥A | **Ask My Meetings.** |
+| ⌃⌥A | **Ask** your calls, emails and commitments. |
 | ⌃⌥T | **Add a commitment.** |
 | ⌃⌥B | **Bookmark** this moment of the call. |
 | ⌃⇧W | **Draft a reply.** Select a message in Outlook or Teams; the local model drafts a reply from what was agreed in your meetings and lists the ones it used (or says you'll check). Type a hint ("yes, but next week") to redraft. It can also **Rewrite**, **Shorten**, **Fix spelling** or **Clean up rough notes**, and **Paste into Outlook** (⌘↩). |
@@ -227,9 +253,9 @@ During a call, **Live Captions** (⌥⌘L) opens a floating panel, and **Live no
 
 Captions use Apple's on-device speech recognition and translation. They're a preview: the saved transcript is still made by Whisper after the call.
 
-## Ask My Meetings
+## Ask
 
-Ask across all your transcripts ("what did we decide about the go-live date?"). The local model answers from the best-matching passages and cites them; click a source to open that meeting. Answers take 10 to 30 seconds.
+Ask across your calls, emails and commitments ("what did we decide about the go-live date?", "what do I owe Dana?"). The local model answers from the best-matching passages and cites them; click a source to open the call at that moment, the email or the commitment. Answers take 10 to 30 seconds. The picker beside the question limits it to one project.
 
 - Name a time to narrow it: "yesterday", "last week", "my last 3 meetings".
 - Matching is by words, so use the words that were said.
@@ -240,7 +266,7 @@ Ask across all your transcripts ("what did we decide about the go-live date?"). 
 Your own lines always carry your name. The other side is one audio track, so voices are told apart on the Mac with two small models (about 40 MB).
 
 - **Named from the conversation:** when the same name ("Hey Mike", "This is Dev from IT") points at the same voice at least twice, that voice is named, with **Show Why** and **Undo**. A single clue becomes a suggestion.
-- **Name Speakers…** shows each voice with a few things they said, with ▶ to hear each line when the audio was kept. As you type a name, matching people from your meetings appear below: click one or press ⇥. **Accept All** takes every suggestion. Giving two voices the same name merges them. **Ignore** (there or in the meeting's banner) stops asking about a voice you won't name, such as several people mixed into one: it keeps its label and drops out of Review; **Ask Again** brings it back.
+- **Name Speakers…** shows each voice with a few things they said, with ▶ to hear each line when the audio was kept. As you type a name, matching people from your meetings appear below: click one or press ⇥. **Accept All** takes every suggestion. Giving two voices the same name merges them. **Ignore** (there or in the meeting's banner) stops asking about a voice you won't name, such as several people mixed into one: it keeps its label and drops out of the Inbox; **Ask Again** brings it back.
 - **Remember voices** (off by default, **Settings › People & Language**) recognizes people you've named in later calls. Voiceprints stay in `~/.local/share/ownscribe/voices.json`. People invited to the meeting (from the calendar) are recognized more readily. Voices heard for under 15 seconds aren't remembered. When you name someone, earlier recordings where their voice was kept get **Sounds like…** suggestions (`ownscribe voices rematch`). `ownscribe voices check` shows how well your remembered voices are told apart and suggests a match threshold for your calls.
 
 Similar voices can share a label, and a bad line can split one person in two; fix either in Name Speakers.
@@ -253,6 +279,15 @@ Similar voices can share a label, and a bad line can split one person in two; fi
 - **Older meetings:** **Settings › Notes › Review Older Meetings** fills in missing summaries, action items and chapters, newest first, about a minute each. It pauses during calls, and **Stop** keeps what's done.
 - **Languages:** transcription is English by default. Turn on others in **Settings › People & Language** (Spanish, or codes such as `pt` or `fr`), and calls can switch language at any point, with an English translation underneath. Only turn on languages your calls use. **Spell These Correctly**, in the same tab, lists names and terms everything should get right.
 
+## Is it getting better?
+
+The local model misses things. To see whether an update or a setting helps, give it something to be scored against:
+
+1. On 10 to 15 real meetings, fix the action items once: add what it missed, remove what isn't a commitment, set the owners. Then tick **Checked: this list is right** under them.
+2. **Settings › Notes › Quality › Score Now** has the model list them again, changes nothing, and counts what it missed, made up or gave to the wrong person, next to the last score. About a minute per meeting.
+
+Your corrections to a meeting aren't shown to the model while that meeting is scored. The same section counts summaries with a stray "None." or invitees listed as decisions, with **Fix Them**. For voices, `ownscribe voices check` shows how well people are told apart.
+
 ## Meeting apps
 
 Teams, Zoom and Webex are on by default. Slack huddles and browsers (Chrome, Edge, Safari) can be turned on in **Settings › Recording**, and **Add App…** adds others by bundle ID. Recording starts once the app has held the mic for 10 seconds and stops 30 seconds after it lets go. Only the meeting app's audio and your mic are recorded. **Use a headset when you can**: on laptop speakers your mic also picks up the other side.
@@ -263,7 +298,11 @@ Everything is in the app, but `ownscribe` (in `~/.local/bin`) can do much of it 
 
 | Command | What it does |
 |---|---|
-| `ownscribe ask "…" [--project Northwind]` | Ask My Meetings |
+| `ownscribe ask "…" [--project Northwind]` | Ask |
+| `ownscribe prep --title "Vendor sync" --attendee "Dana Cole"` | Prepare for a call |
+| `ownscribe email unsorted` | Emails with no project yet |
+| `ownscribe score --check FOLDER`, then `ownscribe score` | Quality |
+| `ownscribe tidy-summaries [--apply]` | Fix Them, for saved summaries |
 | `ownscribe correct "Will Rocks" "Will Rox" --remember` | Correct Spelling |
 | `ownscribe people merge "Arthur" "Arthur Nettleton"` | Merge two people |
 | `ownscribe commitments list\|add\|set` | Commitments |
@@ -292,9 +331,9 @@ Everything is set in the app (**Settings…**, ⌘,).
 
 | Tab | What's there |
 |---|---|
-| **Recording** | What's written after each call, which apps start a recording, options during a call, the calendar, briefs and weekly digest, shortcuts in any app |
+| **Recording** | What's written after each call, which apps start a recording, options during a call, the calendar, call prep and weekly digest, shortcuts in any app |
 | **People & Language** | Your name, telling voices apart, remembered voices, languages and translation, Spell These Correctly, the Whisper model |
-| **Notes** | The recordings folder, meeting names, the notes file and an extra copy, projects, Review Older Meetings, skipping short calls, Tidy |
+| **Notes** | The recordings folder, meeting names, the notes file and an extra copy, projects, Review Older Meetings, Quality, skipping short calls, Tidy |
 | **About** | Appearance (light by default), whether TeamsWatcher shows in the Dock and ⌘Tab, version and updates, logs, the welcome tour |
 
 Settings are stored in `~/.config/teamswatcher/config.json` and `~/.config/ownscribe/config.toml`. Updates never overwrite your changes to the latter; new defaults are saved alongside as `config.toml.new`.
@@ -328,7 +367,7 @@ Tell people when you're transcribing a call, especially clients; some places and
 
 | Path | What it is |
 |---|---|
-| `*.swift`, `Info.plist`, `build.sh` | The menu bar app: `main.swift` (menu, hotkeys, notifications), `Library.swift` (meetings window, commitments), `Projects.swift` (Home, project pages, Plan), `Integrations.swift` (Today, calendar, Reminders), `Insights.swift`, `LiveCaptions.swift`, `Speakers.swift`, `Ask.swift`, `QuickSearch.swift`, `Draft.swift`, `Dictation.swift`, `Settings.swift`, `Welcome.swift` |
+| `*.swift`, `Info.plist`, `build.sh` | The menu bar app: `main.swift` (menu, hotkeys, notifications), `Library.swift` (meetings window, commitments), `Home.swift`, `Inbox.swift`, `Prep.swift` (before a call), `Projects.swift` (project pages, Plan), `Integrations.swift` (calendar, Reminders), `Insights.swift`, `LiveCaptions.swift`, `Speakers.swift`, `Ask.swift`, `QuickSearch.swift`, `Draft.swift`, `Dictation.swift`, `Settings.swift`, `Welcome.swift` |
 | `ownscribe/` | The ownscribe fork: transcription, speakers, summaries, action items, commitments, emails, plans, `ask`, `update`, `correct`, Markdown export, the MCP server. See `ownscribe/FORK.md`. |
 | `ownscribe-config.toml` | Default transcription settings installed by setup |
 | `teamswatcher-setup`, `install.sh`, `uninstall.sh` | Setup and removal |

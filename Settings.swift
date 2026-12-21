@@ -440,7 +440,7 @@ struct RecordingTab: View {
 
             Section {
                 Toggle("Use my calendar", isOn: $model.useCalendar)
-                Toggle("Before a meeting I've had before, show a brief", isOn: $model.meetingReminders)
+                Toggle("Ten minutes before a meeting, offer a one-page prep", isOn: $model.meetingReminders)
                     .disabled(!model.useCalendar)
                 Toggle("Show what happened last time when a call starts", isOn: $model.briefAtCallStart)
                 Toggle("Save the week across all meetings on Friday afternoon", isOn: $model.weeklyDigest)
@@ -681,7 +681,10 @@ struct NotesTab: View {
                     }
                 }
                 ProjectsSection(model: model)
-                if let backfill { BackfillSection(runner: backfill) }
+                if let backfill {
+                    BackfillSection(runner: backfill)
+                    QualitySection(ownscribePath: backfill.ownscribePath, callBusy: backfill.callBusy)
+                }
                 Section("Older recordings") {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
@@ -1186,6 +1189,166 @@ struct BackfillSection: View {
     }
 }
 
+
+/// How well the local model lists action items, scored against meetings you've checked.
+struct QualityScore: Codable {
+    struct Slips: Codable {
+        let summaries: Int
+        let with_slips: Int
+        let stray_none: Int
+        let attendance: Int
+    }
+
+    struct Total: Codable {
+        let when: String
+        let meetings: Int
+        let right: Int
+        let matched: Int
+        let missed: Int
+        let extra: Int
+        let wrong_owner: Int
+
+        var line: String {
+            "\(matched) of \(right) found, \(missed) missed, \(extra) extra, \(wrong_owner) with the wrong owner "
+                + "(\(meetings) meeting\(meetings == 1 ? "" : "s"), \(when.prefix(10)))"
+        }
+    }
+
+    struct WrongOwner: Codable, Hashable {
+        let text: String
+        let right: String?
+        let got: String?
+    }
+
+    struct Meeting: Codable, Identifiable {
+        let folder: String
+        let title: String
+        let missed: [String]?
+        let extra: [String]?
+        let wrong_owner: [WrongOwner]?
+        let error: String?
+        var id: String { folder }
+    }
+
+    struct Saved: Codable {
+        let checked: [String]
+        let results: [Total]
+        let summaries: Slips
+    }
+
+    struct Report: Codable {
+        let total: Total
+        let previous: Total?
+        let meetings: [Meeting]
+    }
+}
+
+struct QualitySection: View {
+    let ownscribePath: String
+    let callBusy: () -> Bool
+    @State private var saved: QualityScore.Saved?
+    @State private var report: QualityScore.Report?
+    @State private var scoring = false
+    @State private var fixing = false
+    @State private var message: String?
+
+    var body: some View {
+        Section {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Action items")
+                    footnote(checkedLine)
+                    if let now = report?.total ?? saved?.results.last { footnote("Now: " + now.line) }
+                    if let before = previous { footnote("Before: " + before.line) }
+                }
+                Spacer()
+                if scoring { ProgressView().controlSize(.small) }
+                Button(scoring ? "Scoring…" : "Score Now", action: score)
+                    .disabled(scoring || (saved?.checked.isEmpty ?? true))
+            }
+            if let report {
+                DisclosureGroup("What went wrong") {
+                    ForEach(report.meetings) { meeting in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(meeting.title).font(.ui(.callout).weight(.semibold))
+                            ForEach(problems(meeting), id: \.self) { footnote($0) }
+                        }
+                        .padding(.vertical, 3)
+                    }
+                }
+            }
+            if let slips = saved?.summaries, slips.with_slips > 0 {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Summaries")
+                        footnote("\(slips.with_slips) of \(slips.summaries) have a stray “None.” or list who was invited "
+                                 + "as a decision.")
+                    }
+                    Spacer()
+                    Button(fixing ? "Fixing…" : "Fix Them", action: fix).disabled(fixing)
+                }
+            }
+            if let message { footnote(message) }
+        } header: {
+            Text("Quality")
+        } footer: {
+            footnote("On 10 to 15 real meetings, fix the action items once and tick Checked under them. Score Now has the "
+                     + "local model list them again, changes nothing, and compares, so you can see whether an update "
+                     + "helped. Takes about a minute per meeting. What you correct anywhere is also shown to the model "
+                     + "as examples for the next lists. All of it stays on this Mac.")
+        }
+        .onAppear(perform: load)
+    }
+
+    private var checkedLine: String {
+        guard let saved else { return "Reading your checked meetings…" }
+        let n = saved.checked.count
+        return n == 0 ? "No meetings checked yet." : "\(n) meeting\(n == 1 ? "" : "s") checked."
+    }
+
+    private var previous: QualityScore.Total? {
+        if let report { return report.previous }
+        return (saved?.results.count ?? 0) > 1 ? saved?.results.dropLast().last : nil
+    }
+
+    private func problems(_ meeting: QualityScore.Meeting) -> [String] {
+        if let error = meeting.error { return ["Couldn't be scored: \(error)"] }
+        let lines = (meeting.missed ?? []).map { "Missed: \($0)" } + (meeting.extra ?? []).map { "Extra: \($0)" }
+            + (meeting.wrong_owner ?? []).map { "Wrong owner: \($0.text) (\($0.got ?? "nobody"), should be \($0.right ?? "nobody"))" }
+        return lines.isEmpty ? ["All right."] : lines
+    }
+
+    private func load() {
+        OwnscribeJSON.run(ownscribePath, ["score", "--list", "--json"]) { data in
+            if let found = OwnscribeJSON.decode(QualityScore.Saved.self, data) { saved = found }
+            else { message = "Couldn't read the scores. Update ownscribe with ./install.sh --upgrade." }
+        }
+    }
+
+    private func score() {
+        guard !callBusy() else {
+            message = "Wait until the current call is processed, then try again."
+            return
+        }
+        scoring = true
+        message = nil
+        OwnscribeJSON.run(ownscribePath, ["score", "--json"]) { data in
+            scoring = false
+            report = OwnscribeJSON.decode(QualityScore.Report.self, data)
+            if report == nil { message = "Scoring didn't work. Is the summary model downloaded?" }
+            load()
+        }
+    }
+
+    private func fix() {
+        fixing = true
+        OwnscribeJSON.run(ownscribePath, ["tidy-summaries", "--apply"]) { data in
+            fixing = false
+            if data == nil { message = "Couldn't fix the summaries." }
+            load()
+        }
+    }
+}
 
 /// Whether TeamsWatcher may read the selected text and paste for you (Accessibility).
 /// Without it, ⌃⇧W uses what you copied and dictation leaves the words on the clipboard.

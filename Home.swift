@@ -1,6 +1,5 @@
 // Home: what needs you now. Your day on the left (what's next in the calendar, with what happened
-// last time, and the calls you've had), what to do on the right (due, new to sort, looks done,
-// gone quiet), and only the projects with something going on. Facts only: nothing is judged or
+// last time, and the calls you've had), what to do on the right (due, the Inbox, gone quiet), and only the projects with something going on. Facts only: nothing is judged or
 // closed for you.
 
 import AppKit
@@ -104,8 +103,8 @@ struct HomeView: View {
             Spacer()
             countChip("You owe", model.openIOweCount) { model.selection = LibraryModel.actionsID }
             countChip("Waiting on", model.openWaitingCount) { model.selection = LibraryModel.waitingID }
-            if model.toReview.count > 0 {
-                countChip("To review", model.toReview.count) { model.selection = LibraryModel.reviewID }
+            if model.inbox.count > 0 {
+                countChip("Inbox", model.inbox.count) { model.selection = LibraryModel.reviewID }
             }
             Button {
                 MarkdownExport.run(model)
@@ -160,10 +159,7 @@ struct HomeView: View {
                      + (next.attendees.isEmpty ? "" : " · with " + next.attendees.prefix(4).joined(separator: ", ")
                         + (next.attendees.count > 4 ? " +\(next.attendees.count - 4)" : "")))
                     .font(.ui(.body)).foregroundColor(Theme.muted).lineLimit(2)
-                BriefCard(ownscribePath: model.ownscribePath, title: next.title, before: next.start,
-                          startExpanded: true) { folder, at in
-                    if let at { model.show(meetingID: folder, at: at) } else { model.selection = folder }
-                }
+                PrepLine(model: model, meeting: next)
                 if let recorded = recording(of: next) {
                     Button { model.selection = recorded.id; model.tab = .summary } label: {
                         Label("Open recording", systemImage: "waveform")
@@ -410,8 +406,7 @@ struct HomeView: View {
     private var todoColumn: some View {
         VStack(alignment: .leading, spacing: 24) {
             dueSection
-            sortSection
-            looksDoneSection
+            inboxSection
             quietSection
         }
     }
@@ -445,53 +440,22 @@ struct HomeView: View {
         }
     }
 
-    /// New from the latest calls and from emails of the last two days: sort while they're fresh.
-    @ViewBuilder private var sortSection: some View {
-        let calls = Set((today + (lastDay?.1 ?? [])).map(\.id))
-        let since = Date().addingTimeInterval(-2 * 86400)
-        let fresh = model.actions.filter { entry in
-            model.isActive(entry) && (calls.contains(entry.meetingID) || (entry.isEmail && entry.started >= since))
-        }
-        if !fresh.isEmpty {
-            section("New from recent calls and emails (\(fresh.count))", "sparkles") {
-                Text("Check the owner while it's fresh. Nothing here is closed for you.")
-                    .font(.ui(.caption)).foregroundColor(.secondary)
-                ForEach(fresh.prefix(12), id: \.self) { entry in
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(alignment: .firstTextBaseline) {
-                            CompactActionRow(model: model, entry: entry)
-                            Spacer()
-                            if model.owed(entry) != .mine {
-                                Button("Mine") { model.setOwner(entry, model.myName) }
-                                    .buttonStyle(.link)
-                                    .help("Put your name on it")
-                            }
-                            Button("Not a commitment") { model.dismissItem(entry) }
-                                .buttonStyle(.link)
-                                .foregroundColor(.secondary)
-                        }
-                        source(entry)
+    /// What's waiting in the Inbox, by kind, and the way in.
+    @ViewBuilder private var inboxSection: some View {
+        let inbox = model.inbox
+        if inbox.count > 0 {
+            section("Inbox (\(inbox.count))", "tray") {
+                ForEach(inbox.sections, id: \.title) { part in
+                    HStack {
+                        Text(part.title)
+                        Spacer()
+                        Text("\(part.rows.count)").monospacedDigit().foregroundColor(.secondary)
                     }
+                    .font(.ui(.callout))
                 }
-                if fresh.count > 12 {
-                    Button("All in I Owe") { model.selection = LibraryModel.actionsID }.buttonStyle(.link)
-                }
-            }
-        }
-    }
-
-    /// Open items a later meeting or email seems to settle: confirm or say no, one click each.
-    @ViewBuilder private var looksDoneSection: some View {
-        let pending = model.actions.compactMap { entry in model.suggestion(for: entry).map { (entry, $0) } }
-        if !pending.isEmpty {
-            section("Looks done? (\(pending.count))", "questionmark.circle") {
-                ForEach(pending.prefix(8), id: \.0) { entry, suggestion in
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(entry.text).font(.ui(.body).weight(.medium))
-                        LooksDoneRow(model: model, entry: entry, suggestion: suggestion)
-                        DoneNoteView(model: model, entry: entry)
-                    }
-                }
+                Button("Sort Them") { model.selection = LibraryModel.reviewID }
+                    .buttonStyle(.pillPrimary)
+                    .help("One key each: keep, not a commitment, project, done")
             }
         }
     }

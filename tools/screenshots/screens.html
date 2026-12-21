@@ -560,8 +560,8 @@ for (const el of document.querySelectorAll('.sidebar[data-sel]')) {
   const sel = el.dataset.sel, live = el.dataset.live;
   let h = '<div class="search">⌕ Search meetings</div><div class="pbar">▢ All meetings ⌄<span style="margin-left:auto">⊜</span></div><div class="nav">';
   if (live) h += '<div class="row sel" style="background:rgba(229,72,77,.12);color:var(--red)"><span class="ic" style="color:var(--red)">◉</span><span class="t">Live now · '+live+'</span><span class="mono">18:42</span></div>';
-  const nav = [['⌂','Home','home'],['☀','Today','today'],['✧','Ask All Meetings','ask'],['☑','I Owe','owe','<span class="count">7</span>'],
-               ['⧗','Waiting On','waiting','<span class="count">4</span>'],['▭','To Review','review','<span class="badge">3</span>'],null,['✓','Decisions'],['👥','People'],['#','Topics'],['▦','Weekly Digest'],['▣','Project Status','project']];
+  const nav = [['⌂','Home','home'],['▭','Inbox','review','<span class="badge">3</span>'],['✧','Ask','ask'],['☑','I Owe','owe','<span class="count">7</span>'],
+               ['⧗','Waiting On','waiting','<span class="count">4</span>'],null,['👥','People'],['▣','Project Status','project']];
   for (const n of nav) {
     if (!n) { h += '<div style="height:8px"></div>'; continue; }
     h += '<div class="row'+(n[2]===sel?' sel':'')+'"><span class="ic">'+n[0]+'</span><span class="t">'+n[1]+'</span>'+(n[3]||'')+'</div>';

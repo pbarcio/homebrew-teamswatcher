@@ -27,7 +27,7 @@ let welcomePages: [WelcomePage] = [
     WelcomePage(id: 1, symbol: "sun.max.fill", tint: .orange, title: "Start the day on Today",
                 body: "Open the meetings window from the menu bar. Today shows what you recorded, what you promised "
                     + "people and what's overdue.",
-                points: [("tray", "To Review: voices to name and meetings without notes"),
+                points: [("tray", "Inbox: everything new to sort, one key each"),
                          ("checklist", "Action Items, by meeting, person or due date"),
                          ("folder", "Project Status, and a weekly update email for the client")]),
     WelcomePage(id: 2, symbol: "keyboard", tint: .blue, title: "Shortcuts that work in any app",
@@ -42,7 +42,7 @@ let welcomePages: [WelcomePage] = [
                          ("text.book.closed", "Settings › Spell These Correctly helps with names and jargon"),
                          ("arrow.triangle.merge", "A call split in two can be joined back together")]),
     WelcomePage(id: 4, symbol: "sparkles", tint: .teal, title: "Ask your meetings",
-                body: "Ask All Meetings answers questions with links to the moment it was said. Claude Code and Claude "
+                body: "Ask answers questions about your calls, emails and to-dos, with links to the source. Claude Code and Claude "
                     + "for Mac can read them too, through the ownscribe MCP server.",
                 points: [("sparkle.magnifyingglass", "“What did we decide about the cutover?”"),
                          ("calendar", "A weekly digest every Friday"),

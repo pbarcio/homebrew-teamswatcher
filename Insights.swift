@@ -118,6 +118,7 @@ final class InsightsModel: ObservableObject {
     @Published var loaded = false
     @Published var failed = false
     private var again = false
+    private var lastData: Data?
 
     /// Reads the index again (only meetings that changed are read; the rest is cached).
     func refresh(_ ownscribePath: String) {
@@ -129,8 +130,11 @@ final class InsightsModel: ObservableObject {
         OwnscribeJSON.run(ownscribePath, ["index", "--json"]) { [weak self] data in
             guard let self else { return }
             self.loading = false
-            if let entries = OwnscribeJSON.decode([IndexEntry].self, data) {
+            if let data, data == self.lastData {
+                self.failed = false  // nothing changed: no need to draw the pages again
+            } else if let entries = OwnscribeJSON.decode([IndexEntry].self, data) {
                 self.entries = entries
+                self.lastData = data
                 self.failed = false
             } else {
                 self.failed = !self.loaded
@@ -716,20 +720,19 @@ final class DigestModel: ObservableObject {
         return calendar.date(from: parts) ?? date
     }
 
-    /// The date of a "2026-12-04" string.
-    static func parseDay(_ value: String) -> Date? {
+    /// Made once: these run for every item in every list.
+    private static let dayFormat: DateFormatter = {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = .autoupdatingCurrent
         f.dateFormat = "yyyy-MM-dd"
-        return f.date(from: String(value.prefix(10)))
-    }
+        return f
+    }()
 
-    static func dayString(_ date: Date) -> String {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.dateFormat = "yyyy-MM-dd"
-        return f.string(from: date)
-    }
+    /// The date of a "2026-12-04" string.
+    static func parseDay(_ value: String) -> Date? { dayFormat.date(from: String(value.prefix(10))) }
+
+    static func dayString(_ date: Date) -> String { dayFormat.string(from: date) }
 
     var isThisWeek: Bool { Self.monday(of: Date()) == monday }
 
