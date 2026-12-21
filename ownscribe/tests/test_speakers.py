@@ -54,7 +54,7 @@ class TestAssign:
         assert [s.speaker for s in result.segments] == ["Speaker 1", "Robin", "Speaker 1", "Speaker 2", "Speaker 1"]
         assert [i.label for i in infos] == ["Speaker 1", "Speaker 2"]
         assert infos[0].seconds == 10 and infos[1].seconds == 2.5
-        assert infos[1].samples == [{"start": 11.5, "text": "Yes, payroll is ready to go on Friday."}]
+        assert infos[1].samples == [{"start": 11.5, "end": 14, "text": "Yes, payroll is ready to go on Friday."}]
         assert unnamed_count(infos) == 2
         assert infos[0].embedding is None  # not kept unless voices are remembered
 

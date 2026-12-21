@@ -56,7 +56,8 @@ def _samples(segments: list[Segment]) -> list[dict]:
     """A few of the longest things someone said, in the order they said them."""
     useful = [s for s in segments if len(s.text.split()) >= 4] or segments
     longest = sorted(useful, key=lambda s: len(s.text), reverse=True)[:_SAMPLES_PER_SPEAKER]
-    return [{"start": round(s.start, 1), "text": s.text.strip()} for s in sorted(longest, key=lambda s: s.start)]
+    return [{"start": round(s.start, 1), "end": round(s.end, 1), "text": s.text.strip()}
+            for s in sorted(longest, key=lambda s: s.start)]
 
 
 def assign_voices(

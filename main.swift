@@ -2494,10 +2494,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     }
 }
 
+// MARK: - Keyboard menu
+
+/// A menu bar app has no menu bar, but macOS still looks in the main menu for ⌘C, ⌘V and the
+/// other standard shortcuts. Without this menu they do nothing in text fields and lists.
+/// It's never shown; it only makes the keys work.
+func makeKeyboardMenu() -> NSMenu {
+    let main = NSMenu()
+
+    let appItem = NSMenuItem()
+    let appMenu = NSMenu(title: "TeamsWatcher")
+    appMenu.addItem(withTitle: "Hide TeamsWatcher", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+    appItem.submenu = appMenu
+    main.addItem(appItem)
+
+    let editItem = NSMenuItem()
+    let edit = NSMenu(title: "Edit")
+    edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+    let redo = edit.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "z")
+    redo.keyEquivalentModifierMask = [.command, .shift]
+    edit.addItem(.separator())
+    edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+    edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+    edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+    let plain = edit.addItem(withTitle: "Paste and Match Style",
+                             action: #selector(NSTextView.pasteAsPlainText(_:)), keyEquivalent: "v")
+    plain.keyEquivalentModifierMask = [.command, .option, .shift]
+    edit.addItem(withTitle: "Delete", action: #selector(NSText.delete(_:)), keyEquivalent: "")
+    edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+    editItem.submenu = edit
+    main.addItem(editItem)
+
+    let windowItem = NSMenuItem()
+    let window = NSMenu(title: "Window")
+    window.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+    window.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+    windowItem.submenu = window
+    main.addItem(windowItem)
+    return main
+}
+
 // MARK: - Entry point
 
 let app = NSApplication.shared
 let delegate = AppDelegate()
 app.delegate = delegate
 app.setActivationPolicy(.accessory)
+app.mainMenu = makeKeyboardMenu()
 app.run()

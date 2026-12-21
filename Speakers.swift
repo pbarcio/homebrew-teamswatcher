@@ -7,6 +7,7 @@
 // notes and summary (and, with Remember voices on, keeps the voiceprints on this Mac).
 
 import AppKit
+import AVFoundation
 import Combine
 import SwiftUI
 
@@ -26,7 +27,12 @@ struct SpeakerClue: Identifiable {
 struct SpeakerSample: Identifiable {
     let id = UUID()
     let start: Double
+    /// Where the line ends; older speakers.json files don't have it.
+    let end: Double?
     let text: String
+
+    /// The end, or a guess from the number of words (about 2.5 a second).
+    var stop: Double { SnippetPlayer.end(start: start, end: end, text: text) }
 
     var time: String {
         let total = Int(start)
@@ -56,7 +62,8 @@ final class SpeakerEntry: ObservableObject, Identifiable {
         label = object["label"] as? String ?? "?"
         seconds = (object["seconds"] as? NSNumber)?.doubleValue ?? 0
         samples = (object["samples"] as? [[String: Any]] ?? []).map {
-            SpeakerSample(start: ($0["start"] as? NSNumber)?.doubleValue ?? 0, text: $0["text"] as? String ?? "")
+            SpeakerSample(start: ($0["start"] as? NSNumber)?.doubleValue ?? 0,
+                          end: ($0["end"] as? NSNumber)?.doubleValue, text: $0["text"] as? String ?? "")
         }
         named = object["named"] as? Bool ?? false
         recognized = object["recognized"] as? Bool ?? false
@@ -99,6 +106,9 @@ final class SpeakersModel: ObservableObject {
     @Published var message: String?
     /// People invited to the meeting (from the calendar), offered as names.
     @Published var attendees: [String] = []
+    /// The recording, when its audio was kept, for playing what each voice said.
+    @Published var audio: URL?
+    let player = SnippetPlayer()
     var ownscribePath = ""
     var onSaved: ((String) -> Void)?
     /// Each row is its own ObservableObject; forward their edits so the window (and the
@@ -116,6 +126,8 @@ final class SpeakersModel: ObservableObject {
         error = nil
         message = nil
         attendees = []
+        player.stop()
+        audio = MeetingFiles.audio(URL(fileURLWithPath: folder))
         if let data = try? Data(contentsOf: URL(fileURLWithPath: folder).appendingPathComponent("meeting.json")),
            let info = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
             attendees = (info["attendees"] as? [String]) ?? []
@@ -267,7 +279,8 @@ struct SpeakersView: View {
                 Form {
                     Section {
                         Text("Type a name for each voice, or leave it blank. Giving two voices the same "
-                             + "name makes them one person.")
+                             + "name makes them one person."
+                             + (model.audio == nil ? "" : " Press ▶ to hear a line."))
                             .font(.callout)
                             .foregroundColor(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -287,7 +300,7 @@ struct SpeakersView: View {
                     ForEach(model.speakers) { entry in
                         SpeakerRow(entry: entry, attendees: model.attendees.filter { name in
                             !model.speakers.contains { $0 !== entry && $0.name == name }
-                        }, undo: { model.undo(entry) })
+                        }, undo: { model.undo(entry) }, audio: model.audio, player: model.player)
                     }
                     Section {
                         if model.canRemember {
@@ -318,7 +331,10 @@ struct SpeakersView: View {
                 } else if let message = model.message {
                     Text(message).foregroundColor(.secondary).lineLimit(2)
                 }
-                Button("Close", action: close)
+                Button("Close") {
+                    model.player.stop()
+                    close()
+                }
                 Button("Save") { model.save() }
                     .keyboardShortcut(.defaultAction)
                     .disabled(model.saving || model.changes.isEmpty)
@@ -327,6 +343,7 @@ struct SpeakersView: View {
         }
         .frame(minWidth: 520, minHeight: 420)
         .onAppear { model.findClues() }
+        .onDisappear { model.player.stop() }
     }
 }
 
@@ -334,11 +351,17 @@ struct SpeakerRow: View {
     @ObservedObject var entry: SpeakerEntry
     var attendees: [String] = []
     var undo: () -> Void = {}
+    var audio: URL? = nil
+    var player: SnippetPlayer? = nil
 
     var body: some View {
         Section {
             ForEach(entry.samples) { sample in
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    if let audio, let player {
+                        PlaySnippetButton(player: player, id: sample.id.uuidString, url: audio,
+                                          start: sample.start, end: sample.stop)
+                    }
                     Text(sample.time)
                         .font(.caption.monospacedDigit())
                         .foregroundColor(.secondary)
@@ -374,6 +397,11 @@ struct SpeakerRow: View {
                         .font(.caption.bold()).foregroundColor(.secondary)
                     ForEach(entry.clues) { clue in
                         HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            if let audio, let player {
+                                PlaySnippetButton(player: player, id: clue.id.uuidString, url: audio, start: clue.at,
+                                                  end: SnippetPlayer.end(start: clue.at, end: nil, text: clue.text) + 3)
+                                    .help("Play this line and the answer after it")
+                            }
                             Text(clockString(clue.at)).font(.caption.monospacedDigit()).foregroundColor(.secondary)
                             VStack(alignment: .leading, spacing: 1) {
                                 Text("“\(clue.text)”").font(.caption).textSelection(.enabled)
@@ -401,5 +429,77 @@ struct SpeakerRow: View {
                 }
             }
         }
+    }
+}
+
+// MARK: - Playing a line
+
+/// Plays one stretch of a recording (a line someone said) and stops at its end.
+final class SnippetPlayer: ObservableObject {
+    /// Which line is playing, if any.
+    @Published private(set) var playing: String?
+    private var player: AVAudioPlayer?
+    private var stopper: Timer?
+
+    static let willPlay = Notification.Name("TeamsWatcherSnippetWillPlay")
+
+    /// The end of a line: *end* when known, or a guess from its words, between 2 and 15 seconds.
+    static func end(start: Double, end: Double?, text: String) -> Double {
+        if let end, end > start { return end }
+        let words = Double(text.split(whereSeparator: { $0.isWhitespace }).count)
+        return start + min(15, max(2, words / 2.5 + 0.5))
+    }
+
+    func toggle(_ id: String, url: URL, start: Double, end: Double) {
+        if playing == id {
+            stop()
+            return
+        }
+        if player?.url != url {
+            player = try? AVAudioPlayer(contentsOf: url)
+            player?.prepareToPlay()
+        }
+        guard let player else { return }
+        stopper?.invalidate()
+        // The meeting's own playback bar pauses, so the two don't talk over each other.
+        NotificationCenter.default.post(name: Self.willPlay, object: self)
+        let from = min(max(0, start - 0.4), player.duration)
+        let to = min(end + 0.6, player.duration)
+        player.currentTime = from
+        player.play()
+        playing = id
+        let timer = Timer(timeInterval: max(0.5, to - from), repeats: false) { [weak self] _ in self?.stop() }
+        RunLoop.main.add(timer, forMode: .common)
+        stopper = timer
+    }
+
+    func stop() {
+        stopper?.invalidate()
+        stopper = nil
+        player?.stop()
+        playing = nil
+    }
+}
+
+/// ▶ beside a quote: plays just that line from the kept recording; ■ stops it.
+struct PlaySnippetButton: View {
+    @ObservedObject var player: SnippetPlayer
+    let id: String
+    let url: URL
+    let start: Double
+    let end: Double
+
+    var body: some View {
+        let isPlaying = player.playing == id
+        Button {
+            player.toggle(id, url: url, start: start, end: end)
+        } label: {
+            Image(systemName: isPlaying ? "stop.circle.fill" : "play.circle.fill")
+                .font(.system(size: 15))
+                .foregroundColor(isPlaying ? .accentColor : .secondary)
+        }
+        .buttonStyle(.borderless)
+        .help(isPlaying ? "Stop" : "Hear this line")
+        .alignmentGuide(.firstTextBaseline) { d in d[VerticalAlignment.center] + 4 }
     }
 }

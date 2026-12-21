@@ -1279,6 +1279,15 @@ final class AudioPlayback: NSObject, ObservableObject, AVAudioPlayerDelegate {
     let clock = PlaybackClock()
     private var player: AVAudioPlayer?
     private var ticker: Timer?
+    private var snippetObserver: NSObjectProtocol?
+
+    override init() {
+        super.init()
+        snippetObserver = NotificationCenter.default.addObserver(forName: SnippetPlayer.willPlay, object: nil,
+                                                                 queue: .main) { [weak self] _ in
+            if self?.playing == true { self?.pause() }
+        }
+    }
 
     /// Opens *url* (if it isn't open already) without playing it.
     @discardableResult
@@ -2948,14 +2957,19 @@ struct QuickAddForm: View {
                 .focused($focused)
                 .onSubmit(commit)
             HStack(spacing: 12) {
+                Text("Who").foregroundColor(.secondary).frame(width: 52, alignment: .leading)
                 TextField("Who owes it", text: $owner, prompt: Text(waiting ? "Their name" : "\(myName) (you)"))
                     .textFieldStyle(.roundedBorder)
-                    .frame(width: 170)
+            }
+            HStack(spacing: 12) {
+                Text("Project").foregroundColor(.secondary).frame(width: 52, alignment: .leading)
                 Picker("Project", selection: $project) {
                     Text("No Project").tag("")
                     ForEach(projects, id: \.self) { Text($0).tag($0) }
                 }
-                .fixedSize()
+                .labelsHidden()
+                .frame(maxWidth: 220)
+                Text("Due").foregroundColor(.secondary)
                 Picker("Due", selection: $due) {
                     Text("No date").tag("none")
                     Text("Today").tag("today")
@@ -2964,14 +2978,18 @@ struct QuickAddForm: View {
                     Text("In a week").tag("week")
                     Text("Choose…").tag("pick")
                 }
+                .labelsHidden()
                 .fixedSize()
                 if due == "pick" {
-                    DatePicker("", selection: $pickedDate, displayedComponents: .date).labelsHidden()
+                    DatePicker("", selection: $pickedDate, displayedComponents: .date).labelsHidden().fixedSize()
                 }
+                Spacer(minLength: 0)
             }
             HStack {
                 Text("Dated items can go to Reminders from their right-click menu.")
                     .font(.caption).foregroundColor(.secondary)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
                 Spacer()
                 Button("Cancel", action: cancel).keyboardShortcut(.cancelAction)
                 Button("Add", action: commit)
@@ -2981,7 +2999,8 @@ struct QuickAddForm: View {
             }
         }
         .padding(18)
-        .frame(width: 560)
+        .frame(width: 520, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
         .onAppear {
             project = projects.contains(initialProject) ? initialProject : ""
             focused = true
