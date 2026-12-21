@@ -165,3 +165,26 @@ def test_suggest_needs_a_done_word(tmp_path):
     assert suggest(tmp_path, "Robin", today=datetime(2026, 3, 10)) == []
     (later / "Summary.md").write_text("## Summary\nPriya shared the invoice template with the team.\n")
     assert len(suggest(tmp_path, "Robin", today=datetime(2026, 3, 10))) == 1
+
+
+def test_done_note_and_date_kept_across_rewrites(tmp_path):
+    from datetime import date
+
+    from ownscribe.export_markdown import _commitment_line
+
+    folder = _meeting(tmp_path)
+    write_actions(folder, [ActionItem("Send the SOW", owner="Robin")])
+    item = read_actions(folder)[0]
+    update(folder, item.id, done=True, done_note="Sent it to Dana with the pricing tab")
+    item = read_actions(folder)[0]
+    assert item.done_note == "Sent it to Dana with the pricing tab"
+    assert item.done_at == date.today().isoformat()
+    # Extracting again keeps what you typed.
+    write_actions(folder, [ActionItem("Send the SOW", owner="Robin")])
+    assert read_actions(folder)[0].done_note == "Sent it to Dana with the pricing tab"
+    row = all_commitments(tmp_path, "Robin", projects={})[0]
+    assert "Sent it to Dana with the pricing tab" in _commitment_line(row)
+    # Reopening clears the date, keeps the note.
+    update(folder, item.id, done=False)
+    item = read_actions(folder)[0]
+    assert item.done_at is None and item.done_note

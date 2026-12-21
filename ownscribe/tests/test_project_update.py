@@ -95,3 +95,17 @@ def test_plan_file_roundtrip(tmp_path):
     assert plans_path(tmp_path).exists()
     assert load(tmp_path, "Northwind")["note"] == "Sponsor is Dana."
     assert load(tmp_path, "Other")["people"] == []
+
+
+def test_update_includes_what_was_done(tmp_path, monkeypatch):
+    from ownscribe.actions import read_actions
+    from ownscribe.commitments import update
+
+    config = _config(tmp_path, monkeypatch)
+    folder = _meeting(tmp_path, f"{date.today():%Y-%m-%d} 0900 - Tela sync", "Tela")
+    item = read_actions(folder)[0]
+    update(folder, item.id, done=True, done_note="Emailed the plan to Ana")
+    model = FakeModel("Subject: Tela update\n\nHi all")
+    assert draft_update(config, "Tela", as_json=True, summarizer=model) == 0
+    _, prompt = model.prompts[0]
+    assert "Done: Send plan (what was done: Emailed the plan to Ana)" in prompt

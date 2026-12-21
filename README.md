@@ -92,6 +92,7 @@ Group by project, person, due date or source, or show one project. Every row say
 - **Threads.** A newer reply in a thread you've already filed updates that thread instead of adding another email: the latest message is shown, the earlier ones are kept with it, and commitments in the new text are added (ticked ones stay ticked). An older email of a thread already in, or the same email twice, is skipped.
 - **Looks done?** When a later meeting or email seems to settle an open item ("I've attached the invoice template"), the item shows **Looks done?** with that sentence and its source. **Mark done** ticks it off; **No** hides the suggestion for good. You get a notification for new ones.
 - **Draft a Nudge…** (right-click something you're waiting on) writes a short reminder to copy into Outlook or Teams.
+- **What you did.** When you tick an item off, a field under it asks what you did ("Sent the runbook to Dev"). Press Return to save it or Esc to skip. The row then reads "Done Dec 21: Sent the runbook to Dev", and the note goes into the project's Weekly Update and Markdown export. Right-click › **Edit What You Did…** changes it later.
 - **Blocked By** (right-click) says an item waits for another one in the same project. The row reads "Waiting for: …" until that item is done.
 
 Nothing is ever ticked off or closed for you.

@@ -6,7 +6,8 @@ Each recording folder can hold actions.json:
       "owner": "Robin", "due": "Thursday", "due_date": "2026-12-10", "at": 183.0,
       "done": false}]}
 
-TeamsWatcher ticks items off by setting "done" in place. Extracting again keeps the done
+TeamsWatcher ticks items off by setting "done" in place (with "done_at" and, if you typed one,
+"done_note": what you did). Extracting again keeps the done
 state of items whose text matches.
 """
 
@@ -36,6 +37,8 @@ class ActionItem:
     dismissed: bool = False  # "Not a commitment": hidden everywhere
     created: str | None = None  # YYYY-MM-DD, for items typed in by hand
     blocked_by: str | None = None  # "<folder name>|<item id>" of the item this one waits for
+    done_note: str | None = None  # what you did, typed when closing it ("Sent the runbook to Dev")
+    done_at: str | None = None  # YYYY-MM-DD it was ticked off
 
     def __post_init__(self) -> None:
         if not self.id:
@@ -65,6 +68,8 @@ def read_actions(folder: Path) -> list[ActionItem]:
                 dismissed=bool(raw.get("dismissed", False)),
                 created=raw.get("created") or None,
                 blocked_by=raw.get("blocked_by") or None,
+                done_note=raw.get("done_note") or None,
+                done_at=raw.get("done_at") or None,
             )
         )
     return items
@@ -83,6 +88,8 @@ def write_actions(folder: Path, items: list[ActionItem]) -> Path:
             item.project = old.project
             item.dismissed = old.dismissed
             item.blocked_by = old.blocked_by
+            item.done_note = old.done_note
+            item.done_at = old.done_at
     path.write_text(json.dumps({"version": 1, "items": [asdict(i) for i in items]}, indent=2, ensure_ascii=False))
     return path
 

@@ -51,7 +51,11 @@ def _commitment_line(row: dict) -> str:
         meta.append(f"{row['meeting']}" + (f", {_day(row.get('started'))}" if row.get("started") else ""))
     if meta:
         parts.append("(" + " · ".join(meta) + ")")
-    return f"- [{box}] " + " ".join(parts)
+    line = f"- [{box}] " + " ".join(parts)
+    if row.get("done") and (row.get("done_note") or row.get("done_at")):
+        when = f"done {row['done_at']}" if row.get("done_at") else "done"
+        line += f"\n  - {when}" + (f": {row['done_note'].strip()}" if row.get("done_note") else "")
+    return line
 
 
 def _link(path: str, dest: Path) -> str:

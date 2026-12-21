@@ -43,18 +43,24 @@ def extra_notes(config: Config, project: str, days: int = 7, today: date | None 
     except Exception:  # the update still works from the meetings alone
         rows = []
     for row in rows:
-        if row["source"] == "meeting" or (row.get("project") or "") != project:
+        if (row.get("project") or "") != project:
             continue
-        if (row.get("started") or "")[:10] < since and row.get("done"):
+        # A meeting's open items are in its notes already; one closed this week shows what was done.
+        if row["source"] == "meeting" and not (row.get("done") and (row.get("done_at") or "") >= since):
+            continue
+        if row.get("done") and (row.get("done_at") or (row.get("started") or ""))[:10] < since:
             continue
         who = row.get("owner") or "someone"
         due = row.get("due_date") or row.get("due")
         state = "Done" if row.get("done") else f"To do ({who}{', by ' + due if due else ''})"
-        origin = f"email “{row.get('meeting')}”" if row["source"] == "email" else "noted by hand"
-        lines.append(f"- {state}: {row['text']} [{origin}]")
+        origin = {"email": f"email “{row.get('meeting')}”", "meeting": f"meeting “{row.get('meeting')}”"}.get(
+            row["source"], "noted by hand")
+        note = f" (what was done: {row['done_note'].strip()})" if row.get("done") and row.get("done_note") else ""
+        lines.append(f"- {state}: {row['text']}{note} [{origin}]")
     if not lines:
         return ""
-    return "\nAlso this week (plan and commitments, set by hand or from emails):\n" + "\n".join(lines) + "\n"
+    heading = "Also this week (plan, commitments and what was done, set by hand or from emails):"
+    return f"\n{heading}\n" + "\n".join(lines) + "\n"
 
 
 def week_notes(config: Config, project: str, days: int = 7, today: date | None = None) -> tuple[str, list[dict]]:

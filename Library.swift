@@ -66,6 +66,10 @@ struct ActionEntry: Identifiable, Hashable {
     var sender: String? = nil
     /// "<folder name>|<id>" of an item this one waits for. Set by you.
     var blockedBy: String? = nil
+    /// What you did, typed when closing it ("Sent the runbook to Dev").
+    var doneNote: String? = nil
+    /// YYYY-MM-DD it was ticked off.
+    var doneAt: String? = nil
 
     /// The key other items use to point at this one.
     var key: String { LibraryModel.suggestionKey(folder: meetingID, id: id) }
@@ -431,6 +435,12 @@ enum ActionsFile {
               var items = object["items"] as? [[String: Any]] else { return false }
         guard let index = items.firstIndex(where: { $0["id"] as? String == id }) else { return false }
         items[index]["done"] = done
+        // When it was ticked off; the note stays if it's reopened, for next time.
+        if done {
+            if items[index]["done_at"] == nil { items[index]["done_at"] = DigestModel.dayString(Date()) }
+        } else {
+            items[index].removeValue(forKey: "done_at")
+        }
         object["items"] = items
         guard let out = try? JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys])
         else { return false }
@@ -614,7 +624,9 @@ final class LibraryModel: ObservableObject {
                                    done: raw["done"] as? Bool ?? false, meetingID: meetingID,
                                    meetingTitle: title, started: created ?? started,
                                    project: raw["project"] as? String, source: source,
-                                   blockedBy: (raw["blocked_by"] as? String).flatMap { $0.isEmpty ? nil : $0 })
+                                   blockedBy: (raw["blocked_by"] as? String).flatMap { $0.isEmpty ? nil : $0 },
+                                   doneNote: (raw["done_note"] as? String).flatMap { $0.isEmpty ? nil : $0 },
+                                   doneAt: raw["done_at"] as? String)
             }
         }
         let fromMeetings = meetings.flatMap { meeting in
@@ -887,9 +899,30 @@ final class LibraryModel: ObservableObject {
         guard ActionsFile.setDone(folder(entry.meetingID), id: entry.id, done: done) else { return }
         if let i = actions.firstIndex(where: { $0.id == entry.id && $0.meetingID == entry.meetingID }) {
             actions[i].done = done
+            actions[i].doneAt = done ? (actions[i].doneAt ?? DigestModel.dayString(Date())) : nil
         }
+        if !done, notingKey == entry.key { notingKey = nil }
         if let m = meetings.firstIndex(where: { $0.id == entry.meetingID }) {
             meetings[m].openActions = actions.filter { $0.meetingID == entry.meetingID && !$0.done }.count
+        }
+    }
+
+    /// The item whose "what did you do?" field is open (by key), right after ticking it off.
+    @Published var notingKey: String?
+
+    /// Ticks an item off (and asks what you did, in a field under it you can skip), or reopens it.
+    func complete(_ entry: ActionEntry, _ done: Bool) {
+        setDone(entry, done)
+        if done { notingKey = entry.key }
+    }
+
+    /// What you did to close an item (empty clears it).
+    func setDoneNote(_ entry: ActionEntry, _ note: String) {
+        let text = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard ActionsFile.setField(folder(entry.meetingID), id: entry.id, "done_note", text.isEmpty ? nil : text)
+        else { return }
+        if let i = actions.firstIndex(where: { $0.id == entry.id && $0.meetingID == entry.meetingID }) {
+            actions[i].doneNote = text.isEmpty ? nil : text
         }
     }
 
@@ -3183,7 +3216,7 @@ struct LooksDoneRow: View {
                 .font(.caption2)
             }
             Spacer(minLength: 8)
-            Button("Mark done") { model.setDone(entry, true) }
+            Button("Mark done") { model.complete(entry, true) }
                 .controlSize(.small)
             Button("No") { model.rejectSuggestion(entry) }
                 .controlSize(.small)
@@ -3334,7 +3367,7 @@ struct ActionList: View {
 
     private func row(_ entry: ActionEntry) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Toggle("", isOn: Binding(get: { entry.done }, set: { model.setDone(entry, $0) }))
+            Toggle("", isOn: Binding(get: { entry.done }, set: { model.complete(entry, $0) }))
                 .toggleStyle(.checkbox)
                 .labelsHidden()
             VStack(alignment: .leading, spacing: 2) {
@@ -3342,6 +3375,7 @@ struct ActionList: View {
                     .strikethrough(entry.done)
                     .foregroundColor(entry.done ? .secondary : .primary)
                     .textSelection(.enabled)
+                DoneNoteView(model: model, entry: entry)
                 if let suggestion = model.suggestion(for: entry) {
                     LooksDoneRow(model: model, entry: entry, suggestion: suggestion)
                 }
@@ -3399,7 +3433,10 @@ struct ActionList: View {
     }
 
     @ViewBuilder private func menu(_ entry: ActionEntry) -> some View {
-        Button(entry.done ? "Mark as Not Done" : "Mark as Done") { model.setDone(entry, !entry.done) }
+        Button(entry.done ? "Mark as Not Done" : "Mark as Done") { model.complete(entry, !entry.done) }
+        if entry.done {
+            Button(entry.doneNote == nil ? "Add What You Did…" : "Edit What You Did…") { model.notingKey = entry.key }
+        }
         Divider()
         Menu("Due") {
             let calendar = Calendar.current
@@ -3497,7 +3534,7 @@ struct CompactActionRow: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Toggle("", isOn: Binding(get: { entry.done }, set: { model.setDone(entry, $0) }))
+            Toggle("", isOn: Binding(get: { entry.done }, set: { model.complete(entry, $0) }))
                 .toggleStyle(.checkbox)
                 .labelsHidden()
             VStack(alignment: .leading, spacing: 2) {
@@ -3505,6 +3542,7 @@ struct CompactActionRow: View {
                     .strikethrough(entry.done)
                     .foregroundColor(entry.done ? .secondary : .primary)
                     .textSelection(.enabled)
+                DoneNoteView(model: model, entry: entry)
                 HStack(spacing: 0) {
                     let details = [entry.owner, entry.dueDate ?? entry.due].compactMap { $0 }
                     Text(details.joined(separator: " · "))
@@ -4296,5 +4334,62 @@ final class DropHostingView<Content: View>: NSHostingView<Content> {
             .appendingPathComponent("TeamsWatcherDrops/\(UUID().uuidString).eml")
         try? FileManager.default.createDirectory(at: out.deletingLastPathComponent(), withIntermediateDirectories: true)
         return (try? Data(message).write(to: out)) != nil ? out : nil
+    }
+}
+
+
+/// Under a closed item: what you did, or (right after ticking it) a field to say so.
+/// Return saves, Esc or Skip leaves it blank. Right-click › Edit What You Did… opens it again.
+struct DoneNoteView: View {
+    @ObservedObject var model: LibraryModel
+    let entry: ActionEntry
+    @State private var text = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        if entry.done && model.notingKey == entry.key {
+            HStack(spacing: 6) {
+                TextField("What did you do? (optional, e.g. “Sent the runbook to Dev”)", text: $text)
+                    .textFieldStyle(.roundedBorder)
+                    .focused($focused)
+                    .onSubmit(save)
+                    .onExitCommand { model.notingKey = nil }
+                Button("Save", action: save)
+                    .controlSize(.small)
+                Button("Skip") { model.notingKey = nil }
+                    .controlSize(.small)
+            }
+            .font(.caption)
+            .onAppear {
+                text = entry.doneNote ?? ""
+                DispatchQueue.main.async { focused = true }
+            }
+        } else if entry.done, entry.doneNote != nil || entry.doneAt != nil {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Image(systemName: "checkmark.bubble")
+                Text(Self.line(entry))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
+            .font(.caption)
+            .foregroundColor(.secondary)
+            .help(entry.doneNote == nil ? "Right-click › Add What You Did… to note it" : "What you did to close it")
+        }
+    }
+
+    private func save() {
+        model.setDoneNote(entry, text)
+        model.notingKey = nil
+    }
+
+    /// "Done Dec 21: Sent the runbook to Dev".
+    static func line(_ entry: ActionEntry) -> String {
+        var when = "Done"
+        if let day = entry.doneAt.flatMap({ DigestModel.parseDay($0) }) {
+            let f = DateFormatter()
+            f.setLocalizedDateFormatFromTemplate("MMM d")
+            when += " " + f.string(from: day)
+        }
+        return entry.doneNote.map { "\(when): \($0)" } ?? when
     }
 }

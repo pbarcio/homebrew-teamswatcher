@@ -1156,7 +1156,8 @@ def commitments_add(ctx: click.Context, text: str, owner: str | None, project: s
 @click.option("--due", "due_date", default=None, help="YYYY-MM-DD, or \"\" to clear.")
 @click.option("--done/--not-done", default=None)
 @click.option("--dismiss", is_flag=True, help="Not a commitment: hide it everywhere.")
-def commitments_set(folder: str, item_id: str, owner, project, due_date, done, dismiss) -> None:
+@click.option("--note", default=None, help='What you did, e.g. "Sent the runbook". "" clears it.')
+def commitments_set(folder: str, item_id: str, owner, project, due_date, done, dismiss, note) -> None:
     """Change one commitment (FOLDER and ID are in list --json)."""
     from pathlib import Path
 
@@ -1168,6 +1169,8 @@ def commitments_set(folder: str, item_id: str, owner, project, due_date, done, d
         fields["done"] = done
     if dismiss:
         fields["dismissed"] = True
+    if note is not None:
+        fields["done_note"] = note.strip() or None
     if not fields:
         click.echo("Nothing to change.", err=True)
         raise SystemExit(1)

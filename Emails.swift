@@ -206,8 +206,9 @@ struct EmailReader: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Commitments in this email").font(.caption.weight(.semibold)).foregroundColor(.secondary)
                     ForEach(items) { entry in
+                        VStack(alignment: .leading, spacing: 2) {
                         HStack(alignment: .firstTextBaseline, spacing: 6) {
-                            Toggle("", isOn: Binding(get: { entry.done }, set: { model.setDone(entry, $0) }))
+                            Toggle("", isOn: Binding(get: { entry.done }, set: { model.complete(entry, $0) }))
                                 .toggleStyle(.checkbox)
                                 .labelsHidden()
                             Text(entry.text).strikethrough(entry.done)
@@ -220,6 +221,8 @@ struct EmailReader: View {
                             }
                         }
                         .font(.callout)
+                        DoneNoteView(model: model, entry: entry).padding(.leading, 22)
+                        }
                     }
                 }
                 .padding(8)

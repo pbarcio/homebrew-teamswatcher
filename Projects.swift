@@ -441,7 +441,7 @@ struct ProjectStatusView: View {
 
     private func actionRow(_ entry: ActionEntry, showMeeting: Bool) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Toggle("", isOn: Binding(get: { entry.done }, set: { model.setDone(entry, $0) }))
+            Toggle("", isOn: Binding(get: { entry.done }, set: { model.complete(entry, $0) }))
                 .toggleStyle(.checkbox)
                 .labelsHidden()
             VStack(alignment: .leading, spacing: 2) {
@@ -449,6 +449,7 @@ struct ProjectStatusView: View {
                     .strikethrough(entry.done)
                     .foregroundColor(entry.done ? .secondary : .primary)
                     .fixedSize(horizontal: false, vertical: true)
+                DoneNoteView(model: model, entry: entry)
                 HStack(spacing: 6) {
                     if !showMeeting, let owner = entry.owner, !owner.isEmpty { Text(owner) }
                     if let due = entry.dueDate ?? entry.due { Text(due).foregroundColor(.orange) }
