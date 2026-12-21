@@ -50,24 +50,16 @@ enum Theme {
 }
 
 extension Font {
-    /// The app's type scale in Plus Jakarta Sans, following the text style's size changes.
+    /// The app's type scale. Titles are in Plus Jakarta Sans, as in Stories; everything you read
+    /// (body, labels, captions) stays in the system font, which is easier on the eyes at small sizes.
     static func ui(_ style: Font.TextStyle) -> Font {
-        let (size, weight): (CGFloat, Font.Weight) = {
-            switch style {
-            case .largeTitle: return (28, .heavy)
-            case .title: return (23, .bold)
-            case .title2: return (18, .bold)
-            case .title3: return (15.5, .semibold)
-            case .headline: return (13.5, .bold)
-            case .subheadline: return (12, .regular)
-            case .callout: return (12.5, .regular)
-            case .footnote: return (11, .regular)
-            case .caption: return (11, .regular)
-            case .caption2: return (10, .regular)
-            default: return (13.5, .regular)
-            }
-        }()
-        return Font.custom(Theme.fontFamily, size: size, relativeTo: style).weight(weight)
+        switch style {
+        case .largeTitle: return Font.custom(Theme.fontFamily, size: 28, relativeTo: style).weight(.heavy)
+        case .title: return Font.custom(Theme.fontFamily, size: 23, relativeTo: style).weight(.bold)
+        case .title2: return Font.custom(Theme.fontFamily, size: 18, relativeTo: style).weight(.bold)
+        case .title3: return Font.custom(Theme.fontFamily, size: 15.5, relativeTo: style).weight(.semibold)
+        default: return Font.system(style)
+        }
     }
 }
 
