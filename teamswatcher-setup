@@ -36,12 +36,14 @@ if [[ -d "$BREW_PREFIX/$APP_NAME.app" ]]; then
   MODE="brew"
   SRC_APP="$BREW_PREFIX/$APP_NAME.app"
   CONFIG_TEMPLATE="$BREW_PREFIX/share/teamswatcher/ownscribe-config.toml"
+  SIGN_TOOL="$BREW_PREFIX/share/teamswatcher/sign-app.sh"
   OWNSCRIBE_SRC="$BREW_PREFIX/share/teamswatcher/ownscribe"
 else
   MODE="source"
   SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   SRC_APP="$SRC_DIR/build.noindex/$APP_NAME.app"
   CONFIG_TEMPLATE="$SRC_DIR/ownscribe-config.toml"
+  SIGN_TOOL="$SRC_DIR/tools/sign-app.sh"
   OWNSCRIBE_SRC="$SRC_DIR/ownscribe"
 fi
 [[ -f "$CONFIG_TEMPLATE" ]] || die "Config template not found at $CONFIG_TEMPLATE"
@@ -216,22 +218,40 @@ else
 fi
 installed_hash="$(cat "$APP_DEST/Contents/Resources/source-hash" 2>/dev/null || true)"
 replaced=0
+# The same certificate for every build keeps macOS permissions across updates. Signed here too,
+# for builds made in Homebrew's sandbox. tools/sign-app.sh picks the certificate.
+sign_app() {
+  if [[ -x "$SIGN_TOOL" ]]; then
+    local out
+    out="$("$SIGN_TOOL" "$APP_DEST")" || warn "Couldn't sign $APP_NAME; macOS may ask for permissions again."
+    echo "$out"
+    if [[ "$out" == *"ad hoc"* ]]; then
+      warn "macOS will ask for TeamsWatcher's permissions again after each update. To stop that, add a Developer ID certificate to your keychain, or run once: ${SRC_DIR:-~/src/homebrew-teamswatcher}/tools/make-signing-cert.sh"
+    fi
+  elif security find-identity -p codesigning 2>/dev/null | grep -q '"TeamsWatcher Local Signing"'; then
+    codesign --force --sign "TeamsWatcher Local Signing" "$APP_DEST" \
+      || warn "Couldn't sign $APP_NAME with the TeamsWatcher Local Signing certificate; macOS may ask for permissions again."
+  fi
+}
 if [[ "$src_hash" == "$installed_hash" ]] && (( ! FORCE_REBUILD )); then
   echo "$APP_NAME is up to date; leaving it alone so your macOS permissions stay granted."
+  # Unless a better certificate is in the keychain now (a Developer ID one, say): sign it with
+  # that. macOS asks for the permissions once more, then keeps them.
+  if [[ -x "$SIGN_TOOL" && -d "$APP_DEST" ]] && ! "$SIGN_TOOL" --check "$APP_DEST"; then
+    if security find-identity -p codesigning 2>/dev/null | grep -q -e '"Developer ID Application: ' -e '"TeamsWatcher Local Signing"' \
+       || [[ -n "${TEAMSWATCHER_SIGN_ID:-}" ]]; then
+      quit_app
+      sign_app
+      replaced=1
+    fi
+  fi
 else
   if [[ "$MODE" == "source" ]]; then "$SRC_DIR/build.sh"; fi
   quit_app
   mkdir -p "$APP_DIR"
   rm -rf "$APP_DEST"
   cp -R "$SRC_APP" "$APP_DEST"
-  # The same certificate for every build keeps macOS permissions across updates
-  # (tools/make-signing-cert.sh makes it). Signed here too, for builds made in Homebrew's sandbox.
-  if security find-identity -p codesigning 2>/dev/null | grep -q '"TeamsWatcher Local Signing"'; then
-    codesign --force --sign "TeamsWatcher Local Signing" "$APP_DEST" \
-      || warn "Couldn't sign $APP_NAME with the TeamsWatcher Local Signing certificate; macOS may ask for permissions again."
-  else
-    warn "macOS will ask for TeamsWatcher's permissions again after each update. To stop that, run once: ${SRC_DIR:-~/src/homebrew-teamswatcher}/tools/make-signing-cert.sh"
-  fi
+  sign_app
   echo "Installed to $APP_DEST"
   replaced=1
 fi

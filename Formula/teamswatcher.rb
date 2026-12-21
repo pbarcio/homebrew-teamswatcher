@@ -15,7 +15,7 @@ class Teamswatcher < Formula
     system "./build.sh"
     prefix.install "build.noindex/TeamsWatcher.app"
     # The bundled ownscribe fork; teamswatcher-setup installs it and builds its audio helper.
-    pkgshare.install "ownscribe-config.toml", "ownscribe"
+    pkgshare.install "ownscribe-config.toml", "ownscribe", "tools/sign-app.sh", "TeamsWatcher.entitlements"
 
     inreplace "teamswatcher-setup", "@@PREFIX@@", opt_prefix.to_s
     bin.install "teamswatcher-setup"

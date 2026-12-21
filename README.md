@@ -27,14 +27,15 @@ teamswatcher-setup
 
 TeamsWatcher checks weekly and tells you when an update is out (**Settings › About › Check Now** checks straight away). It waits until any call has finished processing, installs, and restarts if needed. From Terminal: `brew update && brew upgrade teamswatcher && teamswatcher-setup`. If it says the tap isn't trusted, run `brew trust pbarcio/teamswatcher` once.
 
-**Keep permissions across updates** by running this once:
+**Keep permissions across updates.** Every build is signed with the best certificate in your login keychain, so macOS keeps the Accessibility, Microphone, Screen Recording and Calendar permissions:
 
-```
-~/src/homebrew-teamswatcher/tools/make-signing-cert.sh
-~/src/homebrew-teamswatcher/install.sh --rebuild
-```
+1. A **Developer ID Application** certificate, if you have an Apple developer account. Builds also get the hardened runtime and a secure timestamp, so they can be notarized.
+2. Otherwise a self-signed **TeamsWatcher Local Signing** certificate, made once with `~/src/homebrew-teamswatcher/tools/make-signing-cert.sh`.
+3. Otherwise ad hoc, and macOS asks again after each update.
 
-It creates a self-signed certificate ("TeamsWatcher Local Signing") in your login keychain and signs every build with it, so macOS keeps the Accessibility, Microphone, Screen Recording and Calendar permissions. Allow them one last time after the rebuild, and choose **Always Allow** if codesign asks for the key.
+Setup re-signs an installed copy when a better certificate turns up. Allow the permissions one last time after that, and choose **Always Allow** if codesign asks for the key. Over SSH the login keychain is locked: run `security unlock-keychain ~/Library/Keychains/login.keychain-db` first, or run setup in Terminal on the Mac. To force one certificate, set `TEAMSWATCHER_SIGN_ID` to its name or SHA-1.
+
+**To hand someone a copy** that opens without a warning, notarize it: `tools/notarize.sh`. It sends the installed app to Apple, staples the ticket and leaves a zip in `dist/`. It reads the notarytool keychain profile `teamswatcher-notary` (made once with `xcrun notarytool store-credentials`; set `TEAMSWATCHER_NOTARY_PROFILE` for another). A copy built on a Mac doesn't need it.
 
 ## What you get for each call
 
@@ -285,7 +286,7 @@ Settings are stored in `~/.config/teamswatcher/config.json` and `~/.config/ownsc
 
 ## Troubleshooting
 
-- **"No audio was captured," or only your side is in the transcript.** In System Settings › Privacy & Security › Screen & System Audio Recording, turn TeamsWatcher off and on, then reopen it. This is common after an update unless you've run `make-signing-cert.sh`.
+- **"No audio was captured," or only your side is in the transcript.** In System Settings › Privacy & Security › Screen & System Audio Recording, turn TeamsWatcher off and on, then reopen it. This is common after an update when builds are signed ad hoc (see [Updating](#updating)).
 - **Testing it.** In Teams, Settings › Devices › Make a test call records like a real meeting.
 - **A call wasn't detected, or got the wrong name.** During a call, choose **Settings › About › Log Audio Processes**. The meeting app should be listed with `in=true`, along with its window titles.
 - **A shortcut does nothing.** Another app may use it (the log says so at startup). The menu items still work.

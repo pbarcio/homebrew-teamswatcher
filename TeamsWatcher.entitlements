@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <!-- Hardened runtime (Developer ID signing): what TeamsWatcher may still reach.
+         The microphone, for recording calls (ownscribe runs as its child, so it counts as TeamsWatcher's). -->
+    <key>com.apple.security.device.audio-input</key>
+    <true/>
+    <!-- Calendar and Reminders, for meeting names, attendees and action items. -->
+    <key>com.apple.security.personal-information.calendars</key>
+    <true/>
+</dict>
+</plist>

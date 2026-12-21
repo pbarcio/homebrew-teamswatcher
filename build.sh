@@ -31,17 +31,10 @@ iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
 # Fingerprint of the source, so setup can skip rebuilds (and keep macOS permissions).
 cat main.swift Settings.swift Ask.swift Speakers.swift LiveCaptions.swift Library.swift Insights.swift Integrations.swift QuickSearch.swift Draft.swift Dictation.swift MeetingViews.swift Projects.swift Emails.swift Welcome.swift Info.plist AppIcon.png | shasum -a 256 | cut -c1-16 > "$APP/Contents/Resources/source-hash"
 
-# Signed with the "TeamsWatcher Local Signing" certificate when it's in the keychain
-# (tools/make-signing-cert.sh), so macOS keeps the app's permissions across builds.
-# Otherwise ad hoc, and each build is a new app to macOS.
-SIGN_ID="TeamsWatcher Local Signing"
-if security find-identity -p codesigning 2>/dev/null | grep -q "\"$SIGN_ID\""; then
-  # Homebrew's sandbox may not reach the keychain: fall back to ad hoc (setup re-signs it).
-  codesign --force --sign "$SIGN_ID" "$APP" 2>/dev/null || codesign --force --sign - "$APP"
-else
-  codesign --force --sign - "$APP"
-  echo "Signed ad hoc: macOS will ask for permissions again after this update."
-  echo "Run tools/make-signing-cert.sh once so it remembers them."
-fi
+# Signed with your Developer ID certificate if it's in the keychain, else the
+# "TeamsWatcher Local Signing" one (tools/make-signing-cert.sh), else ad hoc. The same
+# certificate every build keeps macOS permissions. Homebrew's sandbox may not reach the
+# keychain; setup signs the installed copy again.
+tools/sign-app.sh "$APP"
 
 echo "Built $APP"
