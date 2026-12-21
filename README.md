@@ -169,7 +169,7 @@ The sidebar lists every meeting, grouped by date, project or type (click a heade
 Built from what's already saved, so these open instantly and need no model:
 
 - **Decisions:** what each meeting decided, newest first, or switch to **Open Questions**.
-- **People:** everyone you've named, with what's open with them, what you've discussed and decided, their emails, and every meeting together. When one person shows up under two names ("Arthur" and "Arthur Nettleton"), right-click › **Merge Into…**, or use **Same person as…?** on their page. Their transcript lines, action items and remembered voice all move to the name you keep.
+- **People:** everyone you've named, with what's open with them, what you've discussed and decided, their emails, and every meeting together. When one person shows up under two names ("Arthur" and "Arthur Nettleton"), right-click › **Merge Into…**, or use **Same person as…?** on their page. **Rename…** (right-click, or beside their name) changes a name everywhere the same way. Their transcript lines, action items and remembered voice all move to the name you keep.
 - **Topics:** every meeting's chapters, recurring ones first.
 - **Weekly Digest:** a week on one page: meetings, hours, people, decisions, open questions and action items. **Write Highlights** adds the main points. On Friday afternoons it's saved to `Digests/` and you get a notification.
 - **Last time:** when a call starts and matches an earlier meeting, a notification says what happened last time (two minutes before, with the calendar on).

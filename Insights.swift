@@ -325,6 +325,7 @@ struct PeopleView: View {
     @State private var selected: String?
     @State private var query = ""
     @State private var merging: (String, String)?
+    @State private var renaming = false
 
     var body: some View {
         let everyone = insights.peopleOf(model.visibleEntries)
@@ -350,7 +351,14 @@ struct PeopleView: View {
                             }
                             .tag(person.name)
                             .contextMenu {
-                                Button("Merge Into…") { merging = (person.name, "") }
+                                Button("Rename…") {
+                                    renaming = true
+                                    merging = (person.name, "")
+                                }
+                                Button("Merge Into…") {
+                                    renaming = false
+                                    merging = (person.name, "")
+                                }
                             }
                         }
                     }
@@ -359,7 +367,14 @@ struct PeopleView: View {
                     if let person = everyone.first(where: { $0.name == selected }) ?? people.first {
                         PersonDetail(model: model, person: person,
                                      sameAs: Self.lookAlikes(person.name, in: everyone.map(\.name)),
-                                     merge: { other in merging = Self.direction(person.name, other) })
+                                     merge: { other in
+                                         renaming = false
+                                         merging = Self.direction(person.name, other)
+                                     },
+                                     rename: {
+                                         renaming = true
+                                         merging = (person.name, "")
+                                     })
                             .id(person.name)
                     } else {
                         Spacer()
@@ -370,7 +385,7 @@ struct PeopleView: View {
         .modifier(RefreshesIndex(model: model))
         .sheet(isPresented: Binding(get: { merging != nil }, set: { if !$0 { merging = nil } })) {
             let counts = Dictionary(everyone.map { ($0.name, $0.meetings.count) }, uniquingKeysWith: +)
-            MergePeopleSheet(source: merging?.0 ?? "", target: merging?.1 ?? "", people: counts,
+            MergePeopleSheet(source: merging?.0 ?? "", target: merging?.1 ?? "", people: counts, renaming: renaming,
                              merge: { old, new in
                                  merging = nil
                                  selected = new
@@ -400,6 +415,9 @@ struct MergePeopleSheet: View {
     @State var source: String
     @State var target: String
     let people: [String: Int]
+    /// Rename: a new name for this person. It's still a merge underneath, so typing someone
+    /// who's already in the list makes them one person.
+    var renaming = false
     let merge: (String, String) -> Void
     let cancel: () -> Void
 
@@ -407,9 +425,12 @@ struct MergePeopleSheet: View {
         let ready = !target.trimmingCharacters(in: .whitespaces).isEmpty
             && target.trimmingCharacters(in: .whitespaces).lowercased() != source.lowercased()
         VStack(alignment: .leading, spacing: 14) {
-            Text("Merge two people").font(.headline)
-            Text("Use this when one person shows up under two names. Their lines in every transcript, "
-                 + "the action items they own and their remembered voice all move to the name you keep.")
+            Text(renaming ? "Rename \(source)" : "Merge two people").font(.headline)
+            Text(renaming
+                 ? "The new name is used in every transcript, the action items they own and their remembered "
+                   + "voice. If you pick someone already in your list, the two become one person."
+                 : "Use this when one person shows up under two names. Their lines in every transcript, "
+                   + "the action items they own and their remembered voice all move to the name you keep.")
                 .font(.callout)
                 .foregroundColor(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -421,24 +442,27 @@ struct MergePeopleSheet: View {
                 .frame(width: 150, alignment: .leading)
                 Image(systemName: "arrow.right").foregroundColor(.secondary)
                 VStack(alignment: .leading, spacing: 2) {
-                    NameField(text: $target, prompt: "Name to keep", names: people, excluding: [source])
+                    NameField(text: $target, prompt: renaming ? "New name" : "Name to keep", names: people,
+                              excluding: [source])
                     if ready, people[target] != nil {
                         Text(meetings(target)).font(.caption).foregroundColor(.secondary)
                     }
                 }
             }
             HStack {
-                Button {
-                    let old = source
-                    source = target
-                    target = old
-                } label: {
-                    Label("Swap", systemImage: "arrow.left.arrow.right")
+                if !renaming {
+                    Button {
+                        let old = source
+                        source = target
+                        target = old
+                    } label: {
+                        Label("Swap", systemImage: "arrow.left.arrow.right")
+                    }
+                    .disabled(!ready)
                 }
-                .disabled(!ready)
                 Spacer()
                 Button("Cancel", action: cancel).keyboardShortcut(.cancelAction)
-                Button("Merge") { merge(source, target.trimmingCharacters(in: .whitespaces)) }
+                Button(renaming && people[target.trimmingCharacters(in: .whitespaces)] == nil ? "Rename" : "Merge") { merge(source, target.trimmingCharacters(in: .whitespaces)) }
                     .keyboardShortcut(.defaultAction)
                     .disabled(!ready)
             }
@@ -458,6 +482,7 @@ private struct PersonDetail: View {
     let person: InsightsModel.Person
     var sameAs: [String] = []
     var merge: (String) -> Void = { _ in }
+    var rename: () -> Void = {}
 
     var body: some View {
         let key = person.name.lowercased()
@@ -469,7 +494,10 @@ private struct PersonDetail: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(person.name).font(.title3.bold())
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(person.name).font(.title3.bold())
+                        Button("Rename…", action: rename).buttonStyle(.link).font(.callout)
+                    }
                     let count = person.meetings.count
                     Text("\(count) meeting\(count == 1 ? "" : "s") · last on \(shortDay.string(from: person.last))")
                         .foregroundColor(.secondary)
