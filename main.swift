@@ -1893,9 +1893,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         libraryModel = model
         model.reload()
         let window = libraryWindow ?? {
-            let w = NSWindow(contentViewController: NSHostingController(rootView: LibraryView(model: model)))
+            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1080, height: 720),
+                             styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView],
+                             backing: .buffered, defer: false)
+            let content = DropHostingView(rootView: LibraryView(model: model))
+            content.sceneBridgingOptions = .all  // the toolbar and title, as with a hosting controller
+            content.onEmails = { [weak model] urls in model?.fileEmails(urls) }
+            content.onMedia = { [weak model] urls in model?.importFiles(urls) }
+            w.contentView = content
             w.title = "TeamsWatcher"
-            w.styleMask = [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView]
             w.isReleasedWhenClosed = false
             w.setContentSize(NSSize(width: 1080, height: 720))
             w.setFrameAutosaveName("TeamsWatcherLibrary")

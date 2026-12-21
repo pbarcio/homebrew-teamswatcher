@@ -693,7 +693,7 @@ private struct PersonDetail: View {
                     section("Emails (\(mail.count)) · last \(shortDay.string(from: mail.first?.sent ?? Date()))") {
                         ForEach(mail.prefix(12)) { email in
                             Button("\(shortDay.string(from: email.sent ?? Date())) · \(email.subject) · from \(email.from)") {
-                                NSWorkspace.shared.open(email.message)
+                                model.readingEmail = email
                             }
                             .buttonStyle(.link)
                         }

@@ -8,8 +8,12 @@ Each email is kept as its own folder in ``<notes folder>/.emails/``:
         actions.json   <- commitments found in it, in the same format as a meeting's
 
 Duplicates: the same Message-ID is skipped with a note; the same sender, subject and text under
-a different Message-ID is reported as "looks like a copy" and not added again. A reply in a
-thread is a new email, and the quoted text below it isn't read again.
+a different Message-ID is reported as "looks like a copy" and not added again.
+
+Threads: a later email in a thread already filed (a reply, found by References, In-Reply-To,
+Outlook's Thread-Index, or the same subject between the same people) updates that thread's folder:
+the newer message replaces message.eml (the earlier one is kept in earlier/), and commitments in
+its new text are added to the thread's. An older email of a thread already filed is skipped.
 """
 
 from __future__ import annotations
@@ -18,7 +22,7 @@ import hashlib
 import json
 import re
 import shutil
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from email import policy
 from email.message import EmailMessage
@@ -34,6 +38,8 @@ INFO_FILE = "email.json"
 MESSAGE_FILE = "message.eml"
 
 ADDED, DUPLICATE, COPY = "added", "duplicate", "copy"
+UPDATED, OLDER = "updated", "older"
+EARLIER_DIR = "earlier"
 
 
 def emails_folder(output_dir: Path) -> Path:
@@ -51,6 +57,16 @@ class ParsedEmail:
     sent: datetime | None
     in_reply_to: str
     body: str  # the new text only, quoted replies cut off
+    references: list[str] = field(default_factory=list)
+    thread_index: str = ""  # Outlook's Thread-Index; its start is the same for the whole thread
+    addresses: list[str] = field(default_factory=list)  # from, to and cc
+
+    @property
+    def thread_ids(self) -> set[str]:
+        ids = {i for i in [self.message_id, self.in_reply_to, *self.references] if i}
+        if len(self.thread_index) >= 30:
+            ids.add("thread-index:" + self.thread_index[:30])
+        return ids
 
     @property
     def content_hash(self) -> str:
@@ -115,6 +131,7 @@ def parse_email(raw: bytes) -> ParsedEmail:
         if body_part.get_content_type() == "text/html":
             text = _html_to_text(text)
     sender = getaddresses([str(msg.get("From", ""))])
+    everyone = getaddresses([str(v) for key in ("From", "To", "Cc") for v in msg.get_all(key, [])])
     sent = None
     if msg.get("Date"):
         try:
@@ -131,6 +148,9 @@ def parse_email(raw: bytes) -> ParsedEmail:
         sent=sent,
         in_reply_to=str(msg.get("In-Reply-To", "")).strip().strip("<>"),
         body=new_text(text),
+        references=re.findall(r"<([^<>\s]+)>", str(msg.get("References", ""))),
+        thread_index=str(msg.get("Thread-Index", "")).strip(),
+        addresses=sorted({a.lower() for _, a in everyone if a}),
     )
 
 
@@ -159,20 +179,96 @@ def _folder_name(email: ParsedEmail, digest: str) -> str:
     return f"{day} {subject} · {digest[:8]}"
 
 
+def _same_thread(email: ParsedEmail, info: dict) -> bool:
+    if email.thread_ids & set(info.get("thread_ids") or []):
+        return True
+    # No headers in common (some saved emails lose them): the same subject between the same people.
+    subject = thread_subject(email.subject).lower()
+    if len(subject) < 4 or subject != thread_subject(info.get("subject") or "").lower():
+        return False
+    shared = set(email.addresses) & set(info.get("addresses") or [])
+    return len(shared) >= 2
+
+
+def _newer(email: ParsedEmail, info: dict) -> bool:
+    if not email.sent or not info.get("sent"):
+        return True  # can't tell: the one being added now wins
+    try:
+        return email.sent.isoformat(timespec="minutes") >= info["sent"]
+    except (TypeError, ValueError):
+        return True
+
+
+def _update_thread(folder: Path, info: dict, email: ParsedEmail, source: Path, project: str | None,
+                   summarizer, me: str) -> dict:
+    """Puts the newer email of a thread in its folder, keeping the earlier one and its commitments."""
+    earlier = folder / EARLIER_DIR
+    earlier.mkdir(exist_ok=True)
+    stamp = (info.get("sent") or info.get("imported") or "earlier").replace(":", ".")
+    old = folder / MESSAGE_FILE
+    if old.exists():
+        target = earlier / f"{stamp}.eml"
+        n = 2
+        while target.exists():
+            target = earlier / f"{stamp} ({n}).eml"
+            n += 1
+        old.replace(target)
+    shutil.copyfile(source, folder / MESSAGE_FILE)
+    ids = sorted(set(info.get("thread_ids") or []) | email.thread_ids)
+    info.update({
+        "message_id": email.message_id,
+        "message_ids": sorted({*(info.get("message_ids") or [info.get("message_id")]), email.message_id} - {None, ""}),
+        "subject": email.subject,
+        "from": email.sender,
+        "from_address": email.sender_address,
+        "to": email.to,
+        "cc": email.cc,
+        "sent": email.sent.isoformat(timespec="minutes") if email.sent else info.get("sent"),
+        "in_reply_to": email.in_reply_to,
+        "content_hash": email.content_hash,
+        "thread_ids": ids,
+        "addresses": sorted(set(info.get("addresses") or []) | set(email.addresses)),
+        "versions": int(info.get("versions") or 1) + 1,
+        "updated": date.today().isoformat(),
+        "preview": email.body[:400],
+    })
+    if project and not info.get("project"):
+        info["project"] = project.strip()
+    (folder / INFO_FILE).write_text(json.dumps(info, indent=2, ensure_ascii=False))
+    added = 0
+    if summarizer is not None and email.body.strip():
+        existing = read_actions(folder)
+        known = {re.sub(r"\W+", " ", i.text.lower()).strip() for i in existing}
+        fresh = [i for i in extract_from_email(summarizer, email, me)
+                 if re.sub(r"\W+", " ", i.text.lower()).strip() not in known]
+        added = len(fresh)
+        write_actions(folder, existing + fresh)
+    return {"status": UPDATED, "folder": str(folder), "existing": str(folder), "subject": email.subject,
+            "items": added}
+
+
 def import_email(output_dir: Path, source: Path, project: str | None = None, meeting: str | None = None,
                  summarizer=None, me: str = "Me") -> dict:
-    """Files one email. Returns {"status": added|duplicate|copy, "folder", "subject", "existing",
-    "items"}; with a summarizer, the commitments in it are listed too."""
+    """Files one email. Returns {"status": added|duplicate|copy|updated|older, "folder", "subject",
+    "existing", "items"}; with a summarizer, the commitments in it are listed too."""
     raw = Path(source).read_bytes()
     email = parse_email(raw)
     digest = email.content_hash
-    for folder, info in all_emails(output_dir):
-        if email.message_id and info.get("message_id") == email.message_id:
+    found = all_emails(output_dir)
+    for folder, info in found:
+        ids = set(info.get("message_ids") or []) | {info.get("message_id")}
+        if email.message_id and email.message_id in ids:
             return {"status": DUPLICATE, "folder": str(folder), "existing": str(folder),
                     "subject": email.subject, "items": 0}
         if info.get("content_hash") == digest:
             return {"status": COPY, "folder": str(folder), "existing": str(folder),
                     "subject": email.subject, "items": 0}
+    for folder, info in found:
+        if _same_thread(email, info):
+            if not _newer(email, info):
+                return {"status": OLDER, "folder": str(folder), "existing": str(folder),
+                        "subject": email.subject, "items": 0}
+            return _update_thread(folder, info, email, Path(source), project, summarizer, me)
     folder = emails_folder(output_dir) / _folder_name(email, digest)
     folder.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(source, folder / MESSAGE_FILE)
@@ -186,6 +282,10 @@ def import_email(output_dir: Path, source: Path, project: str | None = None, mee
         "sent": email.sent.isoformat(timespec="minutes") if email.sent else None,
         "in_reply_to": email.in_reply_to,
         "content_hash": digest,
+        "message_ids": [email.message_id] if email.message_id else [],
+        "thread_ids": sorted(email.thread_ids),
+        "addresses": email.addresses,
+        "versions": 1,
         "project": (project or "").strip() or None,
         "meeting": meeting or None,
         "imported": date.today().isoformat(),
@@ -276,3 +376,112 @@ def email_actions(output_dir: Path, open_only: bool = False) -> list[dict]:
                        sender=info.get("from"))
             rows.append(row)
     return rows
+
+
+# ---------------------------------------------------------------------------
+# Reading an email in TeamsWatcher
+
+_BLOCK_TAGS = re.compile(r"(?is)<(script|style\b[^>]*>\s*@import|iframe|object|embed|applet|form)\b.*?(</\1>|/>)")
+_REMOTE_SRC = re.compile(r"""(?i)\b(src|background|srcset)\s*=\s*(["']?)\s*https?:[^"'\s>]*\2""")
+_REMOTE_CSS = re.compile(r"(?i)url\(\s*[\"']?https?:[^)]*\)")
+_HANDLERS = re.compile(r"""(?i)\s+on\w+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)""")
+_HEAD_JUNK = re.compile(r"(?is)<(link|meta|base)\b[^>]*>")
+
+_PAGE = """<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="color-scheme" content="light">
+<style>
+body {{ font: 13px -apple-system, system-ui, sans-serif; color: #1d1d1f; margin: 16px 20px; word-wrap: break-word; }}
+pre.plain {{ font: 13px -apple-system, system-ui, sans-serif; white-space: pre-wrap; margin: 0; }}
+img {{ max-width: 100%; height: auto; }}
+blockquote {{ border-left: 3px solid #d0d0d5; margin-left: 0; padding-left: 10px; color: #555; }}
+a {{ color: #0a66d6; }}
+</style></head><body>{body}</body></html>"""
+
+
+def _html_page(msg: EmailMessage) -> str:
+    from base64 import b64encode
+    from html import escape
+
+    inline: dict[str, str] = {}
+    for part in msg.walk():
+        cid = str(part.get("Content-ID", "")).strip().strip("<>")
+        if cid and part.get_content_maintype() == "image":
+            data = part.get_payload(decode=True) or b""
+            inline[cid] = f"data:{part.get_content_type()};base64,{b64encode(data).decode()}"
+    html_part = msg.get_body(preferencelist=("html",))
+    if html_part is not None:
+        try:
+            html = html_part.get_content()
+        except (LookupError, ValueError):
+            html = (html_part.get_payload(decode=True) or b"").decode("utf-8", errors="replace")
+        html = re.sub(r"(?is)<script\b.*?</script>", "", html)
+        html = _BLOCK_TAGS.sub("", html)
+        html = _HEAD_JUNK.sub("", html)
+        html = _HANDLERS.sub("", html)
+        # Pictures sent with the email are shown; pictures on the internet (and tracking pixels) aren't.
+        html = re.sub(r"""(?i)cid:([^"'\s>)]+)""", lambda m: inline.get(m.group(1), "about:blank"), html)
+        html = _REMOTE_SRC.sub(r"\1=\2about:blank\2", html)
+        html = _REMOTE_CSS.sub("none", html)
+        body = re.sub(r"(?is)^.*?<body[^>]*>|</body>.*$", "", html) if re.search(r"(?i)<body", html) else html
+        return _PAGE.format(body=body)
+    text_part = msg.get_body(preferencelist=("plain",))
+    text = ""
+    if text_part is not None:
+        try:
+            text = text_part.get_content()
+        except (LookupError, ValueError):
+            text = (text_part.get_payload(decode=True) or b"").decode("utf-8", errors="replace")
+    linked = re.sub(r"(https?://[^\s<>\"]+)", r'<a href="\1">\1</a>', escape(text))
+    return _PAGE.format(body=f'<pre class="plain">{linked}</pre>')
+
+
+def _attachments(msg: EmailMessage) -> list[dict]:
+    found = []
+    for part in msg.iter_attachments():
+        name = part.get_filename()
+        if not name:
+            continue
+        if str(part.get("Content-ID", "")).strip() and part.get_content_disposition() == "inline":
+            continue  # a picture in the text, shown in place
+        found.append({"name": name, "size": len(part.get_payload(decode=True) or b""),
+                      "type": part.get_content_type()})
+    return found
+
+
+def show_email(folder: Path) -> dict:
+    """The email in *folder*, ready to read: headers, a self-contained HTML page (scripts and
+    remote pictures removed), attachments, and how many versions of the thread were filed."""
+    folder = Path(folder)
+    raw = (folder / MESSAGE_FILE).read_bytes()
+    msg: EmailMessage = BytesParser(policy=policy.default).parsebytes(raw)  # type: ignore[assignment]
+    email = parse_email(raw)
+    info = read_info(folder)
+    earlier = sorted((folder / EARLIER_DIR).glob("*.eml")) if (folder / EARLIER_DIR).is_dir() else []
+    return {
+        "subject": email.subject,
+        "from": email.sender,
+        "from_address": email.sender_address,
+        "to": email.to,
+        "cc": email.cc,
+        "sent": email.sent.isoformat(timespec="minutes") if email.sent else None,
+        "html": _html_page(msg),
+        "attachments": _attachments(msg),
+        "versions": int(info.get("versions") or 1),
+        "earlier": [str(p) for p in earlier],
+    }
+
+
+def save_attachment(folder: Path, name: str, dest: Path) -> Path:
+    """Writes the attachment called *name* to *dest* (a folder) and returns the file."""
+    msg: EmailMessage = BytesParser(policy=policy.default).parsebytes(  # type: ignore[assignment]
+        (Path(folder) / MESSAGE_FILE).read_bytes())
+    for part in msg.iter_attachments():
+        if part.get_filename() == name:
+            safe = re.sub(r"[/\\:]+", "_", name).strip() or "attachment"
+            target = Path(dest) / safe
+            stem, suffix, n = target.stem, target.suffix, 2
+            while target.exists():
+                target = Path(dest) / f"{stem} ({n}){suffix}"
+                n += 1
+            target.write_bytes(part.get_payload(decode=True) or b"")
+            return target
+    raise FileNotFoundError(name)

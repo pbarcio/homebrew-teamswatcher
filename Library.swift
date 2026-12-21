@@ -473,6 +473,8 @@ final class LibraryModel: ObservableObject {
     var notify: ((String, String) -> Void)?
     /// Emails dropped on the window, waiting for a project to be chosen.
     @Published var pendingEmails: [URL] = []
+    /// An email open in the reader sheet (from a commitment, a suggestion or a person's page).
+    @Published var readingEmail: EmailItem?
     var pendingEmailProject = ""
     @Published var showDoneActions = false
     @Published var indexReady = false
@@ -1020,7 +1022,7 @@ final class LibraryModel: ObservableObject {
     /// Opens the meeting or email a suggestion came from.
     func openSuggestionSource(_ suggestion: Suggestion) {
         if suggestion.sourceKind == "email" {
-            NSWorkspace.shared.open(URL(fileURLWithPath: suggestion.sourceRef).appendingPathComponent("message.eml"))
+            readEmail(at: suggestion.sourceRef)
         } else if let meeting = meetings.first(where: {
             $0.folder.lastPathComponent == URL(fileURLWithPath: suggestion.sourceRef).lastPathComponent }) {
             selection = meeting.id
@@ -1064,9 +1066,19 @@ final class LibraryModel: ObservableObject {
     /// Opens where an item came from: the moment in the call, the email, or nothing for typed items.
     func openSource(_ entry: ActionEntry) {
         if entry.isEmail {
-            NSWorkspace.shared.open(URL(fileURLWithPath: entry.meetingID).appendingPathComponent("message.eml"))
+            readEmail(at: entry.meetingID)
         } else if entry.isMeeting {
             if let at = entry.at { show(meetingID: entry.meetingID, at: at) } else { selection = entry.meetingID; tab = .summary }
+        }
+    }
+
+    /// Shows a filed email in TeamsWatcher's reader (or Mail, if it isn't in the list).
+    func readEmail(at folder: String) {
+        let path = URL(fileURLWithPath: folder).standardizedFileURL.path
+        if let email = emails.first(where: { $0.folder.standardizedFileURL.path == path }) {
+            readingEmail = email
+        } else {
+            NSWorkspace.shared.open(URL(fileURLWithPath: folder).appendingPathComponent("message.eml"))
         }
     }
 
@@ -1090,7 +1102,7 @@ final class LibraryModel: ObservableObject {
         panel.allowedContentTypes = [UTType(filenameExtension: "eml") ?? .data]
         panel.allowsMultipleSelection = true
         panel.prompt = "Add"
-        panel.message = "Choose emails saved as .eml (drag them from Outlook or Mail to the desktop first)."
+        panel.message = "Choose emails saved as .eml. You can also drag emails straight from Outlook or Mail onto the window."
         NSApp.activate()
         guard panel.runModal() == .OK else { return }
         fileEmails(panel.urls, project: project)
@@ -1124,7 +1136,12 @@ final class LibraryModel: ObservableObject {
                 items += object["items"] as? Int ?? 0
             }
             var parts: [String] = []
-            if let n = counts["added"] { parts.append("\(n) added, with \(items) commitment\(items == 1 ? "" : "s")") }
+            if let n = counts["added"] { parts.append("\(n) added") }
+            if items > 0 { parts.append("\(items) new commitment\(items == 1 ? "" : "s") found") }
+            if let n = counts["updated"] {
+                parts.append("\(n) newer email\(n == 1 ? "" : "s") in a thread already in: the thread was updated")
+            }
+            if let n = counts["older"] { parts.append("\(n) older than the version already in, skipped") }
             if let n = counts["duplicate"] { parts.append("\(n) already in (the same email), skipped") }
             if let n = counts["copy"] { parts.append("\(n) looked like a copy of one already in, skipped") }
             if let n = counts["unsupported"] { parts.append("\(n) not an .eml file") }
@@ -1701,54 +1718,21 @@ struct LibraryView: View {
             }
         }
         .onAppear { model.releaseAudio = { [weak audio] in audio?.release() } }
-        .onDrop(of: [.fileURL, .emailMessage], isTargeted: nil) { providers in
-            let group = DispatchGroup()
-            let lock = NSLock()
-            var urls: [URL] = []
-            var emails: [URL] = []
-            for provider in providers {
-                group.enter()
-                if !provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier),
-                   provider.hasItemConformingToTypeIdentifier(UTType.emailMessage.identifier) {
-                    // An email dragged straight from Mail or Outlook: keep a copy of the file it gives.
-                    _ = provider.loadFileRepresentation(forTypeIdentifier: UTType.emailMessage.identifier) { url, _ in
-                        if let url {
-                            let dir = FileManager.default.temporaryDirectory.appendingPathComponent("TeamsWatcherEmails")
-                            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-                            let copy = dir.appendingPathComponent(UUID().uuidString + ".eml")
-                            if (try? FileManager.default.copyItem(at: url, to: copy)) != nil {
-                                lock.lock()
-                                emails.append(copy)
-                                lock.unlock()
-                            }
-                        }
-                        group.leave()
-                    }
-                    continue
-                }
-                _ = provider.loadObject(ofClass: URL.self) { url, _ in
-                    if let url, url.pathExtension.lowercased() == "eml" {
-                        lock.lock()
-                        emails.append(url)
-                        lock.unlock()
-                    } else if let url, let type = UTType(filenameExtension: url.pathExtension),
-                       type.conforms(to: .audiovisualContent) {
-                        lock.lock()
-                        urls.append(url)
-                        lock.unlock()
-                    }
-                    group.leave()
-                }
-            }
-            group.notify(queue: .main) {
-                if !urls.isEmpty { model.importFiles(urls) }
-                if !emails.isEmpty { model.fileEmails(emails) }
-            }
-            return true
-        }
         .sheet(isPresented: Binding(get: { !model.pendingEmails.isEmpty },
                                     set: { if !$0 { model.pendingEmails = [] } })) {
             EmailFilingSheet(model: model)
+        }
+        .sheet(item: $model.readingEmail) { email in
+            VStack(spacing: 0) {
+                EmailReader(model: model, email: email)
+                Divider()
+                HStack {
+                    Spacer()
+                    Button("Close") { model.readingEmail = nil }.keyboardShortcut(.cancelAction)
+                }
+                .padding(10)
+            }
+            .frame(width: 780, height: 640)
         }
         .frame(minWidth: 860, minHeight: 520)
     }
@@ -3142,84 +3126,6 @@ struct EmailFilingSheet: View {
     }
 }
 
-/// A project's emails (the Email tab), or every email with *project* nil.
-struct EmailsPage: View {
-    @ObservedObject var model: LibraryModel
-    let project: String?
-
-    private static let format: DateFormatter = {
-        let f = DateFormatter()
-        f.setLocalizedDateFormatFromTemplate("EEE MMM d")
-        return f
-    }()
-
-    private var emails: [EmailItem] {
-        guard let project else { return model.emails }
-        return model.emails.filter { $0.project == project }
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text("Drag emails from Outlook or Mail onto this window, or add saved .eml files.")
-                    .font(.callout).foregroundColor(.secondary)
-                Spacer()
-                Button("Add Emails…") { model.chooseEmailsToFile(project: project ?? "") }
-            }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 10)
-            Divider()
-            if emails.isEmpty {
-                EmptyState(symbol: "envelope", title: "No emails yet",
-                           detail: "Emails you file here become a source of commitments: what people promised you "
-                               + "goes to Waiting On, what you promised goes to I Owe.")
-            } else {
-                List(emails) { email in row(email) }
-            }
-        }
-    }
-
-    private func row(_ email: EmailItem) -> some View {
-        let items = model.actions.filter { $0.meetingID == email.id }
-        let open = items.filter { !$0.done }.count
-        return VStack(alignment: .leading, spacing: 3) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(email.subject).font(.body.weight(.medium)).lineLimit(1)
-                Spacer()
-                if let sent = email.sent {
-                    Text(Self.format.string(from: sent)).font(.caption.monospacedDigit()).foregroundColor(.secondary)
-                }
-            }
-            Text("From \(email.from)" + (email.to.isEmpty ? "" : " to \(email.to.prefix(3).joined(separator: ", "))"))
-                .font(.caption).foregroundColor(.secondary)
-            if !email.preview.isEmpty {
-                Text(email.preview).font(.callout).foregroundColor(.secondary).lineLimit(2)
-            }
-            if !items.isEmpty {
-                Text("\(items.count) commitment\(items.count == 1 ? "" : "s"), \(open) open")
-                    .font(.caption).foregroundColor(.orange)
-            }
-        }
-        .padding(.vertical, 3)
-        .contentShape(Rectangle())
-        .onTapGesture(count: 2) { NSWorkspace.shared.open(email.message) }
-        .contextMenu {
-            Button("Open in Mail") { NSWorkspace.shared.open(email.message) }
-            Menu("Move to Project") {
-                ForEach(model.knownProjects, id: \.self) { name in
-                    Button(name) { if EmailsFile.setProject(email, name) { model.reload() } }
-                }
-                Divider()
-                Button("No Project") { if EmailsFile.setProject(email, "") { model.reload() } }
-            }
-            Divider()
-            Button("Remove from TeamsWatcher") {
-                NSWorkspace.shared.recycle([email.folder]) { _, _ in DispatchQueue.main.async { model.reload() } }
-            }
-        }
-    }
-}
-
 /// "Looks done? “I've attached the invoice template” · email, Mar 3   [Mark done] [No]"
 struct LooksDoneRow: View {
     @ObservedObject var model: LibraryModel
@@ -4219,3 +4125,138 @@ extension Notification.Name {
     static let twVocabularyChanged = Notification.Name("twVocabularyChanged")
 }
 
+
+
+// MARK: - Dropping emails and recordings on the window
+
+/// The meetings window's content. It takes drops itself (rather than through SwiftUI), because
+/// Outlook and Mail hand over a dragged email as a promised file, which SwiftUI's drop doesn't
+/// receive. Takes .eml files, emails dragged from Outlook or Mail, and audio or video to import.
+final class DropHostingView<Content: View>: NSHostingView<Content> {
+    var onEmails: ([URL]) -> Void = { _ in }
+    var onMedia: ([URL]) -> Void = { _ in }
+    private let queue: OperationQueue = {
+        let q = OperationQueue()
+        q.qualityOfService = .userInitiated
+        return q
+    }()
+
+    private static var emailType: NSPasteboard.PasteboardType { .init(UTType.emailMessage.identifier) }
+    private static var ours: [NSPasteboard.PasteboardType] {
+        NSFilePromiseReceiver.readableDraggedTypes.map { NSPasteboard.PasteboardType($0) } + [.fileURL, emailType]
+    }
+
+    required init(rootView: Content) {
+        super.init(rootView: rootView)
+        super.registerForDraggedTypes(Self.ours)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    // SwiftUI sets its own drag types on updates; keep ours alongside.
+    override func registerForDraggedTypes(_ newTypes: [NSPasteboard.PasteboardType]) {
+        super.registerForDraggedTypes(Array(Set(newTypes + Self.ours)))
+    }
+
+    override func unregisterDraggedTypes() {
+        super.unregisterDraggedTypes()
+        super.registerForDraggedTypes(Self.ours)
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { accepts(sender) ? .copy : [] }
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { accepts(sender) ? .copy : [] }
+    override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool { accepts(sender) }
+
+    private func fileURLs(_ pasteboard: NSPasteboard) -> [URL] {
+        pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+    }
+
+    private func accepts(_ info: NSDraggingInfo) -> Bool {
+        let pasteboard = info.draggingPasteboard
+        let files = fileURLs(pasteboard)
+        if !files.isEmpty { return files.contains { Self.isEmail($0) || Self.isMedia($0) } }
+        return pasteboard.canReadObject(forClasses: [NSFilePromiseReceiver.self], options: nil)
+            || pasteboard.availableType(from: [Self.emailType]) != nil
+    }
+
+    static func isEmail(_ url: URL) -> Bool { ["eml", "emlx"].contains(url.pathExtension.lowercased()) }
+
+    static func isMedia(_ url: URL) -> Bool {
+        UTType(filenameExtension: url.pathExtension)?.conforms(to: .audiovisualContent) ?? false
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        let pasteboard = sender.draggingPasteboard
+        let files = fileURLs(pasteboard)
+        if !files.isEmpty {
+            deliver(files)
+            return true
+        }
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("TeamsWatcherDrops/\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let receivers = pasteboard.readObjects(forClasses: [NSFilePromiseReceiver.self]) as? [NSFilePromiseReceiver] ?? []
+        if receivers.isEmpty {
+            // The email's text itself on the pasteboard.
+            guard let data = pasteboard.data(forType: Self.emailType) else { return false }
+            let url = dir.appendingPathComponent("Email.eml")
+            guard (try? data.write(to: url)) != nil else { return false }
+            deliver([url])
+            return true
+        }
+        let group = DispatchGroup()
+        let lock = NSLock()
+        var received: [URL] = []
+        for receiver in receivers {
+            let expected = max(1, receiver.fileNames.count)
+            var left = expected
+            for _ in 0..<expected { group.enter() }
+            receiver.receivePromisedFiles(atDestination: dir, options: [:], operationQueue: queue) { url, error in
+                lock.lock()
+                if error == nil { received.append(url) }
+                let done = left > 0
+                left -= 1
+                lock.unlock()
+                if done { group.leave() }
+            }
+        }
+        group.notify(queue: .main) { [weak self] in self?.deliver(received) }
+        return true
+    }
+
+    /// Sorts what was dropped into emails and recordings, and hands them on (on the main queue).
+    private func deliver(_ urls: [URL]) {
+        var emails: [URL] = []
+        var media: [URL] = []
+        for url in urls {
+            if Self.isMedia(url) {
+                media.append(url)
+            } else if url.pathExtension.lowercased() == "emlx", let eml = Self.emlFromEmlx(url) {
+                emails.append(eml)
+            } else if url.pathExtension.isEmpty {
+                // A promised email saved without an extension.
+                let renamed = url.appendingPathExtension("eml")
+                emails.append((try? FileManager.default.moveItem(at: url, to: renamed)) != nil ? renamed : url)
+            } else {
+                emails.append(url)  // .eml, or something ownscribe will say it can't read
+            }
+        }
+        DispatchQueue.main.async { [weak self] in
+            if !emails.isEmpty { self?.onEmails(emails) }
+            if !media.isEmpty { self?.onMedia(media) }
+        }
+    }
+
+    /// Mail's own .emlx: a line with the message's length, the message, then Mail's notes.
+    static func emlFromEmlx(_ url: URL) -> URL? {
+        guard let data = try? Data(contentsOf: url), let newline = data.firstIndex(of: 0x0A),
+              let length = Int(String(decoding: data[..<newline], as: UTF8.self).trimmingCharacters(in: .whitespaces))
+        else { return nil }
+        let start = data.index(after: newline)
+        let message = data[start..<min(data.endIndex, start + length)]
+        let out = FileManager.default.temporaryDirectory
+            .appendingPathComponent("TeamsWatcherDrops/\(UUID().uuidString).eml")
+        try? FileManager.default.createDirectory(at: out.deletingLastPathComponent(), withIntermediateDirectories: true)
+        return (try? Data(message).write(to: out)) != nil ? out : nil
+    }
+}

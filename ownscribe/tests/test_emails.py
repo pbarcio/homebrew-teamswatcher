@@ -8,6 +8,8 @@ from ownscribe.emails import (
     ADDED,
     COPY,
     DUPLICATE,
+    OLDER,
+    UPDATED,
     all_emails,
     import_email,
     new_text,
@@ -82,12 +84,17 @@ def test_import_and_duplicates(tmp_path):
     # Same text under another id (e.g. saved twice from different places): a copy.
     copy = import_email(notes, _write(source, "c.eml", mid="m2"))
     assert copy["status"] == COPY and copy["existing"] == first["folder"]
-    # A different reply in the thread: added.
-    assert import_email(notes, _write(source, "d.eml", mid="m3", body_extra="Also, the PO is approved.\n\n"))[
-        "status"] == ADDED
-    assert len(all_emails(notes)) == 2
-    info = json.loads((all_emails(notes)[-1][0] / "email.json").read_text())
-    assert info["project"] in ("Northwind", None)
+    # A newer email in the same thread (same In-Reply-To): updates the thread's folder.
+    newer = import_email(notes, _write(source, "d.eml", mid="m3", body_extra="Also, the PO is approved.\n\n"))
+    assert newer["status"] == UPDATED and newer["folder"] == first["folder"]
+    assert len(all_emails(notes)) == 1
+    folder = all_emails(notes)[0][0]
+    info = json.loads((folder / "email.json").read_text())
+    assert info["project"] == "Northwind" and info["versions"] == 2 and info["message_id"] == "m3@northwind.example"
+    assert "PO is approved" in (folder / "message.eml").read_text()
+    assert len(list((folder / "earlier").glob("*.eml"))) == 1
+    # Either message of the thread again: skipped as the same email.
+    assert import_email(notes, _write(source, "e.eml"))["status"] == DUPLICATE
     # The original stays where it was.
     assert (source / "a.eml").exists()
 
@@ -139,3 +146,74 @@ def test_invite_text_goes_above_the_transcript(tmp_path):
     update_info(tmp_path, invite="Agenda: cutover window, test plan sign-off")
     text = with_invite(tmp_path, "Me: hi")
     assert text.startswith("Calendar invite") and "cutover window" in text and text.endswith("Me: hi")
+
+
+def test_older_email_of_a_thread_is_skipped(tmp_path):
+    notes = tmp_path / "notes"
+    later = tmp_path / "later.eml"
+    later.write_text(EML.format(mid="m9").replace("Tue, 03 Mar 2026", "Thu, 05 Mar 2026")
+                     .replace("Draft attached.", "Final version attached."))
+    assert import_email(notes, later)["status"] == ADDED
+    assert import_email(notes, _write(tmp_path, "a.eml"))["status"] == OLDER
+
+
+def test_thread_found_by_subject_and_people(tmp_path):
+    notes = tmp_path / "notes"
+    one = EML.format(mid="x1").replace("In-Reply-To: <abc@contoso.example>\n", "")
+    two = (EML.format(mid="x2").replace("In-Reply-To: <abc@contoso.example>\n", "")
+           .replace("Draft attached.", "Here is the final.").replace("Tue, 03 Mar", "Wed, 04 Mar"))
+    (tmp_path / "1.eml").write_text(one)
+    (tmp_path / "2.eml").write_text(two)
+    assert import_email(notes, tmp_path / "1.eml")["status"] == ADDED
+    assert import_email(notes, tmp_path / "2.eml")["status"] == UPDATED
+
+
+def test_commitments_kept_when_a_thread_updates(tmp_path):
+    notes = tmp_path / "notes"
+    first = FakeModel(json.dumps({"items": [{"task": "Send the template", "owner": "Priya", "due": None,
+                                             "due_date": None}]}))
+    folder = import_email(notes, _write(tmp_path, "a.eml"), summarizer=first, me="Robin")["folder"]
+    from ownscribe.commitments import update
+
+    update(folder, read_actions(folder)[0].id, done=True)
+    second = FakeModel(json.dumps({"items": [{"task": "Approve the PO", "owner": "Robin", "due": None,
+                                              "due_date": None}]}))
+    result = import_email(notes, _write(tmp_path, "b.eml", mid="m2", body_extra="Please approve the PO.\n\n"),
+                          summarizer=second, me="Robin")
+    assert result["status"] == UPDATED and result["items"] == 1
+    items = {i.text: i for i in read_actions(folder)}
+    assert items["Send the template"].done and "Approve the PO" in items
+
+
+def test_show_email_is_safe_to_display(tmp_path):
+    from ownscribe.emails import save_attachment, show_email
+
+    eml = tmp_path / "h.eml"
+    eml.write_bytes(b"""From: Dana <dana@x.example>
+To: Robin <p@c.example>
+Subject: Plan
+Date: Tue, 03 Mar 2026 08:47:00 -0500
+Message-ID: <h1@x.example>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="B"
+
+--B
+Content-Type: text/html; charset=utf-8
+
+<html><body onload="evil()"><p>Hello <b>Robin</b></p><script>alert(1)</script>
+<img src="https://tracker.example/p.gif"><a href="https://example.com/doc">doc</a></body></html>
+--B
+Content-Type: text/plain; name="notes.txt"
+Content-Disposition: attachment; filename="notes.txt"
+
+cutover notes
+--B--
+""")
+    folder = import_email(tmp_path / "notes", eml)["folder"]
+    shown = show_email(folder)
+    html = shown["html"]
+    assert "<b>Robin</b>" in html and "alert(1)" not in html and "onload" not in html
+    assert "tracker.example" not in html and 'href="https://example.com/doc"' in html
+    assert shown["attachments"] == [{"name": "notes.txt", "size": 13, "type": "text/plain"}]
+    saved = save_attachment(folder, "notes.txt", tmp_path)
+    assert saved.read_text() == "cutover notes"

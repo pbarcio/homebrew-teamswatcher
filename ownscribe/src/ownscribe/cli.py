@@ -1231,6 +1231,9 @@ def email_import(ctx: click.Context, files: tuple[str, ...], project: str | None
                 click.echo(json.dumps(result, ensure_ascii=False), nl=True)
             else:
                 notes = {"added": f"added ({result.get('items', 0)} commitments)",
+                         "updated": f"newer email in a thread already in: updated "
+                                    f"({result.get('items', 0)} new commitments)",
+                         "older": "an older email of a thread already in, skipped",
                          "duplicate": "already in (same email)",
                          "copy": "looks like a copy of one already in", "unsupported": "not an .eml file",
                          "failed": "failed: " + result.get("error", "")}
@@ -1238,6 +1241,32 @@ def email_import(ctx: click.Context, files: tuple[str, ...], project: str | None
     finally:
         if summarizer is not None:
             summarizer.close()
+
+
+@email.command("show")
+@click.argument("folder", type=click.Path(exists=True, file_okay=False))
+def email_show(folder: str) -> None:
+    """An imported email as JSON, ready to read: headers, a safe HTML page, attachments."""
+    import json
+    from pathlib import Path
+
+    from ownscribe.emails import show_email
+
+    click.echo(json.dumps(show_email(Path(folder)), ensure_ascii=False))
+
+
+@email.command("save-attachment")
+@click.argument("folder", type=click.Path(exists=True, file_okay=False))
+@click.argument("name")
+@click.argument("dest", type=click.Path(file_okay=False))
+def email_save_attachment(folder: str, name: str, dest: str) -> None:
+    """Save one attachment of an imported email into DEST; prints the file written."""
+    from pathlib import Path
+
+    from ownscribe.emails import save_attachment
+
+    Path(dest).expanduser().mkdir(parents=True, exist_ok=True)
+    click.echo(str(save_attachment(Path(folder), name, Path(dest).expanduser())))
 
 
 @email.command("list")
