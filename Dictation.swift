@@ -321,9 +321,9 @@ struct DictationHUD: View {
         HStack(spacing: 12) {
             icon
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.caption.bold()).foregroundColor(.white.opacity(0.7))
+                Text(title).font(.ui(.caption).bold()).foregroundColor(.white.opacity(0.7))
                 Text(detail)
-                    .font(.callout)
+                    .font(.ui(.callout))
                     .foregroundColor(.white)
                     .lineLimit(2)
                     .truncationMode(.head)
@@ -338,8 +338,8 @@ struct DictationHUD: View {
 
     @ViewBuilder private var icon: some View {
         switch model.phase {
-        case .done: Image(systemName: "checkmark.circle.fill").font(.title2).foregroundColor(.green)
-        case .failed: Image(systemName: "exclamationmark.circle.fill").font(.title2).foregroundColor(.orange)
+        case .done: Image(systemName: "checkmark.circle.fill").font(.ui(.title2)).foregroundColor(.green)
+        case .failed: Image(systemName: "exclamationmark.circle.fill").font(.ui(.title2)).foregroundColor(.orange)
         case .finishing, .polishing: ProgressView().controlSize(.small).frame(width: 26)
         default:
             ZStack {

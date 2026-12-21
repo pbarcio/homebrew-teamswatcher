@@ -14,9 +14,12 @@ swiftc -O -swift-version 5 \
   -target arm64-apple-macos14.2 \
   -framework AppKit -framework Carbon -framework CoreAudio -framework UserNotifications -framework SwiftUI -framework EventKit -framework WebKit \
   -o "$APP/Contents/MacOS/TeamsWatcher" \
-  main.swift Settings.swift Ask.swift Speakers.swift LiveCaptions.swift Library.swift Insights.swift Integrations.swift QuickSearch.swift Draft.swift Dictation.swift MeetingViews.swift Projects.swift Emails.swift Home.swift Welcome.swift
+  main.swift Settings.swift Ask.swift Speakers.swift LiveCaptions.swift Library.swift Insights.swift Integrations.swift QuickSearch.swift Draft.swift Dictation.swift MeetingViews.swift Projects.swift Emails.swift Home.swift Welcome.swift Theme.swift
 
 cp Info.plist "$APP/Contents/Info.plist"
+# Plus Jakarta Sans (SIL OFL, Fonts/OFL.txt), registered by the app at launch.
+mkdir -p "$APP/Contents/Resources/Fonts"
+cp Fonts/PlusJakartaSans.ttf Fonts/OFL.txt "$APP/Contents/Resources/Fonts/"
 
 # App icon: scale AppIcon.png (1024x1024) into an iconset and compile it to .icns.
 ICONSET="$BUILD/AppIcon.iconset"
@@ -29,7 +32,7 @@ done
 iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
 
 # Fingerprint of the source, so setup can skip rebuilds (and keep macOS permissions).
-cat main.swift Settings.swift Ask.swift Speakers.swift LiveCaptions.swift Library.swift Insights.swift Integrations.swift QuickSearch.swift Draft.swift Dictation.swift MeetingViews.swift Projects.swift Emails.swift Home.swift Welcome.swift Info.plist AppIcon.png | shasum -a 256 | cut -c1-16 > "$APP/Contents/Resources/source-hash"
+cat main.swift Settings.swift Ask.swift Speakers.swift LiveCaptions.swift Library.swift Insights.swift Integrations.swift QuickSearch.swift Draft.swift Dictation.swift MeetingViews.swift Projects.swift Emails.swift Home.swift Welcome.swift Theme.swift Fonts/PlusJakartaSans.ttf Info.plist AppIcon.png | shasum -a 256 | cut -c1-16 > "$APP/Contents/Resources/source-hash"
 
 # Signed with your Developer ID certificate if it's in the keychain, else the
 # "TeamsWatcher Local Signing" one (tools/make-signing-cert.sh), else ad hoc. The same

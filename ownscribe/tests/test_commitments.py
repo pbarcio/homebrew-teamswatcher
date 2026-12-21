@@ -188,3 +188,18 @@ def test_done_note_and_date_kept_across_rewrites(tmp_path):
     update(folder, item.id, done=False)
     item = read_actions(folder)[0]
     assert item.done_at is None and item.done_note
+
+
+def test_snooze_and_kept_survive_a_rewrite(tmp_path):
+    from ownscribe.actions import ActionItem, read_actions, write_actions
+
+    write_actions(tmp_path, [ActionItem(text="Send the runbook", owner="Robin")])
+    import json
+
+    path = tmp_path / "actions.json"
+    data = json.loads(path.read_text())
+    data["items"][0].update(snoozed_until="2027-01-04", touched="2026-12-21", kept=True)  # as the app writes it
+    path.write_text(json.dumps(data))
+    write_actions(tmp_path, [ActionItem(text="Send the runbook", owner="Robin")])  # summary written again
+    again = read_actions(tmp_path)[0]
+    assert (again.snoozed_until, again.touched, again.kept) == ("2027-01-04", "2026-12-21", True)

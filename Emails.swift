@@ -33,6 +33,8 @@ struct EmailsPage: View {
     @ObservedObject var model: LibraryModel
     let project: String?
     @State private var selected: String?
+    /// Only the last 90 days unless asked: a project's mail piles up.
+    @State private var showEarlier = false
 
     static let format: DateFormatter = {
         let f = DateFormatter()
@@ -40,30 +42,55 @@ struct EmailsPage: View {
         return f
     }()
 
-    private var emails: [EmailItem] {
+    private var allEmails: [EmailItem] {
         guard let project else { return model.emails }
         return model.emails.filter { $0.project == project }
+    }
+
+    private static let window: TimeInterval = 90 * 86400
+
+    private var earlierCount: Int {
+        let since = Date().addingTimeInterval(-Self.window)
+        return allEmails.filter { ($0.sent ?? Date()) < since }.count
+    }
+
+    private var emails: [EmailItem] {
+        guard !showEarlier else { return allEmails }
+        let since = Date().addingTimeInterval(-Self.window)
+        return allEmails.filter { ($0.sent ?? Date()) >= since }
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text("Drag emails from Outlook or Mail onto this window. A newer reply updates its thread.")
-                    .font(.callout).foregroundColor(.secondary)
+                    .font(.ui(.callout)).foregroundColor(.secondary)
                 Spacer()
                 Button("Add Emails…") { model.chooseEmailsToFile(project: project ?? "") }
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 10)
             Divider()
-            if emails.isEmpty {
+            if allEmails.isEmpty {
                 EmptyState(symbol: "envelope", title: "No emails yet",
                            detail: "Emails you file here become a source of commitments: what people promised you "
                                + "goes to Waiting On, what you promised goes to I Owe.")
             } else {
                 HSplitView {
-                    List(emails, selection: $selected) { email in
-                        row(email).tag(email.id)
+                    VStack(spacing: 0) {
+                        List(emails, selection: $selected) { email in
+                            row(email).tag(email.id)
+                        }
+                        if earlierCount > 0 {
+                            Divider()
+                            Button(showEarlier ? "Only the last 90 days"
+                                               : "\(earlierCount) earlier email\(earlierCount == 1 ? "" : "s")") {
+                                showEarlier.toggle()
+                            }
+                            .buttonStyle(.link)
+                            .font(.ui(.caption))
+                            .padding(8)
+                        }
                     }
                     .frame(minWidth: 260, idealWidth: 320, maxWidth: 440)
                     if let email = emails.first(where: { $0.id == selected }) ?? emails.first {
@@ -81,19 +108,19 @@ struct EmailsPage: View {
         let open = items.filter { !$0.done }.count
         return VStack(alignment: .leading, spacing: 3) {
             HStack(alignment: .firstTextBaseline) {
-                Text(email.from).font(.body.weight(.medium)).lineLimit(1)
+                Text(email.from).font(.ui(.body).weight(.medium)).lineLimit(1)
                 Spacer()
                 if let sent = email.sent {
-                    Text(Self.format.string(from: sent)).font(.caption.monospacedDigit()).foregroundColor(.secondary)
+                    Text(Self.format.string(from: sent)).font(.ui(.caption).monospacedDigit()).foregroundColor(.secondary)
                 }
             }
-            Text(email.subject).font(.callout).lineLimit(1)
+            Text(email.subject).font(.ui(.callout)).lineLimit(1)
             if !email.preview.isEmpty {
-                Text(email.preview).font(.caption).foregroundColor(.secondary).lineLimit(2)
+                Text(email.preview).font(.ui(.caption)).foregroundColor(.secondary).lineLimit(2)
             }
             if !items.isEmpty {
                 Text("\(items.count) commitment\(items.count == 1 ? "" : "s"), \(open) open")
-                    .font(.caption).foregroundColor(.orange)
+                    .font(.ui(.caption)).foregroundColor(.orange)
             }
         }
         .padding(.vertical, 3)
@@ -150,7 +177,7 @@ struct EmailReader: View {
         let items = model.actions.filter { $0.meetingID == email.id }
         return VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline) {
-                Text(shown?.subject ?? email.subject).font(.title3.bold()).textSelection(.enabled)
+                Text(shown?.subject ?? email.subject).font(.ui(.title3).bold()).textSelection(.enabled)
                 Spacer()
                 Menu {
                     EmailMenu(model: model, email: email)
@@ -185,7 +212,7 @@ struct EmailReader: View {
                     }
                 }
             }
-            .font(.callout)
+            .font(.ui(.callout))
             .textSelection(.enabled)
             if let shown, !shown.attachments.isEmpty {
                 FlowLayout(spacing: 6) {
@@ -204,7 +231,7 @@ struct EmailReader: View {
             }
             if !items.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Commitments in this email").font(.caption.weight(.semibold)).foregroundColor(.secondary)
+                    Text("Commitments in this email").font(.ui(.caption).weight(.semibold)).foregroundColor(.secondary)
                     ForEach(items) { entry in
                         VStack(alignment: .leading, spacing: 2) {
                         HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -214,19 +241,19 @@ struct EmailReader: View {
                             Text(entry.text).strikethrough(entry.done)
                                 .foregroundColor(entry.done ? .secondary : .primary)
                             if let owner = entry.owner, !owner.isEmpty {
-                                Text(owner).font(.caption).foregroundColor(.secondary)
+                                Text(owner).font(.ui(.caption)).foregroundColor(.secondary)
                             }
                             if let due = entry.dueDate ?? entry.due {
-                                Text(due).font(.caption).foregroundColor(.secondary)
+                                Text(due).font(.ui(.caption)).foregroundColor(.secondary)
                             }
                         }
-                        .font(.callout)
+                        .font(.ui(.callout))
                         DoneNoteView(model: model, entry: entry).padding(.leading, 22)
                         }
                     }
                 }
                 .padding(8)
-                .background(RoundedRectangle(cornerRadius: 8).fill(Color.accentColor.opacity(0.06)))
+                .background(RoundedRectangle(cornerRadius: 8).fill(Theme.accent.opacity(0.06)))
             }
         }
         .padding(.horizontal, 18)

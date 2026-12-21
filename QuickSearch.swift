@@ -325,7 +325,7 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
         panel.delegate = self
         panel.contentView = NSHostingView(rootView: QuickSearchView(model: model, choose: { [weak self] in
             self?.choose($0)
-        }, cancel: { [weak self] in self?.close() }))
+        }, cancel: { [weak self] in self?.close() }).themed())
         return panel
     }
 
@@ -357,7 +357,7 @@ struct QuickSearchView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
-                Image(systemName: "magnifyingglass").font(.title2).foregroundColor(.secondary)
+                Image(systemName: "magnifyingglass").font(.ui(.title2)).foregroundColor(.secondary)
                 TextField("Search meetings, or type a command", text: $model.query)
                     .textFieldStyle(.plain)
                     .font(.system(size: 22))
@@ -371,10 +371,10 @@ struct QuickSearchView: View {
                 HStack(spacing: 6) {
                     ForEach(model.filters.labels, id: \.self) { label in
                         Text(label)
-                            .font(.caption.weight(.medium))
+                            .font(.ui(.caption).weight(.medium))
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3)
-                            .background(Capsule().fill(Color.accentColor.opacity(0.15)))
+                            .background(Capsule().fill(Theme.accent.opacity(0.15)))
                     }
                     Spacer()
                 }
@@ -404,7 +404,7 @@ struct QuickSearchView: View {
                 Spacer()
                 Text(model.query.isEmpty ? "Type to search every meeting" : "\(lineCount) passages")
             }
-            .font(.caption)
+            .font(.ui(.caption))
             .foregroundColor(.secondary)
             .padding(.horizontal, 14)
             .padding(.vertical, 7)
@@ -438,48 +438,48 @@ struct QuickSearchView: View {
             switch result {
             case .command(let c):
                 icon(c.symbol, selected)
-                Text(c.title).font(.body.weight(.medium))
+                Text(c.title).font(.ui(.body).weight(.medium))
                 Spacer()
-                Text("Command").font(.caption).foregroundColor(selected ? .white.opacity(0.8) : .secondary)
+                Text("Command").font(.ui(.caption)).foregroundColor(selected ? .white.opacity(0.8) : .secondary)
             case .meeting(let m):
                 icon("waveform", selected)
-                Text(highlight(m.title)).font(.body.weight(.medium))
+                Text(highlight(m.title)).font(.ui(.body).weight(.medium))
                 Spacer()
-                Text(Self.day.string(from: m.started)).font(.caption)
+                Text(Self.day.string(from: m.started)).font(.ui(.caption))
                     .foregroundColor(selected ? .white.opacity(0.8) : .secondary)
             case .line(let l, _):
                 icon(l.start == nil ? "doc.text" : "text.quote", selected)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
-                        Text(l.title).font(.callout.weight(.medium)).lineLimit(1)
+                        Text(l.title).font(.ui(.callout).weight(.medium)).lineLimit(1)
                         Text("· " + Self.day.string(from: l.started)
                              + (l.start.map { " · " + clockString($0) } ?? " · summary"))
-                            .font(.caption).monospacedDigit()
+                            .font(.ui(.caption)).monospacedDigit()
                             .foregroundColor(selected ? .white.opacity(0.8) : .secondary)
                     }
                     Text(highlight(snippet(l)))
-                        .font(.callout)
+                        .font(.ui(.callout))
                         .lineLimit(2)
                         .foregroundColor(selected ? .white : .primary.opacity(0.85))
                 }
             case .ask(let q):
                 icon("sparkle.magnifyingglass", selected)
-                Text("Ask my meetings: “\(q)”").font(.body)
+                Text("Ask my meetings: “\(q)”").font(.ui(.body))
                 Spacer()
-                Text("Local model").font(.caption).foregroundColor(selected ? .white.opacity(0.8) : .secondary)
+                Text("Local model").font(.ui(.caption)).foregroundColor(selected ? .white.opacity(0.8) : .secondary)
             }
         }
         .foregroundColor(selected ? .white : .primary)
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 7).fill(selected ? Color.accentColor : .clear))
+        .background(RoundedRectangle(cornerRadius: 7).fill(selected ? Theme.accent : .clear))
     }
 
     private func icon(_ name: String, _ selected: Bool) -> some View {
         Image(systemName: name)
             .frame(width: 20)
-            .foregroundColor(selected ? .white : .accentColor)
+            .foregroundColor(selected ? .white : Theme.accent)
     }
 
     /// The line, cut around the first match when it's long, with the speaker in front.

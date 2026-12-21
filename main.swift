@@ -830,6 +830,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     var clickableNotifications = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        Theme.registerFonts()
         applyConfig(loadConfig())
         watchWindowsForDock()
         buildMenu()
@@ -1185,7 +1186,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             let voices = meetings.reduce(0) { $0 + $1.unnamed }
             let actions = meetings.reduce(0) { $0 + $1.openActions }
             let today = DigestModel.dayString(Date())
-            let open = LibraryModel.loadActions(meetings, root: root).filter { !$0.done }
+            let fresh = UserDefaults.standard.string(forKey: "freshStart") ?? ""
+            // Snoozed items and those set aside before the fresh-start date aren't counted.
+            let open = LibraryModel.loadActions(meetings, root: root).filter { entry in
+                !entry.done && (entry.snoozedUntil ?? "") <= today
+                    && (fresh.isEmpty || entry.isTyped || entry.kept || DigestModel.dayString(entry.started) >= fresh
+                        || (entry.touched ?? "") >= fresh)
+            }
             let overdue = open.filter { ($0.dueDate ?? "9999") < today }.count
             let dueToday = open.filter { $0.dueDate == today }.count
             DispatchQueue.main.async {
@@ -1901,7 +1908,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1080, height: 720),
                              styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView],
                              backing: .buffered, defer: false)
-            let content = DropHostingView(rootView: LibraryView(model: model))
+            let content = DropHostingView(rootView: LibraryView(model: model).themed())
             content.sceneBridgingOptions = .all  // the toolbar and title, as with a hosting controller
             content.onEmails = { [weak model] urls in model?.fileEmails(urls) }
             content.onMedia = { [weak model] urls in model?.importFiles(urls) }
@@ -2037,7 +2044,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         model.ownscribePath = expand(config.ownscribePath)
         askModel = model
         let window = askWindow ?? {
-            let w = NSWindow(contentViewController: NSHostingController(rootView: AskView(model: model)))
+            let w = NSWindow(contentViewController: NSHostingController(rootView: AskView(model: model).themed()))
             w.title = "Ask My Meetings"
             w.styleMask = [.titled, .closable, .resizable, .miniaturizable]
             w.isReleasedWhenClosed = false
@@ -2082,7 +2089,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 openNotes: { [weak self] in self?.openNotes(in: model.folder) },
                 chooseRecording: { [weak self] in self?.chooseSpeakersRecording() },
                 close: { [weak self] in self?.speakersWindow?.close() })
-            let w = NSWindow(contentViewController: NSHostingController(rootView: view))
+            let w = NSWindow(contentViewController: NSHostingController(rootView: view.themed()))
             w.title = "Name Speakers"
             w.styleMask = [.titled, .closable, .resizable, .miniaturizable]
             w.isReleasedWhenClosed = false
@@ -2399,7 +2406,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             logAudioProcesses: { [weak self] in self?.dumpAudioProcesses() },
             backfill: configuredBackfill(model)
         )
-        let window = NSWindow(contentViewController: NSHostingController(rootView: view))
+        let window = NSWindow(contentViewController: NSHostingController(rootView: view.themed()))
         window.title = "Settings"
         window.styleMask = [.titled, .closable]
         window.isReleasedWhenClosed = false

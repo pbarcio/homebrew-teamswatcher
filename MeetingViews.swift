@@ -112,7 +112,7 @@ struct SpeakerTimeline: View {
             .overlay(alignment: .topLeading) {
                 if let hover {
                     Text(clockString(hover) + speakerAt(hover).map { " · \($0)" }.orEmpty)
-                        .font(.caption2)
+                        .font(.ui(.caption2))
                         .monospacedDigit()
                         .padding(.horizontal, 5)
                         .padding(.vertical, 1)
@@ -234,7 +234,7 @@ struct SummaryCards: View {
                 }
                 if !empty.isEmpty {
                     Text("No \(ListFormatter.localizedString(byJoining: empty)) in this meeting.")
-                        .font(.caption)
+                        .font(.ui(.caption))
                         .foregroundColor(.secondary)
                 }
                 if !chapters.isEmpty { chaptersCard }
@@ -246,21 +246,22 @@ struct SummaryCards: View {
     private func card(_ section: SummarySection, prominent: Bool) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Label(section.title, systemImage: section.symbol)
-                .font(.headline)
+                .font(.ui(.headline))
                 .foregroundColor(prominent ? .primary : .primary.opacity(0.9))
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(Array(section.lines.enumerated()), id: \.offset) { _, line in
                     lineView(line)
                 }
             }
-            .font(prominent ? .body : .callout)
+            .font(prominent ? .ui(.body) : .ui(.callout))
             .textSelection(.enabled)
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 10)
-            .fill(prominent ? Color.accentColor.opacity(0.06) : Color.primary.opacity(0.035)))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.primary.opacity(0.07)))
+        .background(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous)
+            .fill(prominent ? Theme.accentSoft : Theme.panel))
+        .overlay(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous)
+            .strokeBorder(prominent ? Theme.accent.opacity(0.25) : Theme.line))
     }
 
     @ViewBuilder private func lineView(_ raw: String) -> some View {
@@ -290,7 +291,7 @@ struct SummaryCards: View {
 
     private var chaptersCard: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Label("Chapters", systemImage: "list.bullet.indent").font(.headline)
+            Label("Chapters", systemImage: "list.bullet.indent").font(.ui(.headline))
             ForEach(chapters) { chapter in
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
                     Button(clockString(chapter.start)) { openChapter(chapter.start) }
@@ -306,7 +307,7 @@ struct SummaryCards: View {
                         }
                     }
                 }
-                .font(.callout)
+                .font(.ui(.callout))
             }
         }
         .padding(14)

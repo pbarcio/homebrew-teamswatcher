@@ -130,12 +130,12 @@ struct ProjectStatusView: View {
                     Menu {
                         ForEach(model.knownProjects, id: \.self) { name in Button(name) { chosen = name } }
                     } label: {
-                        Text(project.isEmpty ? "Project" : project).font(.title2.bold())
+                        Text(project.isEmpty ? "Project" : project).font(.ui(.title2).bold())
                     }
                     .menuStyle(.borderlessButton)
                     .fixedSize()
                 } else {
-                    Text(project.isEmpty ? "Project" : project).font(.title2.bold())
+                    Text(project.isEmpty ? "Project" : project).font(.ui(.title2).bold())
                 }
                 if !project.isEmpty { StatusChip(project: project) }
                 Spacer()
@@ -185,7 +185,7 @@ struct ProjectStatusView: View {
 
     private func chip(_ symbol: String, _ text: String) -> some View {
         Label(text, systemImage: symbol)
-            .font(.caption)
+            .font(.ui(.caption))
             .foregroundColor(.secondary)
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
@@ -209,7 +209,7 @@ struct ProjectStatusView: View {
         model.actions.filter { model.projectOf($0) == project }
     }
 
-    private var openActions: [ActionEntry] { projectActions.filter { !$0.done } }
+    private var openActions: [ActionEntry] { projectActions.filter(model.isActive) }
 
     private func isNothing(_ text: String) -> Bool {
         let t = text.lowercased().trimmingCharacters(in: .whitespaces)
@@ -244,7 +244,7 @@ struct ProjectStatusView: View {
                             Text("From the latest meeting:").foregroundColor(.secondary)
                             MeetingLink(model: model, folder: latest.folder, label: latest.dayTitle)
                         }
-                        .font(.caption)
+                        .font(.ui(.caption))
                     }
                 }
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 300), spacing: 14, alignment: .top)],
@@ -268,7 +268,7 @@ struct ProjectStatusView: View {
                             HStack {
                                 MeetingLink(model: model, folder: entry.folder, label: entry.dayTitle)
                                 Spacer()
-                                Text("\(Int(entry.duration / 60)) min").font(.caption).foregroundColor(.secondary)
+                                Text("\(Int(entry.duration / 60)) min").font(.ui(.caption)).foregroundColor(.secondary)
                             }
                         }
                     }
@@ -287,10 +287,10 @@ struct ProjectStatusView: View {
                 FlowLayout(spacing: 6) {
                     ForEach(counts.sorted { $0.value > $1.value }.prefix(14), id: \.key) { name, n in
                         Text("\(name) · \(n)")
-                            .font(.callout)
+                            .font(.ui(.callout))
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3)
-                            .background(Capsule().fill(Color.accentColor.opacity(0.1)))
+                            .background(Capsule().fill(Theme.accent.opacity(0.1)))
                     }
                 }
             }
@@ -306,7 +306,7 @@ struct ProjectStatusView: View {
                         Button(pair.1.title) { model.show(meetingID: pair.0.folder, at: pair.1.start) }
                             .buttonStyle(.link)
                         if let gist = pair.1.gist, !gist.isEmpty {
-                            Text(gist).font(.caption).foregroundColor(.secondary).lineLimit(2)
+                            Text(gist).font(.ui(.caption)).foregroundColor(.secondary).lineLimit(2)
                         }
                     }
                 }
@@ -321,7 +321,7 @@ struct ProjectStatusView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     styled(pair.1.text)
                     MeetingLink(model: model, folder: pair.0.folder, label: pair.0.dayTitle, at: pair.1.at)
-                        .font(.caption)
+                        .font(.ui(.caption))
                 }
             }
         }
@@ -340,22 +340,23 @@ struct ProjectStatusView: View {
                                      more: Tab? = nil, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Label(title, systemImage: symbol).font(.headline)
+                Label(title, systemImage: symbol).font(.ui(.headline))
                 Spacer()
                 if let count, count > 0 { Text("\(count)").foregroundColor(.secondary).monospacedDigit() }
             }
             VStack(alignment: .leading, spacing: 8) { content() }
-                .font(prominent ? .body : .callout)
+                .font(prominent ? .ui(.body) : .ui(.callout))
                 .textSelection(.enabled)
             if let more, (count ?? 0) > 5 {
-                Button("See all \(count ?? 0) ›") { tab = more }.buttonStyle(.link).font(.caption)
+                Button("See all \(count ?? 0) ›") { tab = more }.buttonStyle(.link).font(.ui(.caption))
             }
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 10)
-            .fill(prominent ? Color.accentColor.opacity(0.06) : Color.primary.opacity(0.035)))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.primary.opacity(0.07)))
+        .background(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous)
+            .fill(prominent ? Theme.accentSoft : Theme.panel))
+        .overlay(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous)
+            .strokeBorder(prominent ? Theme.accent.opacity(0.25) : Theme.line))
     }
 
     // MARK: Decisions and questions
@@ -380,7 +381,7 @@ struct ProjectStatusView: View {
                                 ForEach(Array((byMeeting[entry.folder] ?? []).enumerated()), id: \.offset) { _, pair in
                                     itemRow(entry, pair.1, decision: noun == "decisions")
                                 }
-                                MeetingLink(model: model, folder: entry.folder, label: "Open meeting").font(.caption)
+                                MeetingLink(model: model, folder: entry.folder, label: "Open meeting").font(.ui(.caption))
                             }
                         }
                     }
@@ -400,14 +401,14 @@ struct ProjectStatusView: View {
                 if let at = item.at {
                     Button(clockString(at)) { model.show(meetingID: entry.folder, at: at) }
                         .buttonStyle(.link)
-                        .font(.caption.monospacedDigit())
+                        .font(.ui(.caption).monospacedDigit())
                 }
             }
             if let change {
                 Label("Scope change" + (change.before.isEmpty && change.after.isEmpty ? ""
                                         : ": \(change.before) → \(change.after)"),
                       systemImage: "arrow.left.arrow.right")
-                    .font(.caption.weight(.semibold))
+                    .font(.ui(.caption).weight(.semibold))
                     .foregroundColor(ProjectHealth.stalled.color)
                     .padding(.leading, 16)
             }
@@ -429,10 +430,10 @@ struct ProjectStatusView: View {
                     HStack {
                         Text(m.title)
                         Spacer()
-                        Text(countdown(m.date, done: false)).font(.caption.monospacedDigit()).foregroundColor(.secondary)
+                        Text(countdown(m.date, done: false)).font(.ui(.caption).monospacedDigit()).foregroundColor(.secondary)
                     }
                 }
-                Button("Open Plan ›") { tab = .plan }.buttonStyle(.link).font(.caption)
+                Button("Open Plan ›") { tab = .plan }.buttonStyle(.link).font(.ui(.caption))
             }
         }
     }
@@ -504,7 +505,7 @@ struct ProjectStatusView: View {
                             .buttonStyle(.link)
                     }
                 }
-                .font(.caption)
+                .font(.ui(.caption))
                 .foregroundColor(.secondary)
             }
         }
@@ -526,14 +527,14 @@ struct ProjectStatusView: View {
         let summary = counts(entry)
         return VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline) {
-                MeetingLink(model: model, folder: entry.folder, label: entry.title).font(.headline)
+                MeetingLink(model: model, folder: entry.folder, label: entry.title).font(.ui(.headline))
                 Spacer()
-                Text(when).font(.caption).foregroundColor(.secondary)
+                Text(when).font(.ui(.caption)).foregroundColor(.secondary)
             }
             if let gist = gists[entry.folder], !gist.isEmpty {
-                Text(gist).font(.callout).foregroundColor(.secondary).lineLimit(3)
+                Text(gist).font(.ui(.callout)).foregroundColor(.secondary).lineLimit(3)
             }
-            if !summary.isEmpty { Text(summary).font(.caption).foregroundColor(.secondary) }
+            if !summary.isEmpty { Text(summary).font(.ui(.caption)).foregroundColor(.secondary) }
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -595,7 +596,7 @@ struct ProjectUpdatePanel: View {
             }
             .frame(height: 20)
             TextEditor(text: $draft.output)
-                .font(.body)
+                .font(.ui(.body))
                 .scrollContentBackground(.hidden)
                 .padding(8)
                 .frame(minHeight: 240, maxHeight: .infinity)  // the editor takes the room, nothing else
@@ -622,7 +623,7 @@ struct ProjectUpdatePanel: View {
                     }
                     .frame(height: 20)  // a horizontal scroll view otherwise grows to fill the height
                 }
-                .font(.caption)
+                .font(.ui(.caption))
             }
             HStack {
                 Button(draft.output.isEmpty ? "Draft Weekly Update" : "Write Again") { start() }
@@ -777,7 +778,7 @@ struct StatusChip: View {
                 }
             } label: {
                 Text((record?.health.label ?? "Set status") + " ▾")
-                    .font(.caption.weight(.semibold))
+                    .font(.ui(.caption).weight(.semibold))
                     .foregroundColor(record?.health.color ?? .secondary)
             }
             .menuStyle(.borderlessButton)
@@ -790,7 +791,7 @@ struct StatusChip: View {
             if let record {
                 let date = DigestModel.parseDay(record.setOn).map { Self.day.string(from: $0) }
                 Text("set by you" + (date.map { " · \($0)" } ?? ""))
-                    .font(.caption)
+                    .font(.ui(.caption))
                     .foregroundColor(.secondary)
             }
         }
@@ -1047,7 +1048,7 @@ struct MilestonesEditor: View {
                     Spacer()
                     let late = !m.done && (m.date ?? "9999") < DigestModel.dayString(Date())
                     Text(countdown(m.date, done: m.done))
-                        .font(.callout.monospacedDigit())
+                        .font(.ui(.callout).monospacedDigit())
                         .foregroundColor(late ? ProjectHealth.atRisk.color : .secondary)
                 }
                 .contextMenu {
@@ -1092,18 +1093,18 @@ struct RisksEditor: View {
                 Button("Add") { add(text, kind, "") }.disabled(text.trimmingCharacters(in: .whitespaces).isEmpty)
             }
             Text("A risk might happen; an issue already has. You set the severity; TeamsWatcher never does.")
-                .font(.caption).foregroundColor(.secondary)
+                .font(.ui(.caption)).foregroundColor(.secondary)
             let items = plan.risks.sorted { ($0.status == "open" ? 0 : 1, $0.text) < ($1.status == "open" ? 0 : 1, $1.text) }
             ForEach(items) { risk in row(risk) }
             let known = Set(plan.risks.map { $0.text.lowercased() })
             let fresh = suggested.filter { !known.contains($0.0.lowercased()) }
             if !fresh.isEmpty {
-                Text("Open questions from this project's calls").font(.headline).padding(.top, 8)
+                Text("Open questions from this project's calls").font(.ui(.headline)).padding(.top, 8)
                 ForEach(Array(fresh.prefix(12).enumerated()), id: \.offset) { _, pair in
                     HStack(alignment: .firstTextBaseline) {
                         VStack(alignment: .leading, spacing: 1) {
                             Text(pair.0)
-                            Text(pair.1).font(.caption).foregroundColor(.secondary)
+                            Text(pair.1).font(.ui(.caption)).foregroundColor(.secondary)
                         }
                         Spacer()
                         Button("Add as risk") { add(pair.0, "risk", pair.1) }.buttonStyle(.link)
@@ -1117,13 +1118,13 @@ struct RisksEditor: View {
     private func row(_ risk: RiskItem) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Text(risk.kind == "issue" ? "ISSUE" : "RISK")
-                .font(.caption2.weight(.bold))
+                .font(.ui(.caption2).weight(.bold))
                 .foregroundColor(risk.kind == "issue" ? ProjectHealth.atRisk.color : ProjectHealth.stalled.color)
                 .frame(width: 44, alignment: .leading)
             VStack(alignment: .leading, spacing: 2) {
                 Text(risk.text).strikethrough(risk.status == "closed")
                     .foregroundColor(risk.status == "closed" ? .secondary : .primary)
-                if !risk.source.isEmpty { Text("from " + risk.source).font(.caption).foregroundColor(.secondary) }
+                if !risk.source.isEmpty { Text("from " + risk.source).font(.ui(.caption)).foregroundColor(.secondary) }
             }
             Spacer()
             Menu {
@@ -1133,7 +1134,7 @@ struct RisksEditor: View {
                 Divider()
                 Button("No Severity") { set(risk) { $0.severity = "" } }
             } label: {
-                Text(risk.severity.isEmpty ? "Severity ▾" : risk.severity.capitalized + " ▾").font(.caption.weight(.semibold))
+                Text(risk.severity.isEmpty ? "Severity ▾" : risk.severity.capitalized + " ▾").font(.ui(.caption).weight(.semibold))
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
@@ -1194,7 +1195,7 @@ struct PlanPeopleEditor: View {
                         Divider()
                         Button("No Role") { setRole(person, "") }
                     } label: {
-                        Text(person.role.isEmpty ? "Role ▾" : person.role + " ▾").font(.callout)
+                        Text(person.role.isEmpty ? "Role ▾" : person.role + " ▾").font(.ui(.callout))
                     }
                     .menuStyle(.borderlessButton)
                     .menuIndicator(.hidden)
@@ -1209,7 +1210,7 @@ struct PlanPeopleEditor: View {
             let known = Set(plan.people.map(\.id))
             let others = seen.filter { !known.contains($0.lowercased()) }
             if !others.isEmpty {
-                Text("In this project's meetings").font(.headline).padding(.top, 8)
+                Text("In this project's meetings").font(.ui(.headline)).padding(.top, 8)
                 FlowLayout(spacing: 6) {
                     ForEach(others.prefix(30), id: \.self) { person in
                         Button("+ " + person) { add(person) }
@@ -1253,7 +1254,7 @@ struct ResourcesEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             VStack(alignment: .leading, spacing: 8) {
-                Text("Links").font(.headline)
+                Text("Links").font(.ui(.headline))
                 HStack {
                     TextField("Title", text: $linkTitle).textFieldStyle(.roundedBorder).frame(width: 180)
                     TextField("https://… (SharePoint, Jira, status board)", text: $linkURL)
@@ -1263,12 +1264,12 @@ struct ResourcesEditor: View {
                 }
                 if plan.links.isEmpty {
                     Text("Drop the project's usual places here: the SOW, the board, the shared folder.")
-                        .font(.callout).foregroundColor(.secondary)
+                        .font(.ui(.callout)).foregroundColor(.secondary)
                 }
                 ForEach(plan.links) { link in
                     HStack {
                         Button(link.title) { open(link.url) }.buttonStyle(.link)
-                        Text(link.url).font(.caption).foregroundColor(.secondary).lineLimit(1).truncationMode(.middle)
+                        Text(link.url).font(.ui(.caption)).foregroundColor(.secondary).lineLimit(1).truncationMode(.middle)
                         Spacer()
                     }
                     .contextMenu {
@@ -1280,7 +1281,7 @@ struct ResourcesEditor: View {
                 }
             }
             VStack(alignment: .leading, spacing: 8) {
-                Text("Snippets").font(.headline)
+                Text("Snippets").font(.ui(.headline))
                 HStack(alignment: .top) {
                     TextField("Title", text: $snippetTitle).textFieldStyle(.roundedBorder).frame(width: 180)
                     TextField("Text to copy: a dial-in, an address, a standard reply", text: $snippetText, axis: .vertical)
@@ -1293,7 +1294,7 @@ struct ResourcesEditor: View {
                     HStack(alignment: .firstTextBaseline) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(snippet.title).fontWeight(.semibold)
-                            Text(snippet.text).font(.callout).foregroundColor(.secondary).lineLimit(3)
+                            Text(snippet.text).font(.ui(.callout)).foregroundColor(.secondary).lineLimit(3)
                                 .textSelection(.enabled)
                         }
                         Spacer()
@@ -1308,7 +1309,7 @@ struct ResourcesEditor: View {
             }
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    Text("Context note").font(.headline)
+                    Text("Context note").font(.ui(.headline))
                     Spacer()
                     if note != plan.note {
                         Button("Save Note") {
@@ -1319,11 +1320,11 @@ struct ResourcesEditor: View {
                     }
                 }
                 TextEditor(text: $note)
-                    .font(.body)
+                    .font(.ui(.body))
                     .frame(minHeight: 120)
                     .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.primary.opacity(0.12)))
                 Text("Background you'd want before a call: who's who, history, what to avoid. Only for you.")
-                    .font(.caption).foregroundColor(.secondary)
+                    .font(.ui(.caption)).foregroundColor(.secondary)
             }
         }
         .onAppear {
@@ -1417,7 +1418,7 @@ struct ScopeChangeSheet: View {
     var body: some View {
         let existing = PlanStore.shared.plan(project).scopeChanges.first { $0.decision == decision }
         VStack(alignment: .leading, spacing: 12) {
-            Text("Scope change").font(.headline)
+            Text("Scope change").font(.ui(.headline))
             Text(decision).foregroundColor(.secondary)
             TextField("Before", text: $before).textFieldStyle(.roundedBorder)
             TextField("After", text: $after).textFieldStyle(.roundedBorder)

@@ -39,6 +39,9 @@ class ActionItem:
     blocked_by: str | None = None  # "<folder name>|<item id>" of the item this one waits for
     done_note: str | None = None  # what you did, typed when closing it ("Sent the runbook to Dev")
     done_at: str | None = None  # YYYY-MM-DD it was ticked off
+    snoozed_until: str | None = None  # YYYY-MM-DD: hidden from lists until then
+    touched: str | None = None  # YYYY-MM-DD it was last changed by hand (keeps it from going stale)
+    kept: bool = False  # brought back from before the fresh-start date
 
     def __post_init__(self) -> None:
         if not self.id:
@@ -70,6 +73,9 @@ def read_actions(folder: Path) -> list[ActionItem]:
                 blocked_by=raw.get("blocked_by") or None,
                 done_note=raw.get("done_note") or None,
                 done_at=raw.get("done_at") or None,
+                snoozed_until=raw.get("snoozed_until") or None,
+                touched=raw.get("touched") or None,
+                kept=bool(raw.get("kept", False)),
             )
         )
     return items
@@ -90,6 +96,9 @@ def write_actions(folder: Path, items: list[ActionItem]) -> Path:
             item.blocked_by = old.blocked_by
             item.done_note = old.done_note
             item.done_at = old.done_at
+            item.snoozed_until = old.snoozed_until
+            item.touched = old.touched
+            item.kept = old.kept
     path.write_text(json.dumps({"version": 1, "items": [asdict(i) for i in items]}, indent=2, ensure_ascii=False))
     return path
 

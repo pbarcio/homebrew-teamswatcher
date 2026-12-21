@@ -348,16 +348,16 @@ struct DraftView: View {
         VStack(alignment: .leading, spacing: 12) {
             DisclosureGroup(isExpanded: $showSource) {
                 TextEditor(text: $model.source)
-                    .font(.callout)
+                    .font(.ui(.callout))
                     .frame(minHeight: 90, maxHeight: 160)
                     .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.secondary.opacity(0.25)))
             } label: {
                 HStack {
-                    Text(model.mode == .reply ? "Replying to" : "Your text").font(.headline)
+                    Text(model.mode == .reply ? "Replying to" : "Your text").font(.ui(.headline))
                     Text(model.source.isEmpty ? "nothing selected" : preview)
                         .foregroundColor(.secondary).lineLimit(1)
                     Spacer()
-                    if !model.origin.isEmpty { Text(model.origin).font(.caption).foregroundColor(.secondary) }
+                    if !model.origin.isEmpty { Text(model.origin).font(.ui(.caption)).foregroundColor(.secondary) }
                 }
             }
 
@@ -379,7 +379,7 @@ struct DraftView: View {
 
             ZStack(alignment: .topLeading) {
                 TextEditor(text: $model.output)
-                    .font(.body)
+                    .font(.ui(.body))
                     .scrollContentBackground(.hidden)
                     .padding(6)
                     .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
@@ -395,12 +395,12 @@ struct DraftView: View {
             .frame(minHeight: 200)
 
             if let error = model.error {
-                Text(error).foregroundColor(.red).font(.callout).textSelection(.enabled)
+                Text(error).foregroundColor(.red).font(.ui(.callout)).textSelection(.enabled)
             }
 
             if model.mode == .reply && !model.sources.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("From these meetings").font(.caption.bold()).foregroundColor(.secondary)
+                    Text("From these meetings").font(.ui(.caption).bold()).foregroundColor(.secondary)
                     ForEach(model.sources) { source in
                         Button {
                             openSource(source.ref)
@@ -413,13 +413,13 @@ struct DraftView: View {
                 }
             } else if model.mode == .reply && !model.busy && !model.output.isEmpty && model.error == nil {
                 Text("No meeting covered this, so the draft only uses the message itself.")
-                    .font(.caption).foregroundColor(.secondary)
+                    .font(.ui(.caption)).foregroundColor(.secondary)
             }
 
             HStack {
                 if !Selection.trusted {
                     Text("Tip: allow pasting in Settings › Recording so \(draftShortcutLabel) reads the selection itself.")
-                        .font(.caption).foregroundColor(.secondary)
+                        .font(.ui(.caption)).foregroundColor(.secondary)
                 }
                 Spacer()
                 Button(copied ? "Copied" : "Copy") {

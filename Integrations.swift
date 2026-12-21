@@ -431,7 +431,7 @@ struct ProjectPicker: View {
                 .disabled(entry?.manual_project == nil)
         } label: {
             Label(current.isEmpty ? "No project" : current, systemImage: "folder")
-                .font(.caption)
+                .font(.ui(.caption))
         }
         .menuStyle(.borderlessButton)
         .fixedSize()

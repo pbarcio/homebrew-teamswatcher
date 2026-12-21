@@ -263,7 +263,7 @@ struct AskIntro: View {
         VStack(alignment: .leading, spacing: 10) {
             Text(model.folder == nil ? "Ask questions across your meeting transcripts."
                                      : "Ask about this meeting.")
-                .font(.headline)
+                .font(.ui(.headline))
             Text(model.folder == nil ? Self.blurb : Self.meetingBlurb)
                 .foregroundColor(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -281,7 +281,7 @@ struct ExchangeView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(exchange.question)
-                .font(.headline)
+                .font(.ui(.headline))
                 .textSelection(.enabled)
             if !exchange.answer.isEmpty {
                 Text(markdown(exchange.answer))
@@ -302,7 +302,7 @@ struct ExchangeView: View {
             }
             if !exchange.sources.isEmpty {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("Sources").font(.caption).foregroundColor(.secondary)
+                    Text("Sources").font(.ui(.caption)).foregroundColor(.secondary)
                     ForEach(exchange.sources) { source in
                         Button(source.label) { openInTextEditor(source.notes) }
                             .buttonStyle(.link)

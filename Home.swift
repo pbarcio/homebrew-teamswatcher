@@ -43,10 +43,11 @@ struct HomeView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            header
-            Divider()
             GeometryReader { geo in
                 ScrollView {
+                    VStack(alignment: .leading, spacing: 22) {
+                    header
+                    hero(wide: geo.size.width >= 940)
                     Group {
                         if geo.size.width >= 940 {
                             VStack(alignment: .leading, spacing: 26) {
@@ -64,11 +65,14 @@ struct HomeView: View {
                             }
                         }
                     }
-                    .padding(18)
+                    }
+                    .padding(.horizontal, 28)
+                    .padding(.vertical, 22)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
         }
+        .background(Theme.bg)
         .onAppear {
             load()
             ProjectStatusStore.shared.reload()
@@ -90,35 +94,141 @@ struct HomeView: View {
     // MARK: Header
 
     private var header: some View {
-        HStack(alignment: .firstTextBaseline) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Home").font(.title2.bold())
-                HStack(spacing: 14) {
-                    Text(Date().formatted(date: .complete, time: .omitted)).foregroundColor(.secondary)
-                    Button("You owe \(model.openIOweCount)") { model.selection = LibraryModel.actionsID }
-                    Button("Waiting on \(model.openWaitingCount)") { model.selection = LibraryModel.waitingID }
-                    if model.toReview.count > 0 {
-                        Button("To review \(model.toReview.count)") { model.selection = LibraryModel.reviewID }
-                    }
-                }
-                .buttonStyle(.link)
-                .font(.callout)
+        HStack(alignment: .center, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(Date().formatted(.dateTime.weekday(.wide).month(.wide).day()).uppercased())
+                    .font(.ui(.caption).weight(.bold)).tracking(1.2).foregroundColor(Theme.accentText)
+                Text(Self.greeting).font(.custom(Theme.fontFamily, size: 30).weight(.heavy)).tracking(-0.8)
+                    .foregroundColor(Theme.text)
             }
             Spacer()
+            countChip("You owe", model.openIOweCount) { model.selection = LibraryModel.actionsID }
+            countChip("Waiting on", model.openWaitingCount) { model.selection = LibraryModel.waitingID }
+            if model.toReview.count > 0 {
+                countChip("To review", model.toReview.count) { model.selection = LibraryModel.reviewID }
+            }
             Button {
                 MarkdownExport.run(model)
             } label: {
-                Label("Export", systemImage: "square.and.arrow.up")
+                Image(systemName: "square.and.arrow.up")
             }
-            .help("Write a Markdown file per project into a folder you choose")
+            .buttonStyle(.pill)
+            .help("Export: write a Markdown file per project into a folder you choose")
             Button {
                 adding = true
             } label: {
                 Label("Add", systemImage: "plus")
             }
+            .buttonStyle(.pillPrimary)
             .help("Add a commitment (⌃⌥T from any app)")
         }
-        .padding(16)
+    }
+
+    private static var greeting: String {
+        let hour = Calendar.current.component(.hour, from: Date())
+        return hour < 12 ? "Good morning" : (hour < 18 ? "Good afternoon" : "Good evening")
+    }
+
+    /// "You owe  12" as a Stories chip: a pill with the count in a bubble.
+    private func countChip(_ title: String, _ count: Int, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 7) {
+                Text(title).foregroundColor(Theme.muted)
+                Text("\(count)").monospacedDigit().foregroundColor(Theme.text)
+                    .padding(.horizontal, 7).padding(.vertical, 1)
+                    .background(Capsule().fill(Theme.panel2))
+            }
+            .font(.ui(.callout).weight(.semibold))
+            .padding(.horizontal, 12).padding(.vertical, 6)
+            .background(Capsule().fill(Theme.panel))
+            .overlay(Capsule().strokeBorder(Theme.line))
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: Hero: the next meeting, or the latest call
+
+    @ViewBuilder private func hero(wide: Bool) -> some View {
+        let now = Date()
+        let upcoming = allowed ? calendarMeetings.filter { $0.end > now } : []
+        if let next = upcoming.first {
+            heroLayout(wide: wide, label: next.start <= now ? "Happening now" : "Up next · in " + Self.until(next.start),
+                       side: Array(upcoming.dropFirst().prefix(3))) {
+                Text(next.title).font(.custom(Theme.fontFamily, size: 30).weight(.heavy)).tracking(-0.8)
+                    .foregroundColor(Theme.text).lineLimit(2)
+                Text("\(Self.time.string(from: next.start)) – \(Self.time.string(from: next.end))"
+                     + (next.attendees.isEmpty ? "" : " · with " + next.attendees.prefix(4).joined(separator: ", ")
+                        + (next.attendees.count > 4 ? " +\(next.attendees.count - 4)" : "")))
+                    .font(.ui(.body)).foregroundColor(Theme.muted).lineLimit(2)
+                BriefCard(ownscribePath: model.ownscribePath, title: next.title, before: next.start,
+                          startExpanded: true) { folder, at in
+                    if let at { model.show(meetingID: folder, at: at) } else { model.selection = folder }
+                }
+                if let recorded = recording(of: next) {
+                    Button { model.selection = recorded.id; model.tab = .summary } label: {
+                        Label("Open recording", systemImage: "waveform")
+                    }
+                    .buttonStyle(PillButtonStyle(kind: .primary, large: true))
+                }
+            }
+        } else if let latest = (today.last ?? lastDay?.1.last) {
+            heroLayout(wide: wide, label: calendar.isDateInToday(latest.started) ? "Latest call" : "Last call · "
+                       + Self.day.string(from: latest.started), side: []) {
+                Text(latest.title).font(.custom(Theme.fontFamily, size: 30).weight(.heavy)).tracking(-0.8)
+                    .foregroundColor(Theme.text).lineLimit(2)
+                if let gist = gists[latest.id], !gist.isEmpty {
+                    Text(gist).font(.ui(.body)).foregroundColor(Theme.muted).lineLimit(3).textSelection(.enabled)
+                }
+                HStack(spacing: 10) {
+                    Button { model.selection = latest.id; model.tab = .summary } label: {
+                        Label("Open", systemImage: "doc.text")
+                    }
+                    .buttonStyle(PillButtonStyle(kind: .primary, large: true))
+                    if latest.hasSummary {
+                        Button("Follow-up Email") { model.selection = latest.id; model.tab = .followup }
+                            .buttonStyle(PillButtonStyle(kind: .ghost, large: true))
+                    }
+                    if latest.openActions > 0 {
+                        Text("\(latest.openActions) open").pill(Theme.warnText)
+                    }
+                }
+            }
+        }
+    }
+
+    private func heroLayout<Content: View>(wide: Bool, label: String, side: [CalendarMeeting],
+                                           @ViewBuilder content: () -> Content) -> some View {
+        HStack(alignment: .top, spacing: 28) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(label.uppercased() + " ›").font(.ui(.caption).weight(.bold)).tracking(1.4)
+                    .foregroundColor(Theme.accentText)
+                content()
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if wide && !side.isEmpty {
+                Rectangle().fill(Theme.line).frame(width: 1)
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("LATER TODAY").font(.ui(.caption).weight(.bold)).tracking(1.4).foregroundColor(Theme.muted)
+                    ForEach(side) { meeting in
+                        HStack(alignment: .top, spacing: 10) {
+                            Text(Self.time.string(from: meeting.start)).monospacedDigit()
+                                .font(.ui(.callout).weight(.semibold)).foregroundColor(Theme.accentText)
+                                .frame(width: 64, alignment: .leading)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(meeting.title).font(.ui(.body).weight(.semibold)).lineLimit(2)
+                                if !meeting.attendees.isEmpty {
+                                    Text(meeting.attendees.prefix(3).joined(separator: ", "))
+                                        .font(.ui(.caption)).foregroundColor(Theme.dim).lineLimit(1)
+                                }
+                            }
+                        }
+                    }
+                }
+                .frame(width: 280, alignment: .leading)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .heroCard()
     }
 
     // MARK: Your day
@@ -132,9 +242,9 @@ struct HomeView: View {
 
     @ViewBuilder private var upNextSection: some View {
         let now = Date()
-        let upcoming = calendarMeetings.filter { $0.end > now }
+        let upcoming = Array(calendarMeetings.filter { $0.end > now }.dropFirst())
         let earlier = calendarMeetings.filter { $0.end <= now }
-        section("Up next", "calendar") {
+        section("Later today", "calendar") {
             if !allowed {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Allow calendar access to see your next meetings here, each with what was left open "
@@ -155,11 +265,11 @@ struct HomeView: View {
                 }
             } else if upcoming.isEmpty {
                 Text(calendarMeetings.isEmpty ? "No meetings in your calendar today."
-                                              : "Nothing else in your calendar today.")
+                                              : "Nothing after that in your calendar today.")
                     .foregroundColor(.secondary)
             } else {
                 ForEach(upcoming) { meeting in
-                    calendarRow(meeting, first: meeting.id == upcoming.first?.id)
+                    calendarRow(meeting, first: false)
                 }
             }
             if allowed, !earlier.isEmpty {
@@ -176,14 +286,14 @@ struct HomeView: View {
                                     Button("Open") { model.selection = recorded.id; model.tab = .summary }
                                         .buttonStyle(.link)
                                 } else {
-                                    Text("not recorded").font(.caption).foregroundColor(.secondary)
+                                    Text("not recorded").font(.ui(.caption)).foregroundColor(.secondary)
                                 }
                             }
                         }
                     }
                     .padding(.top, 4)
                 }
-                .font(.callout)
+                .font(.ui(.callout))
             }
         }
     }
@@ -200,11 +310,11 @@ struct HomeView: View {
                 Text("\(Self.time.string(from: meeting.start)) – \(Self.time.string(from: meeting.end))")
                     .monospacedDigit()
                     .frame(width: 120, alignment: .leading)
-                Text(meeting.title).font(.headline).lineLimit(2)
+                Text(meeting.title).font(.ui(.headline)).lineLimit(2)
                 if live {
-                    Text("now").font(.caption.bold()).foregroundColor(.red)
+                    Text("now").font(.ui(.caption).bold()).foregroundColor(.red)
                 } else if first {
-                    Text("in " + Self.until(meeting.start)).font(.caption).foregroundColor(.secondary)
+                    Text("in " + Self.until(meeting.start)).font(.ui(.caption)).foregroundColor(.secondary)
                 }
                 Spacer()
                 if let recorded = recording(of: meeting) {
@@ -215,7 +325,7 @@ struct HomeView: View {
             if !meeting.attendees.isEmpty {
                 Text("With " + meeting.attendees.prefix(6).joined(separator: ", ")
                      + (meeting.attendees.count > 6 ? " and \(meeting.attendees.count - 6) more" : ""))
-                    .font(.callout)
+                    .font(.ui(.callout))
                     .foregroundColor(.secondary)
                     .lineLimit(2)
                     .padding(.leading, 130)
@@ -262,10 +372,10 @@ struct HomeView: View {
                     .frame(width: 70, alignment: .leading)
                 Button(meeting.title) { model.selection = meeting.id; model.tab = .summary }
                     .buttonStyle(.link)
-                    .font(.body.weight(.medium))
+                    .font(.ui(.body).weight(.medium))
                     .lineLimit(1)
                 if meeting.openActions > 0 {
-                    Text("\(meeting.openActions) open").font(.caption).foregroundColor(.orange)
+                    Text("\(meeting.openActions) open").font(.ui(.caption)).foregroundColor(.orange)
                 }
                 Spacer()
             }
@@ -276,7 +386,7 @@ struct HomeView: View {
                     Text("No summary yet.").foregroundColor(.secondary).italic()
                 }
             }
-            .font(.callout)
+            .font(.ui(.callout))
             .padding(.leading, 80)
             HStack(spacing: 14) {
                 if meeting.hasSummary {
@@ -290,7 +400,7 @@ struct HomeView: View {
                 }
             }
             .buttonStyle(.link)
-            .font(.caption)
+            .font(.ui(.caption))
             .padding(.leading, 80)
         }
     }
@@ -313,7 +423,7 @@ struct HomeView: View {
 
     /// Overdue and due today; with nothing due, the newest things you owe without a date.
     @ViewBuilder private var dueSection: some View {
-        let mine = model.iOwe.filter { !$0.done }
+        let mine = model.iOwe.filter(model.isActive)
         let overdue = mine.filter { ($0.dueDate ?? "9999") < todayString }.sorted { ($0.dueDate ?? "") < ($1.dueDate ?? "") }
         let dueToday = mine.filter { $0.dueDate == todayString }
         if overdue.isEmpty && dueToday.isEmpty {
@@ -323,7 +433,7 @@ struct HomeView: View {
                     Text(mine.isEmpty ? "You don't owe anything right now." : "Everything you owe has a later date.")
                         .foregroundColor(.secondary)
                 } else {
-                    Text("The newest things you owe without a date:").font(.caption).foregroundColor(.secondary)
+                    Text("The newest things you owe without a date:").font(.ui(.caption)).foregroundColor(.secondary)
                     group(nil, Array(undated.prefix(5)), color: .secondary)
                 }
             }
@@ -340,12 +450,12 @@ struct HomeView: View {
         let calls = Set((today + (lastDay?.1 ?? [])).map(\.id))
         let since = Date().addingTimeInterval(-2 * 86400)
         let fresh = model.actions.filter { entry in
-            !entry.done && (calls.contains(entry.meetingID) || (entry.isEmail && entry.started >= since))
+            model.isActive(entry) && (calls.contains(entry.meetingID) || (entry.isEmail && entry.started >= since))
         }
         if !fresh.isEmpty {
             section("New from recent calls and emails (\(fresh.count))", "sparkles") {
                 Text("Check the owner while it's fresh. Nothing here is closed for you.")
-                    .font(.caption).foregroundColor(.secondary)
+                    .font(.ui(.caption)).foregroundColor(.secondary)
                 ForEach(fresh.prefix(12), id: \.self) { entry in
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(alignment: .firstTextBaseline) {
@@ -377,7 +487,7 @@ struct HomeView: View {
             section("Looks done? (\(pending.count))", "questionmark.circle") {
                 ForEach(pending.prefix(8), id: \.0) { entry, suggestion in
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(entry.text).font(.body.weight(.medium))
+                        Text(entry.text).font(.ui(.body).weight(.medium))
                         LooksDoneRow(model: model, entry: entry, suggestion: suggestion)
                         DoneNoteView(model: model, entry: entry)
                     }
@@ -388,14 +498,14 @@ struct HomeView: View {
 
     /// What others owe you that has gone quiet for a week or more, oldest first, with a nudge.
     @ViewBuilder private var quietSection: some View {
-        let quiet = model.waitingOn.filter { !$0.done && daysOld($0) >= 7 }.sorted { $0.started < $1.started }
+        let quiet = model.waitingOn.filter { model.isActive($0) && daysOld($0) >= 7 }.sorted { $0.started < $1.started }
         if !quiet.isEmpty {
             section("Waiting a week or more (\(quiet.count))", "hourglass") {
                 ForEach(quiet.prefix(6), id: \.self) { entry in
                     HStack(alignment: .firstTextBaseline) {
                         CompactActionRow(model: model, entry: entry)
                         Spacer()
-                        Text("\(daysOld(entry)) days").font(.caption.monospacedDigit()).foregroundColor(.orange)
+                        Text("\(daysOld(entry)) days").font(.ui(.caption).monospacedDigit()).foregroundColor(.orange)
                         Button("Nudge…") { model.draftNudge(entry) }
                             .buttonStyle(.link)
                             .help("Write a short reminder to copy into Outlook or Teams")
@@ -411,7 +521,7 @@ struct HomeView: View {
 
     private func group(_ title: String?, _ items: [ActionEntry], color: Color) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            if let title { Text(title).font(.caption.bold()).foregroundColor(color) }
+            if let title { Text(title).font(.ui(.caption).bold()).foregroundColor(color) }
             ForEach(items, id: \.self) { entry in
                 VStack(alignment: .leading, spacing: 2) {
                     CompactActionRow(model: model, entry: entry)
@@ -424,13 +534,13 @@ struct HomeView: View {
     @ViewBuilder private func source(_ entry: ActionEntry) -> some View {
         if entry.isTyped {
             Text("added by you · \(Self.day.string(from: entry.started))")
-                .font(.caption)
+                .font(.ui(.caption))
                 .foregroundColor(.secondary)
                 .padding(.leading, 26)
         } else {
             Button("from " + model.sourceLabel(entry, format: Self.day)) { model.openSource(entry) }
                 .buttonStyle(.link)
-                .font(.caption)
+                .font(.ui(.caption))
                 .padding(.leading, 26)
         }
     }
@@ -455,8 +565,8 @@ struct HomeView: View {
             guard let name = entry.project, !name.isEmpty else { continue }
             if last[name].map({ entry.date > $0 }) ?? true { last[name] = entry.date }
         }
-        let owe = model.iOwe.filter { !$0.done }
-        let waiting = model.waitingOn.filter { !$0.done }
+        let owe = model.iOwe.filter(model.isActive)
+        let waiting = model.waitingOn.filter(model.isActive)
         var active: [ActiveProject] = []
         for name in model.knownProjects {
             let mine = owe.filter { model.projectOf($0) == name }
@@ -476,7 +586,9 @@ struct HomeView: View {
         let (active, quiet) = activeProjects
         if !model.knownProjects.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
-                Label("Active projects", systemImage: "folder").font(.headline)
+                SectionHeader(title: "Active projects", count: active.isEmpty ? nil : active.count) {
+                    model.selection = LibraryModel.projectID
+                }
                 if active.isEmpty {
                     Text("No project has had a meeting in the last two weeks.").foregroundColor(.secondary)
                 } else {
@@ -490,7 +602,7 @@ struct HomeView: View {
                         model.selection = LibraryModel.projectID
                     }
                     .buttonStyle(.link)
-                    .font(.caption)
+                    .font(.ui(.caption))
                 }
             }
         }
@@ -504,16 +616,14 @@ struct HomeView: View {
         } label: {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) {
-                    Text(project.name).font(.headline).lineLimit(1)
+                    Text(project.name).font(.ui(.headline)).lineLimit(1)
                     StatusChip(project: project.name)
                     Spacer(minLength: 0)
                 }
-                Text(facts(project)).font(.caption).foregroundColor(.secondary).lineLimit(2)
+                Text(facts(project)).font(.ui(.caption)).foregroundColor(.secondary).lineLimit(2)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(12)
-            .background(RoundedRectangle(cornerRadius: 10).fill(Color(nsColor: .controlBackgroundColor)))
-            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.primary.opacity(0.08)))
+            .panel(padding: 14)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -568,8 +678,16 @@ struct HomeView: View {
     private func section<Content: View>(_ title: String, _ symbol: String,
                                         @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Label(title, systemImage: symbol).font(.headline)
+            HStack(spacing: 8) {
+                Image(systemName: symbol).font(.system(size: 13, weight: .semibold)).foregroundColor(Theme.accentText)
+                    .frame(width: 26, height: 26)
+                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.accentSoft))
+                Text(title).font(.custom(Theme.fontFamily, size: 16).weight(.heavy)).tracking(-0.2)
+                Spacer(minLength: 0)
+            }
             content()
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .panel(padding: 16)
     }
 }

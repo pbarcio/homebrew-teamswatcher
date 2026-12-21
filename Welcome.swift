@@ -63,7 +63,7 @@ struct WelcomeView: View {
                     Image(systemName: p.symbol).font(.system(size: 36, weight: .semibold)).foregroundColor(p.tint)
                 }
                 .padding(.top, 30)
-                Text(p.title).font(.title2.bold()).multilineTextAlignment(.center)
+                Text(p.title).font(.ui(.title2).bold()).multilineTextAlignment(.center)
                 Text(p.body)
                     .foregroundColor(.secondary)
                     .multilineTextAlignment(.center)
@@ -104,7 +104,7 @@ struct WelcomeView: View {
                 HStack(spacing: 7) {
                     ForEach(welcomePages) { q in
                         Circle()
-                            .fill(q.id == page ? Color.accentColor : Color.primary.opacity(0.2))
+                            .fill(q.id == page ? Theme.accent : Color.primary.opacity(0.2))
                             .frame(width: 7, height: 7)
                             .onTapGesture { withAnimation { page = q.id } }
                     }
@@ -153,7 +153,7 @@ final class WelcomeController {
         window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(rootView: WelcomeView(close: { [weak self] in
             self?.window?.close()
-        }, openLibrary: openLibrary))
+        }, openLibrary: openLibrary).themed())
         window.center()
         self.window = window
         window.makeKeyAndOrderFront(nil)

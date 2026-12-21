@@ -102,12 +102,23 @@ Nothing is ever ticked off or closed for you.
 
 **Home** is what needs you now.
 
-- **Up next** (with the calendar on): today's remaining meetings, each with what happened last time: what was left open, what's owed and by whom. The next one opens expanded. Earlier meetings fold away, with their recordings.
+- **The top card** (with the calendar on): your next meeting, how long until it starts, who's invited and what happened last time, with the rest of today beside it. Without a meeting ahead, it shows your latest call with its gist and **Follow-up Email**.
+- **Later today:** the remaining meetings, each with its brief. Earlier meetings fold away, with their recordings.
 - **Today's calls** (or the last day's, first thing): the gist of each, with **Follow-up Email** and **Name voices** one click away.
 - **Due:** what you owe that's overdue or due today, to tick off (and say what you did). With nothing due, the newest things you owe without a date.
 - **New from recent calls and emails:** items to sort while they're fresh: **Mine** or **Not a commitment**.
 - **Looks done?** suggestions, and **Waiting a week or more** with **Nudge…**.
 - **Active projects:** only those with a meeting in the last two weeks or something due within a week, with what you owe, what you're waiting on, the last meeting and the next milestone. The rest are a click away in Project Status.
+
+### Keeping it calm
+
+Nothing is closed for you, but not everything open needs to be in front of you:
+
+- **Fresh start** (Settings › Recording › Keeping lists calm): open items from meetings and emails before a date you pick move to **I Owe › Before Fresh Start**, out of Home, the counts and notifications. Made for old meetings you imported.
+- **Stale:** things you owe with no date and no change in 60 days move to **Stale**.
+- **Snooze** (right-click an item): out of the lists until tomorrow, next Monday, two weeks or next month, then back on its own.
+- Right-click any set-aside item › **Bring Back to the List**. The **Show** menu on I Owe and Waiting On switches between Open, Snoozed, Stale, Before Fresh Start and Done; closed items, with what you did, stay under Done.
+- A project's **Email** tab shows the last 90 days, with the earlier ones a click away.
 
 **Export** writes the projects as Markdown (see [Projects](#projects)). **Project status** (On track, At risk or Stalled) is set only by you, from the chip on a project's card or page, and shown as "set by you · Dec 7". TeamsWatcher never changes it.
 

@@ -70,6 +70,12 @@ struct ActionEntry: Identifiable, Hashable {
     var doneNote: String? = nil
     /// YYYY-MM-DD it was ticked off.
     var doneAt: String? = nil
+    /// YYYY-MM-DD: out of the lists until then.
+    var snoozedUntil: String? = nil
+    /// YYYY-MM-DD it was last changed by hand.
+    var touched: String? = nil
+    /// Brought back from before the fresh-start date.
+    var kept = false
 
     /// The key other items use to point at this one.
     var key: String { LibraryModel.suggestionKey(folder: meetingID, id: id) }
@@ -403,6 +409,7 @@ enum ActionsFile {
               var items = object["items"] as? [[String: Any]],
               let index = items.firstIndex(where: { $0["id"] as? String == id }) else { return false }
         if let value { items[index][key] = value } else { items[index].removeValue(forKey: key) }
+        if key != "touched" { items[index]["touched"] = DigestModel.dayString(Date()) }  // keeps it from going stale
         object["items"] = items
         guard let out = try? JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys])
         else { return false }
@@ -519,10 +526,21 @@ final class LibraryModel: ObservableObject {
     /// Show only this project's meetings ("" = meetings in no project; nil = all).
     @Published var projectFilter: String?
     private var insightsWatcher: AnyCancellable?
+    private var freshStartWatcher: AnyCancellable?
 
     init() {
         // The sidebar's project filter reads the index: redraw when it changes.
         insightsWatcher = insights.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+        // Redraw the lists when the fresh-start date is changed in Settings.
+        var lastFresh = UserDefaults.standard.string(forKey: "freshStart") ?? ""
+        freshStartWatcher = NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                let now = UserDefaults.standard.string(forKey: "freshStart") ?? ""
+                guard now != lastFresh else { return }
+                lastFresh = now
+                self?.objectWillChange.send()
+            }
     }
 
     var rootPath = "" {
@@ -623,7 +641,10 @@ final class LibraryModel: ObservableObject {
                                    project: raw["project"] as? String, source: source,
                                    blockedBy: (raw["blocked_by"] as? String).flatMap { $0.isEmpty ? nil : $0 },
                                    doneNote: (raw["done_note"] as? String).flatMap { $0.isEmpty ? nil : $0 },
-                                   doneAt: raw["done_at"] as? String)
+                                   doneAt: raw["done_at"] as? String,
+                                   snoozedUntil: raw["snoozed_until"] as? String,
+                                   touched: raw["touched"] as? String,
+                                   kept: raw["kept"] as? Bool ?? false)
             }
         }
         let fromMeetings = meetings.flatMap { meeting in
@@ -929,6 +950,7 @@ final class LibraryModel: ObservableObject {
         guard ActionsFile.setField(folder(entry.meetingID), id: entry.id, "due_date", value) else { return }
         if let i = actions.firstIndex(where: { $0.id == entry.id && $0.meetingID == entry.meetingID }) {
             actions[i].dueDate = value
+            actions[i].touched = DigestModel.dayString(Date())
         }
     }
 
@@ -937,6 +959,7 @@ final class LibraryModel: ObservableObject {
         guard ActionsFile.setField(folder(entry.meetingID), id: entry.id, "owner", owner) else { return }
         if let i = actions.firstIndex(where: { $0.id == entry.id && $0.meetingID == entry.meetingID }) {
             actions[i].owner = owner
+            actions[i].touched = DigestModel.dayString(Date())
         }
     }
 
@@ -967,14 +990,90 @@ final class LibraryModel: ObservableObject {
     /// What you owe (including items nobody has been given yet), and what others owe you.
     var iOwe: [ActionEntry] { actions.filter { owed($0) != .theirs } }
     var waitingOn: [ActionEntry] { actions.filter { owed($0) == .theirs } }
-    var openIOweCount: Int { iOwe.filter { !$0.done }.count }
-    var openWaitingCount: Int { waitingOn.filter { !$0.done }.count }
+    var openIOweCount: Int { iOwe.filter(isActive).count }
+    var openWaitingCount: Int { waitingOn.filter(isActive).count }
+
+    // MARK: Keeping the lists calm (nothing here closes anything)
+
+    /// Where an open item sits: in the lists, snoozed, gone stale, or from before the fresh start.
+    enum Shelf: String { case current, snoozed, stale, older }
+
+    /// Days without a date or a change before an item counts as stale.
+    static let staleDays = 60
+
+    /// YYYY-MM-DD from Settings: open items from meetings and emails before it are set aside.
+    var freshStart: String? {
+        let value = UserDefaults.standard.string(forKey: "freshStart") ?? ""
+        return value.isEmpty ? nil : value
+    }
+
+    func shelf(_ entry: ActionEntry) -> Shelf {
+        let today = DigestModel.dayString(Date())
+        if let until = entry.snoozedUntil, until > today { return .snoozed }
+        let started = DigestModel.dayString(entry.started)
+        if let fresh = freshStart, started < fresh, !entry.kept, !entry.isTyped,
+           (entry.touched ?? "") < fresh { return .older }
+        if entry.dueDate == nil, owed(entry) != .theirs {
+            let last = max(entry.touched ?? "", started)
+            let cutoff = DigestModel.dayString(Date().addingTimeInterval(-Double(Self.staleDays) * 86400))
+            if last < cutoff { return .stale }
+        }
+        return .current
+    }
+
+    /// Open and in the lists: counted, shown on Home, notified about.
+    func isActive(_ entry: ActionEntry) -> Bool { !entry.done && shelf(entry) == .current }
+
+    private func update(_ entry: ActionEntry, _ change: (inout ActionEntry) -> Void) {
+        if let i = actions.firstIndex(where: { $0.id == entry.id && $0.meetingID == entry.meetingID }) {
+            change(&actions[i])
+        }
+    }
+
+    /// Out of the lists until *date* (nil: back now).
+    func snooze(_ entry: ActionEntry, until date: Date?) {
+        let value = date.map { DigestModel.dayString($0) }
+        guard ActionsFile.setField(folder(entry.meetingID), id: entry.id, "snoozed_until", value) else { return }
+        update(entry) {
+            $0.snoozedUntil = value
+            $0.touched = DigestModel.dayString(Date())
+        }
+    }
+
+    /// Back into the lists: from stale (counts as a change) or from before the fresh start (kept).
+    func bringBack(_ entry: ActionEntry) {
+        let dir = folder(entry.meetingID)
+        if shelf(entry) == .older {
+            guard ActionsFile.setField(dir, id: entry.id, "kept", true) else { return }
+            update(entry) { $0.kept = true }
+        }
+        let today = DigestModel.dayString(Date())
+        _ = ActionsFile.setField(dir, id: entry.id, "touched", today)
+        _ = ActionsFile.setField(dir, id: entry.id, "snoozed_until", nil)
+        update(entry) {
+            $0.touched = today
+            $0.snoozedUntil = nil
+        }
+    }
+
+    /// Snooze choices: tomorrow, next Monday, in two weeks, next month.
+    static var snoozeChoices: [(String, Date)] {
+        let cal = Calendar.current
+        let today = cal.startOfDay(for: Date())
+        let monday = cal.nextDate(after: today, matching: DateComponents(weekday: 2), matchingPolicy: .nextTime)
+            ?? today
+        return [("Tomorrow", cal.date(byAdding: .day, value: 1, to: today) ?? today),
+                ("Next Monday", monday),
+                ("In Two Weeks", cal.date(byAdding: .day, value: 14, to: today) ?? today),
+                ("Next Month", cal.date(byAdding: .month, value: 1, to: today) ?? today)]
+    }
 
     /// Moves an item to a project ("" = no project) for this item only.
     func setItemProject(_ entry: ActionEntry, _ project: String) {
         guard ActionsFile.setField(folder(entry.meetingID), id: entry.id, "project", project) else { return }
         if let i = actions.firstIndex(where: { $0.id == entry.id && $0.meetingID == entry.meetingID }) {
             actions[i].project = project
+            actions[i].touched = DigestModel.dayString(Date())
         }
     }
 
@@ -984,6 +1083,7 @@ final class LibraryModel: ObservableObject {
         guard ActionsFile.setField(folder(entry.meetingID), id: entry.id, "blocked_by", value) else { return }
         if let i = actions.firstIndex(where: { $0.id == entry.id && $0.meetingID == entry.meetingID }) {
             actions[i].blockedBy = other?.key
+            actions[i].touched = DigestModel.dayString(Date())
         }
     }
 
@@ -1555,7 +1655,7 @@ struct LibraryView: View {
                             Spacer()
                             if let started = model.liveStarted {
                                 Text(timerInterval: started...Date.distantFuture, countsDown: false)
-                                    .monospacedDigit().font(.caption)
+                                    .monospacedDigit().font(.ui(.caption))
                             }
                         }
                         .foregroundColor(.red)
@@ -1601,7 +1701,7 @@ struct LibraryView: View {
                             Spacer()
                             if !model.toReview.isEmpty {
                                 Text("\(model.toReview.count)")
-                                    .font(.caption.weight(.semibold)).monospacedDigit()
+                                    .font(.ui(.caption).weight(.semibold)).monospacedDigit()
                                     .foregroundColor(Color(red: 0.48, green: 0.29, blue: 0))
                                     .padding(.horizontal, 7)
                                     .background(Capsule().fill(Color(red: 1, green: 0.91, blue: 0.76)))
@@ -1656,7 +1756,7 @@ struct LibraryView: View {
                     }
                 }
                 if !model.searchText.isEmpty && !model.indexReady {
-                    Text("Searching transcripts…").font(.caption).foregroundColor(.secondary)
+                    Text("Searching transcripts…").font(.ui(.caption)).foregroundColor(.secondary)
                 }
             }
             .listStyle(.sidebar)
@@ -1681,7 +1781,7 @@ struct LibraryView: View {
                     }
                 } else {
                     VStack(spacing: 8) {
-                        Text("The call has ended.").font(.headline)
+                        Text("The call has ended.").font(.ui(.headline))
                         Text("It appears in the list once it's transcribed.").foregroundColor(.secondary)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1694,7 +1794,7 @@ struct LibraryView: View {
                 ActionItemsView(model: model, mode: .theirs)
             } else if model.selection == LibraryModel.askAllID {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text("Ask All Meetings").font(.title2.bold()).padding(16)
+                    Text("Ask All Meetings").font(.ui(.title2).bold()).padding(16)
                     Divider()
                     AskView(model: model.askAll)
                 }
@@ -1899,7 +1999,7 @@ struct MeetingRow: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(meeting.title).lineLimit(1)
                     Text(subtitleLine)
-                        .font(.caption)
+                        .font(.ui(.caption))
                         .foregroundColor(.secondary)
                         .lineLimit(1)
                 }
@@ -1927,7 +2027,7 @@ struct MeetingRow: View {
                 .help(meeting.unnamed == 1 ? "1 voice to name" : "\(meeting.unnamed) voices to name")
         } else if meeting.openActions > 0 {
             Text("\(meeting.openActions)")
-                .font(.caption2.weight(.semibold))
+                .font(.ui(.caption2).weight(.semibold))
                 .monospacedDigit()
                 .foregroundColor(.white)
                 .padding(.horizontal, 5)
@@ -1953,7 +2053,7 @@ struct EmptyState: View {
                 .font(.system(size: 36, weight: .light))
                 .foregroundColor(.secondary.opacity(0.8))
                 .padding(.bottom, 2)
-            Text(title).font(.title3.weight(.semibold))
+            Text(title).font(.ui(.title3).weight(.semibold))
             Text(detail)
                 .foregroundColor(.secondary)
                 .multilineTextAlignment(.center)
@@ -2056,7 +2156,7 @@ struct MeetingDetailView: View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .top, spacing: 16) {
                     VStack(alignment: .leading, spacing: 7) {
-                        Text(meeting.title).font(.title2.bold()).textSelection(.enabled)
+                        Text(meeting.title).font(.ui(.title2).bold()).textSelection(.enabled)
                         chips
                     }
                     Spacer()
@@ -2083,14 +2183,14 @@ struct MeetingDetailView: View {
                         ignoreControl
                         Button("Name Speakers…") { model.speakersSheet = meeting.id }
                     }
-                    .font(.callout)
+                    .font(.ui(.callout))
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
                     .background(RoundedRectangle(cornerRadius: 8).fill(Color.orange.opacity(0.14)))
                 }
                 if !autoNamed.isEmpty {
                     HStack(spacing: 10) {
-                        Image(systemName: "person.crop.circle.badge.checkmark").foregroundColor(.accentColor)
+                        Image(systemName: "person.crop.circle.badge.checkmark").foregroundColor(Theme.accentText)
                         Text(ListFormatter.localizedString(byJoining: autoNamed)
                              + (autoNamed.count == 1 ? " was" : " were")
                              + " named from the conversation.")
@@ -2103,10 +2203,10 @@ struct MeetingDetailView: View {
                             .buttonStyle(.borderless)
                             .help("Dismiss")
                     }
-                    .font(.callout)
+                    .font(.ui(.callout))
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
-                    .background(RoundedRectangle(cornerRadius: 8).fill(Color.accentColor.opacity(0.08)))
+                    .background(RoundedRectangle(cornerRadius: 8).fill(Theme.accent.opacity(0.08)))
                 }
                 HStack {
                     Picker("", selection: $model.tab) {
@@ -2120,10 +2220,10 @@ struct MeetingDetailView: View {
                     Spacer()
                     if let message = model.busyMessage {
                         ProgressView().controlSize(.small)
-                        Text(message).font(.caption).foregroundColor(.secondary)
+                        Text(message).font(.ui(.caption)).foregroundColor(.secondary)
                     } else if let error = model.lastError {
                         Image(systemName: "exclamationmark.triangle.fill").foregroundColor(.orange)
-                        Text(error).font(.caption).foregroundColor(.secondary).lineLimit(2).textSelection(.enabled)
+                        Text(error).font(.ui(.caption)).foregroundColor(.secondary).lineLimit(2).textSelection(.enabled)
                         Button { model.lastError = nil } label: { Image(systemName: "xmark") }
                             .buttonStyle(.borderless)
                             .help("Dismiss")
@@ -2257,7 +2357,7 @@ struct MeetingDetailView: View {
             }
             chip(meeting.kindSymbol, meeting.kindLabel)
             if let project = entry?.project, !project.isEmpty {
-                chip("folder", project, tint: .accentColor)
+                chip("folder", project, tint: Theme.accent)
             }
             let people = entry?.people.isEmpty == false ? entry!.people : (entry?.attendees ?? [])
             if !people.isEmpty {
@@ -2276,7 +2376,7 @@ struct MeetingDetailView: View {
     private func chip(_ symbol: String, _ text: String, tint: Color = .secondary) -> some View {
         Label(text, systemImage: symbol)
             .labelStyle(.titleAndIcon)
-            .font(.caption)
+            .font(.ui(.caption))
             .lineLimit(1)
             .foregroundColor(tint == .secondary ? .secondary : tint)
             .padding(.horizontal, 8)
@@ -2331,7 +2431,7 @@ struct MeetingDetailView: View {
 
     @ViewBuilder private var actionsColumn: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("Action items").font(.headline).padding(.bottom, 6)
+            Text("Action items").font(.ui(.headline)).padding(.bottom, 6)
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(meetingActions) { entry in
@@ -2392,7 +2492,7 @@ struct MeetingDetailView: View {
                                 .disabled(template.name == (self.template ?? "meeting"))
                         }
                     } label: {
-                        Text("Template: \(summaryTemplateLabel(self.template))").font(.caption)
+                        Text("Template: \(summaryTemplateLabel(self.template))").font(.ui(.caption))
                     }
                     .menuStyle(.borderlessButton)
                     .fixedSize()
@@ -2488,7 +2588,7 @@ struct MeetingDetailView: View {
         } else if MeetingFiles.transcript(meeting.folder) != nil {
             HStack(spacing: 8) {
                 Image(systemName: "list.bullet.indent").foregroundColor(.secondary)
-                Text("No chapters yet.").font(.caption).foregroundColor(.secondary)
+                Text("No chapters yet.").font(.ui(.caption)).foregroundColor(.secondary)
                 Button("Find Chapters") {
                     model.run(["chapters", meeting.folder.path], message: "Finding the chapters…")
                 }
@@ -2496,7 +2596,7 @@ struct MeetingDetailView: View {
                 .disabled(model.busyMessage != nil)
                 Spacer()
                 Text("Select lines and right-click to quote, clip or remove them.")
-                    .font(.caption).foregroundColor(.secondary)
+                    .font(.ui(.caption)).foregroundColor(.secondary)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 6)
@@ -2555,7 +2655,7 @@ struct MeetingDetailView: View {
                     .help("Go to a chapter of the meeting")
                 }
             }
-            .font(.caption)
+            .font(.ui(.caption))
             .padding(.horizontal, 16)
             .padding(.vertical, 6)
             Divider()
@@ -2582,7 +2682,7 @@ struct MeetingDetailView: View {
     private func banner(_ message: String, action: (String, () -> Void)?) -> some View {
         HStack(spacing: 8) {
             Image(systemName: "info.circle").foregroundColor(.secondary)
-            Text(message).font(.caption)
+            Text(message).font(.ui(.caption))
             Spacer()
             if let action { Button(action.0, action: action.1).controlSize(.small) }
             Button { justCut = false; notice = nil } label: { Image(systemName: "xmark") }
@@ -2591,7 +2691,7 @@ struct MeetingDetailView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 6)
-        .background(Color.accentColor.opacity(0.08))
+        .background(Theme.accent.opacity(0.08))
     }
 
     /// How long the meeting is: the Duration line, else a little past the last line.
@@ -2760,7 +2860,7 @@ struct ChapterTimeline: View {
                         .fill(color.opacity(hovered == chapter.start ? 0.38 : 0.2))
                         .overlay(alignment: .leading) {
                             Text(chapter.title)
-                                .font(.caption)
+                                .font(.ui(.caption))
                                 .lineLimit(1)
                                 .padding(.horizontal, 5)
                                 .opacity(w > 40 ? 1 : 0)
@@ -2815,7 +2915,7 @@ struct FollowUpView: View {
                         .onSubmit(save)
                 }
                 TextEditor(text: $emailBody)
-                    .font(.body)
+                    .font(.ui(.body))
                     .scrollContentBackground(.hidden)
                     .padding(8)
                     .background(RoundedRectangle(cornerRadius: 8).stroke(Color.secondary.opacity(0.3)))
@@ -2830,7 +2930,7 @@ struct FollowUpView: View {
                     Button("Again") { redraft("default") }
                         .help("Write a new draft")
                     Spacer()
-                    if copied { Text("Copied").font(.caption).foregroundColor(.secondary) }
+                    if copied { Text("Copied").font(.ui(.caption)).foregroundColor(.secondary) }
                     Button("Copy") { copy() }
                     Button("Open as Email") { openEmail() }
                         .keyboardShortcut(.defaultAction)
@@ -2838,7 +2938,7 @@ struct FollowUpView: View {
                 }
                 .disabled(model.busyMessage != nil)
                 Text("A draft from the local model. Check names, dates and promises before sending.")
-                    .font(.caption)
+                    .font(.ui(.caption))
                     .foregroundColor(.secondary)
             } else {
                 EmptyState(symbol: "envelope", title: "No follow-up email yet",
@@ -2912,22 +3012,51 @@ struct ActionItemsView: View {
     /// "*" = every project, "" = no project.
     @AppStorage("commitmentProject") private var projectChoice = "*"
     @State private var adding = false
+    /// "open", "snoozed", "stale", "older" or "done".
+    @State private var shelfView = "open"
 
     private var grouping: Binding<String> { mode == .mine ? $oweGrouping : $waitingGrouping }
 
-    private var entries: [ActionEntry] {
+    private var inProject: [ActionEntry] {
         let all = mode == .mine ? model.iOwe : model.waitingOn
         guard projectChoice != "*" else { return all }
         return all.filter { model.projectOf($0) == projectChoice }
+    }
+
+    private func count(_ shelf: LibraryModel.Shelf) -> Int {
+        inProject.filter { !$0.done && model.shelf($0) == shelf }.count
+    }
+
+    private var entries: [ActionEntry] {
+        switch shelfView {
+        case "done":
+            return inProject.filter(\.done).sorted { ($0.doneAt ?? "") > ($1.doneAt ?? "") }
+        case "open":
+            return inProject.filter(model.isActive)
+        default:
+            let shelf = LibraryModel.Shelf(rawValue: shelfView) ?? .current
+            return inProject.filter { !$0.done && model.shelf($0) == shelf }
+        }
+    }
+
+    private var shelfNote: String? {
+        switch shelfView {
+        case "snoozed": return "Snoozed items come back on their own on the day you chose."
+        case "stale": return "Open, with no date and no change in \(LibraryModel.staleDays) days. Nothing is closed: "
+            + "tick one off, or right-click › Bring Back to the List."
+        case "older": return "Open items from meetings and emails before your fresh-start date (Settings › Recording). "
+            + "They stay out of Home and the counts. Right-click › Bring Back to the List for any you still owe."
+        default: return nil
+        }
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(mode == .mine ? "I Owe" : "Waiting On").font(.title2.bold())
+                    Text(mode == .mine ? "I Owe" : "Waiting On").font(.ui(.title2).bold())
                     Text(mode == .mine ? "What you owe, from calls and typed in" : "What other people owe you")
-                        .font(.callout).foregroundColor(.secondary)
+                        .font(.ui(.callout)).foregroundColor(.secondary)
                 }
                 Spacer()
                 Picker("Project", selection: $projectChoice) {
@@ -2944,21 +3073,39 @@ struct ActionItemsView: View {
                     Text("Source").tag("meeting")
                 }
                 .fixedSize()
-                Picker("", selection: $model.showDoneActions) {
-                    Text("Open").tag(false)
-                    Text("All").tag(true)
+                Picker("Show", selection: $shelfView) {
+                    Text("Open").tag("open")
+                    if count(.snoozed) > 0 { Text("Snoozed (\(count(.snoozed)))").tag("snoozed") }
+                    if count(.stale) > 0 { Text("Stale (\(count(.stale)))").tag("stale") }
+                    if count(.older) > 0 { Text("Before Fresh Start (\(count(.older)))").tag("older") }
+                    Divider()
+                    Text("Done").tag("done")
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
                 .fixedSize()
                 Button {
                     adding = true
                 } label: {
                     Label("Add", systemImage: "plus")
                 }
+                .buttonStyle(.pillPrimary)
                 .help("Add a commitment by hand (⌃⌥T from any app)")
             }
             .padding(16)
+            if let note = shelfNote {
+                Text(note).font(.ui(.callout)).foregroundColor(Theme.muted)
+                    .padding(.horizontal, 16).padding(.bottom, 10)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if shelfView == "open", count(.older) + count(.stale) + count(.snoozed) > 0 {
+                HStack(spacing: 8) {
+                    Text("Set aside:").foregroundColor(Theme.dim)
+                    if count(.snoozed) > 0 { Button("\(count(.snoozed)) snoozed") { shelfView = "snoozed" } }
+                    if count(.stale) > 0 { Button("\(count(.stale)) stale") { shelfView = "stale" } }
+                    if count(.older) > 0 { Button("\(count(.older)) before fresh start") { shelfView = "older" } }
+                }
+                .buttonStyle(.link)
+                .font(.ui(.caption))
+                .padding(.horizontal, 16).padding(.bottom, 10)
+            }
             Divider()
             ActionList(model: model, entries: entries, showMeeting: true, grouping: grouping.wrappedValue,
                        emptyTitle: mode == .mine ? "Nothing you owe yet" : "Nobody owes you anything yet",
@@ -2968,6 +3115,8 @@ struct ActionItemsView: View {
                            : "When someone on a call says they'll do something for you, it shows up here, "
                                + "grouped by person.")
         }
+        .onAppear { model.showDoneActions = shelfView == "done" }
+        .onChange(of: shelfView) { _, value in model.showDoneActions = value == "done" }
         .sheet(isPresented: $adding) {
             QuickAddForm(projects: model.knownProjects, myName: model.myName,
                          initialProject: projectChoice == "*" ? "" : projectChoice,
@@ -3000,10 +3149,10 @@ struct QuickAddForm: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(waiting ? "Someone owes you" : "Add a commitment").font(.headline)
+            Text(waiting ? "Someone owes you" : "Add a commitment").font(.ui(.headline))
             TextField(waiting ? "What they'll do for you" : "What you owe", text: $text)
                 .textFieldStyle(.roundedBorder)
-                .font(.title3)
+                .font(.ui(.title3))
                 .focused($focused)
                 .onSubmit(commit)
             HStack(spacing: 12) {
@@ -3037,7 +3186,7 @@ struct QuickAddForm: View {
             }
             HStack {
                 Text("Dated items can go to Reminders from their right-click menu.")
-                    .font(.caption).foregroundColor(.secondary)
+                    .font(.ui(.caption)).foregroundColor(.secondary)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer()
@@ -3153,7 +3302,7 @@ struct EmailFilingSheet: View {
     var body: some View {
         let count = model.pendingEmails.count
         VStack(alignment: .leading, spacing: 14) {
-            Text("File \(count) email\(count == 1 ? "" : "s")").font(.headline)
+            Text("File \(count) email\(count == 1 ? "" : "s")").font(.ui(.headline))
             Picker("Project", selection: $project) {
                 Text("No Project").tag("")
                 ForEach(model.knownProjects, id: \.self) { Text($0).tag($0) }
@@ -3162,7 +3311,7 @@ struct EmailFilingSheet: View {
             Toggle("Find commitments in them with the local model", isOn: $extract)
             Text("A copy is kept; the originals aren't moved. The same email twice is skipped, and one that "
                  + "looks like a copy of an email already in is reported, not added again.")
-                .font(.caption)
+                .font(.ui(.caption))
                 .foregroundColor(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             HStack {
@@ -3196,7 +3345,7 @@ struct LooksDoneRow: View {
                     model.openSuggestionSource(suggestion)
                 }
                 .buttonStyle(.link)
-                .font(.caption2)
+                .font(.ui(.caption2))
             }
             Spacer(minLength: 8)
             Button("Mark done") { model.complete(entry, true) }
@@ -3205,7 +3354,7 @@ struct LooksDoneRow: View {
                 .controlSize(.small)
                 .help("Not done yet. This won't be suggested again for that meeting or email.")
         }
-        .font(.caption)
+        .font(.ui(.caption))
         .padding(6)
         .background(RoundedRectangle(cornerRadius: 6).fill(Color.teal.opacity(0.10)))
     }
@@ -3263,7 +3412,7 @@ struct ActionList: View {
             }
             .popover(item: $picking) { entry in
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("Due date").font(.headline)
+                    Text("Due date").font(.ui(.headline))
                     DatePicker("", selection: $pickedDate, displayedComponents: .date)
                         .datePickerStyle(.graphical)
                         .labelsHidden()
@@ -3366,7 +3515,7 @@ struct ActionList: View {
                     Label(blocker.done ? "Unblocked: “\(blocker.text)” is done"
                                        : "Waiting for: \(blocker.text)" + (blocker.owner.map { " (\($0))" } ?? ""),
                           systemImage: blocker.done ? "lock.open" : "lock")
-                        .font(.caption)
+                        .font(.ui(.caption))
                         .foregroundColor(blocker.done ? .green : .orange)
                         .lineLimit(1)
                 }
@@ -3402,7 +3551,7 @@ struct ActionList: View {
                         .buttonStyle(.link)
                     }
                 }
-                .font(.caption)
+                .font(.ui(.caption))
                 .foregroundColor(.secondary)
             }
         }
@@ -3488,6 +3637,17 @@ struct ActionList: View {
         if entry.dueDate != nil, !entry.done, !RemindersAdded.contains(entry) {
             Button("Add to Reminders") { model.addToReminders([entry]) }
         }
+        if !entry.done {
+            if model.shelf(entry) == .current {
+                Menu("Snooze") {
+                    ForEach(Array(LibraryModel.snoozeChoices.enumerated()), id: \.offset) { _, choice in
+                        Button(choice.0) { model.snooze(entry, until: choice.1) }
+                    }
+                }
+            } else {
+                Button("Bring Back to the List") { model.bringBack(entry) }
+            }
+        }
         Divider()
         if let at = entry.at {
             Button("Show in Transcript") { model.show(meetingID: entry.meetingID, at: at) }
@@ -3536,11 +3696,11 @@ struct CompactActionRow: View {
                             .help("Show this moment in the transcript")
                     }
                 }
-                .font(.caption)
+                .font(.ui(.caption))
                 .foregroundColor(.secondary)
             }
         }
-        .font(.callout)
+        .font(.ui(.callout))
     }
 }
 
@@ -3552,7 +3712,7 @@ struct ToReviewView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("To Review").font(.title2.bold())
+                Text("To Review").font(.ui(.title2).bold())
                 Spacer()
                 Menu("Dismiss…") {
                     Button("Everything Older Than a Week") { dismissOlder(than: 7) }
@@ -3576,10 +3736,10 @@ struct ToReviewView: View {
                 List {
                     if unsummarized.count > 3 {
                         HStack(spacing: 10) {
-                            Image(systemName: "sparkles").foregroundColor(.accentColor)
+                            Image(systemName: "sparkles").foregroundColor(Theme.accentText)
                             Text("\(unsummarized.count) meetings have no summary. Review Older Meetings writes them "
                                  + "in the background, newest first.")
-                                .font(.callout)
+                                .font(.ui(.callout))
                             Spacer()
                             if let openSettings { Button("Open Settings…", action: openSettings) }
                         }
@@ -3594,7 +3754,7 @@ struct ToReviewView: View {
                                         Text(MeetingRow.subtitle(pair.first) + " and "
                                              + DateFormatter.localizedString(from: pair.second.started, dateStyle: .none,
                                                                             timeStyle: .short))
-                                            .font(.caption).foregroundColor(.secondary)
+                                            .font(.ui(.caption)).foregroundColor(.secondary)
                                     }
                                     Spacer()
                                     Button("Join") { model.merge(pair.first, pair.second) }
@@ -3646,7 +3806,7 @@ struct ToReviewView: View {
             } label: {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(meeting.title)
-                    Text(MeetingRow.subtitle(meeting)).font(.caption).foregroundColor(.secondary)
+                    Text(MeetingRow.subtitle(meeting)).font(.ui(.caption)).foregroundColor(.secondary)
                 }
             }
             .buttonStyle(.plain)
@@ -4094,10 +4254,10 @@ struct CorrectSpellingSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Correct Spelling").font(.title3.bold())
+            Text("Correct Spelling").font(.ui(.title3).bold())
             Text("Replaces whole words, any capitalisation, in the transcript, notes, summary, action items, "
                  + "chapters and follow-up email.")
-                .font(.callout).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
+                .font(.ui(.callout)).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
             Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 10) {
                 GridRow {
                     Text("Replace").foregroundColor(.secondary)
@@ -4126,7 +4286,7 @@ struct CorrectSpellingSheet: View {
                         .foregroundColor(.secondary)
                 }
             }
-            .font(.callout)
+            .font(.ui(.callout))
             HStack {
                 Spacer()
                 Button("Cancel") { model.correction = nil }.keyboardShortcut(.cancelAction)
@@ -4342,7 +4502,7 @@ struct DoneNoteView: View {
                 Button("Skip") { model.notingKey = nil }
                     .controlSize(.small)
             }
-            .font(.caption)
+            .font(.ui(.caption))
             .onAppear {
                 text = entry.doneNote ?? ""
                 DispatchQueue.main.async { focused = true }
@@ -4354,7 +4514,7 @@ struct DoneNoteView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
             }
-            .font(.caption)
+            .font(.ui(.caption))
             .foregroundColor(.secondary)
             .help(entry.doneNote == nil ? "Right-click › Add What You Did… to note it" : "What you did to close it")
         }

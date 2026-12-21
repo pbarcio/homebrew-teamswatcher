@@ -315,7 +315,7 @@ struct SpeakersView: View {
         VStack(spacing: 0) {
             if model.speakers.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("No speakers to name in this recording.").font(.headline)
+                    Text("No speakers to name in this recording.").font(.ui(.headline))
                     Text("Recordings made before speakers were told apart, or with only your microphone, "
                          + "have no list of voices.")
                         .foregroundColor(.secondary)
@@ -330,21 +330,21 @@ struct SpeakersView: View {
                              + "name makes them one person. Ignore a voice you won't name, such as several "
                              + "people mixed into one."
                              + (model.audio == nil ? "" : " Press ▶ to hear a line."))
-                            .font(.callout)
+                            .font(.ui(.callout))
                             .foregroundColor(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                         if !model.suggestions.isEmpty {
                             HStack {
                                 Text(model.suggestions.count == 1 ? "1 name suggested from the conversation."
                                      : "\(model.suggestions.count) names suggested from the conversation.")
-                                    .font(.callout)
+                                    .font(.ui(.callout))
                                 Spacer()
                                 Button("Accept All") { model.acceptAll() }
                                     .disabled(model.saving)
                             }
                         }
                     } header: {
-                        Text(model.title).font(.headline)
+                        Text(model.title).font(.ui(.headline))
                     }
                     ForEach(model.speakers) { entry in
                         SpeakerRow(entry: entry, attendees: model.attendees.filter { name in
@@ -357,12 +357,12 @@ struct SpeakersView: View {
                         if model.canRemember {
                             Toggle("Remember these voices for later calls", isOn: $model.remember)
                             Text("Voiceprints stay on this Mac. Forget them anytime in Settings › Transcription.")
-                                .font(.caption)
+                                .font(.ui(.caption))
                                 .foregroundColor(.secondary)
                         } else {
                             Text("To have TeamsWatcher recognize these people next time, turn on Remember "
                                  + "voices in Settings › Transcription (it applies to calls recorded after that).")
-                                .font(.caption)
+                                .font(.ui(.caption))
                                 .foregroundColor(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
@@ -417,7 +417,7 @@ struct SpeakerRow: View {
                                           start: sample.start, end: sample.stop)
                     }
                     Text(sample.time)
-                        .font(.caption.monospacedDigit())
+                        .font(.ui(.caption).monospacedDigit())
                         .foregroundColor(.secondary)
                     Text("“\(sample.text)”")
                         .fixedSize(horizontal: false, vertical: true)
@@ -426,7 +426,7 @@ struct SpeakerRow: View {
             }
             if entry.ignored {
                 Text("Ignored: it keeps the label \(entry.label) and isn't asked about.")
-                    .font(.caption).foregroundColor(.secondary)
+                    .font(.ui(.caption)).foregroundColor(.secondary)
             } else {
                 HStack {
                     NameField(text: $entry.name, prompt: entry.label, names: knownPeople)
@@ -446,13 +446,13 @@ struct SpeakerRow: View {
                     }
                 }
                 if let note = entry.suggestionNote, entry.name.isEmpty {
-                    Text(note).font(.caption).foregroundColor(.secondary)
+                    Text(note).font(.ui(.caption)).foregroundColor(.secondary)
                 }
             }
             if !entry.ignored && !entry.clues.isEmpty && (entry.autoNamed || !entry.named) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(entry.autoNamed ? "Why it's \(entry.label):" : "Why:")
-                        .font(.caption.bold()).foregroundColor(.secondary)
+                        .font(.ui(.caption).bold()).foregroundColor(.secondary)
                     ForEach(entry.clues) { clue in
                         HStack(alignment: .firstTextBaseline, spacing: 6) {
                             if let audio, let player {
@@ -460,33 +460,33 @@ struct SpeakerRow: View {
                                                   end: SnippetPlayer.end(start: clue.at, end: nil, text: clue.text) + 3)
                                     .help("Play this line and the answer after it")
                             }
-                            Text(clockString(clue.at)).font(.caption.monospacedDigit()).foregroundColor(.secondary)
+                            Text(clockString(clue.at)).font(.ui(.caption).monospacedDigit()).foregroundColor(.secondary)
                             VStack(alignment: .leading, spacing: 1) {
-                                Text("“\(clue.text)”").font(.caption).textSelection(.enabled)
-                                Text(clue.explanation).font(.caption2).foregroundColor(.secondary)
+                                Text("“\(clue.text)”").font(.ui(.caption)).textSelection(.enabled)
+                                Text(clue.explanation).font(.ui(.caption2)).foregroundColor(.secondary)
                             }
                         }
                     }
                 }
                 .padding(8)
-                .background(RoundedRectangle(cornerRadius: 6).fill(Color.accentColor.opacity(0.06)))
+                .background(RoundedRectangle(cornerRadius: 6).fill(Theme.accent.opacity(0.06)))
             }
         } header: {
             HStack {
-                Text(entry.label).font(.headline)
+                Text(entry.label).font(.ui(.headline))
                 Text(entry.spoke).foregroundColor(.secondary)
                 if entry.recognized {
-                    Text("recognized by voice").font(.caption).foregroundColor(.green)
+                    Text("recognized by voice").font(.ui(.caption)).foregroundColor(.green)
                 }
                 if entry.autoNamed {
-                    Text("named from the conversation").font(.caption).foregroundColor(.accentColor)
+                    Text("named from the conversation").font(.ui(.caption)).foregroundColor(Theme.accentText)
                     Spacer()
                     Button("Undo", action: undo)
                         .controlSize(.small)
                         .help("Put this voice back as unnamed, with \(entry.label) as a suggestion")
                 }
                 if entry.ignored {
-                    Text("ignored").font(.caption).foregroundColor(.secondary)
+                    Text("ignored").font(.ui(.caption)).foregroundColor(.secondary)
                     Spacer()
                     Button("Ask Again") { setIgnored(false) }
                         .controlSize(.small)
@@ -568,7 +568,7 @@ struct PlaySnippetButton: View {
         } label: {
             Image(systemName: isPlaying ? "stop.circle.fill" : "play.circle.fill")
                 .font(.system(size: 15))
-                .foregroundColor(isPlaying ? .accentColor : .secondary)
+                .foregroundColor(isPlaying ? Theme.accent : .secondary)
         }
         .buttonStyle(.borderless)
         .help(isPlaying ? "Stop" : "Hear this line")
@@ -653,7 +653,7 @@ struct NameField: View {
                             .buttonStyle(.bordered)
                             .controlSize(.small)
                     }
-                    Text("⇥ uses the first").font(.caption2).foregroundColor(.secondary)
+                    Text("⇥ uses the first").font(.ui(.caption2)).foregroundColor(.secondary)
                 }
                 .fixedSize(horizontal: false, vertical: true)
             }

@@ -202,8 +202,8 @@ struct PageHeader<Trailing: View>: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(title).font(.title2.bold())
-                Text(subtitle).font(.callout).foregroundColor(.secondary)
+                Text(title).font(.ui(.title2).bold())
+                Text(subtitle).font(.ui(.callout)).foregroundColor(.secondary)
             }
             Spacer()
             trailing
@@ -218,7 +218,7 @@ struct EmptyNote: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(.headline)
+            Text(title).font(.ui(.headline))
             Text(detail).foregroundColor(.secondary)
         }
         .padding(18)
@@ -281,7 +281,7 @@ struct PeopleView: View {
                                     Text(person.name).lineLimit(1)
                                     let line = details.info(person.name).line
                                     if !line.isEmpty {
-                                        Text(line).font(.caption).foregroundColor(.secondary).lineLimit(1)
+                                        Text(line).font(.ui(.caption)).foregroundColor(.secondary).lineLimit(1)
                                     }
                                 }
                                 Spacer()
@@ -364,19 +364,19 @@ struct MergePeopleSheet: View {
         let ready = !target.trimmingCharacters(in: .whitespaces).isEmpty
             && target.trimmingCharacters(in: .whitespaces).lowercased() != source.lowercased()
         VStack(alignment: .leading, spacing: 14) {
-            Text(renaming ? "Rename \(source)" : "Merge two people").font(.headline)
+            Text(renaming ? "Rename \(source)" : "Merge two people").font(.ui(.headline))
             Text(renaming
                  ? "The new name is used in every transcript, the action items they own and their remembered "
                    + "voice. If you pick someone already in your list, the two become one person."
                  : "Use this when one person shows up under two names. Their lines in every transcript, "
                    + "the action items they own and their remembered voice all move to the name you keep.")
-                .font(.callout)
+                .font(.ui(.callout))
                 .foregroundColor(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(source).fontWeight(.semibold)
-                    Text(meetings(source)).font(.caption).foregroundColor(.secondary)
+                    Text(meetings(source)).font(.ui(.caption)).foregroundColor(.secondary)
                 }
                 .frame(width: 150, alignment: .leading)
                 Image(systemName: "arrow.right").foregroundColor(.secondary)
@@ -384,7 +384,7 @@ struct MergePeopleSheet: View {
                     NameField(text: $target, prompt: renaming ? "New name" : "Name to keep", names: people,
                               excluding: [source])
                     if ready, people[target] != nil {
-                        Text(meetings(target)).font(.caption).foregroundColor(.secondary)
+                        Text(meetings(target)).font(.ui(.caption)).foregroundColor(.secondary)
                     }
                 }
             }
@@ -514,7 +514,7 @@ struct PersonInfoEditor: View {
                 }
             }
         }
-        .font(.callout)
+        .font(.ui(.callout))
         .onAppear {
             if !loaded {
                 company = info.company
@@ -563,8 +563,8 @@ private struct PersonDetail: View {
             VStack(alignment: .leading, spacing: 18) {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text(person.name).font(.title3.bold())
-                        Button("Rename…", action: rename).buttonStyle(.link).font(.callout)
+                        Text(person.name).font(.ui(.title3).bold())
+                        Button("Rename…", action: rename).buttonStyle(.link).font(.ui(.callout))
                     }
                     let count = person.meetings.count
                     Text("\(count) meeting\(count == 1 ? "" : "s") · last on \(shortDay.string(from: person.last))")
@@ -579,7 +579,7 @@ private struct PersonDetail: View {
                             Text("Same person as \(other)?").foregroundColor(.secondary)
                             Button("Merge…") { merge(other) }.buttonStyle(.link)
                         }
-                        .font(.callout)
+                        .font(.ui(.callout))
                         .padding(.top, 2)
                     }
                 }
@@ -592,7 +592,7 @@ private struct PersonDetail: View {
                                     if let due = action.due_date ?? action.due { Text(due) }
                                     MeetingLink(model: model, folder: entry.folder, label: entry.dayTitle, at: action.at)
                                 }
-                                .font(.caption)
+                                .font(.ui(.caption))
                                 .foregroundColor(.secondary)
                             }
                         }
@@ -611,7 +611,7 @@ private struct PersonDetail: View {
                                 Spacer()
                                 MeetingLink(model: model, folder: pair.0.folder, label: shortDay.string(from: pair.0.date),
                                             at: pair.1.at)
-                                    .font(.caption)
+                                    .font(.ui(.caption))
                             }
                         }
                     }
@@ -640,7 +640,7 @@ private struct PersonDetail: View {
 
     private func section<Content: View>(_ title: String, @ViewBuilder _ content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(title).font(.headline)
+            Text(title).font(.ui(.headline))
             content()
         }
     }
@@ -826,7 +826,7 @@ struct DigestView: View {
         VStack(alignment: .leading, spacing: 0) {
             if embedded {
                 HStack(spacing: 8) {
-                    Text(subtitle).font(.headline)
+                    Text(subtitle).font(.ui(.headline))
                     Spacer()
                     weekButtons
                 }
@@ -849,7 +849,7 @@ struct DigestView: View {
                     .help("Save it as a Markdown file in the Digests folder, next to your meetings.")
                 if digestModel.writing || digestModel.loading { ProgressView().controlSize(.small) }
                 if let message = digestModel.message {
-                    Text(message).font(.caption).foregroundColor(.secondary)
+                    Text(message).font(.ui(.caption)).foregroundColor(.secondary)
                 }
                 Spacer()
             }
@@ -926,7 +926,7 @@ struct DigestView: View {
                                         label: "\(shortDay.string(from: parseIndexDate(meeting.started))) · \(meeting.title)")
                             if !meeting.topics.isEmpty {
                                 Text(meeting.topics.prefix(4).joined(separator: " · "))
-                                    .font(.caption).foregroundColor(.secondary)
+                                    .font(.ui(.caption)).foregroundColor(.secondary)
                             }
                         }
                     }
@@ -939,8 +939,8 @@ struct DigestView: View {
 
     private func stat(_ value: String, _ label: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(value).font(.title.weight(.semibold)).monospacedDigit()
-            Text(label).font(.caption).foregroundColor(.secondary)
+            Text(value).font(.ui(.title).weight(.semibold)).monospacedDigit()
+            Text(label).font(.ui(.caption)).foregroundColor(.secondary)
         }
     }
 
@@ -949,7 +949,7 @@ struct DigestView: View {
             section(title) {
                 ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Image(systemName: icon).foregroundColor(.secondary).font(.caption)
+                        Image(systemName: icon).foregroundColor(.secondary).font(.ui(.caption))
                         VStack(alignment: .leading, spacing: 1) {
                             Text(row.text).textSelection(.enabled)
                             HStack(spacing: 6) {
@@ -957,7 +957,7 @@ struct DigestView: View {
                                 if let due = row.due_date ?? row.due { Text(due) }
                                 MeetingLink(model: model, folder: row.meeting.folder, label: row.meeting.title, at: row.at)
                             }
-                            .font(.caption)
+                            .font(.ui(.caption))
                             .foregroundColor(.secondary)
                         }
                     }
@@ -968,7 +968,7 @@ struct DigestView: View {
 
     private func section<Content: View>(_ title: String, @ViewBuilder _ content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(title).font(.headline)
+            Text(title).font(.ui(.headline))
             content()
         }
     }
@@ -1083,26 +1083,26 @@ struct BriefCard: View {
                              icon: "circle")
                         if !brief.topics.isEmpty {
                             Text("Talked about: " + brief.topics.prefix(6).joined(separator: " · "))
-                                .font(.caption).foregroundColor(.secondary)
+                                .font(.ui(.caption)).foregroundColor(.secondary)
                         }
                         Button("Open last time’s meeting") { open(brief.last.folder, nil) }
                             .buttonStyle(.link)
-                            .font(.caption)
+                            .font(.ui(.caption))
                     }
                     .padding(.top, 6)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 } label: {
                     Label {
                         Text("Last time · \(shortDay.string(from: parseIndexDate(brief.last.started)))")
-                            .font(.callout.weight(.semibold))
+                            .font(.ui(.callout).weight(.semibold))
                         + Text(brief.times > 1 ? "  (\(brief.times) earlier meetings)" : "")
-                            .font(.caption).foregroundColor(.secondary)
+                            .font(.ui(.caption)).foregroundColor(.secondary)
                     } icon: {
                         Image(systemName: "clock.arrow.circlepath")
                     }
                 }
                 .padding(12)
-                .background(RoundedRectangle(cornerRadius: 8).fill(Color.accentColor.opacity(0.07)))
+                .background(RoundedRectangle(cornerRadius: 8).fill(Theme.accent.opacity(0.07)))
             }
         }
         .onAppear(perform: load)
@@ -1123,12 +1123,12 @@ struct BriefCard: View {
     @ViewBuilder private func list(_ heading: String, _ items: [String], icon: String) -> some View {
         if !items.isEmpty {
             VStack(alignment: .leading, spacing: 3) {
-                Text(heading).font(.caption.weight(.semibold)).foregroundColor(.secondary)
+                Text(heading).font(.ui(.caption).weight(.semibold)).foregroundColor(.secondary)
                 ForEach(Array(items.prefix(6).enumerated()), id: \.offset) { _, text in
                     Label { Text(text).textSelection(.enabled) } icon: {
-                        Image(systemName: icon).font(.caption).foregroundColor(.secondary)
+                        Image(systemName: icon).font(.ui(.caption)).foregroundColor(.secondary)
                     }
-                    .font(.callout)
+                    .font(.ui(.callout))
                 }
             }
         }

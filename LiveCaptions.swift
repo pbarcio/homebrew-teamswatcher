@@ -1014,7 +1014,7 @@ struct CompanionBar: View {
             if !companion.question.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(alignment: .firstTextBaseline) {
-                        Text(companion.question).font(.callout.bold())
+                        Text(companion.question).font(.ui(.callout).bold())
                         Spacer()
                         if companion.busy {
                             ProgressView().controlSize(.small)
@@ -1025,11 +1025,11 @@ struct CompanionBar: View {
                             .help(companion.busy ? "Stop" : "Close")
                     }
                     if companion.answer.isEmpty {
-                        Text(companion.askStatus).font(.callout).foregroundColor(.secondary)
+                        Text(companion.askStatus).font(.ui(.callout)).foregroundColor(.secondary)
                     } else {
                         ScrollView {
                             Text(markdown(companion.answer))
-                                .font(.callout)
+                                .font(.ui(.callout))
                                 .textSelection(.enabled)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
@@ -1050,7 +1050,7 @@ struct CompanionBar: View {
                     .disabled(!recording)
                 if !companion.notesSaved.isEmpty {
                     Text("\(companion.notesSaved.count) saved")
-                        .font(.caption)
+                        .font(.ui(.caption))
                         .foregroundColor(.secondary)
                         .help(companion.notesSaved.joined(separator: "\n"))
                 }
@@ -1103,10 +1103,10 @@ struct CallHelpBar: View {
         VStack(spacing: 0) {
             if let offer = companion.catchUp {
                 HStack(spacing: 8) {
-                    Image(systemName: "clock.arrow.circlepath").foregroundColor(.accentColor)
+                    Image(systemName: "clock.arrow.circlepath").foregroundColor(Theme.accentText)
                     Text(offer.since == nil ? "This call started \(offer.minutes) minutes ago."
                                             : "You were away for \(offer.minutes) minutes.")
-                        .font(.callout)
+                        .font(.ui(.callout))
                     Spacer()
                     Button("Catch Me Up") {
                         if offer.since == nil { companion.catchMeUp("whole") } else { companion.catchMeUp("since", since: offer.clock) }
@@ -1119,23 +1119,23 @@ struct CallHelpBar: View {
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 7)
-                .background(Color.accentColor.opacity(0.08))
+                .background(Theme.accent.opacity(0.08))
                 .transition(.opacity.combined(with: .move(edge: .top)))
                 Divider()
             }
             if !asks.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
-                        Label("For you", systemImage: "person.wave.2").font(.caption.bold()).foregroundColor(.orange)
+                        Label("For you", systemImage: "person.wave.2").font(.ui(.caption).bold()).foregroundColor(.orange)
                         Spacer()
                         if model.asks.count > asks.count {
-                            Text("\(model.asks.count - asks.count) earlier").font(.caption).foregroundColor(.secondary)
+                            Text("\(model.asks.count - asks.count) earlier").font(.ui(.caption)).foregroundColor(.secondary)
                         }
                     }
                     ForEach(asks) { ask in
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            Text(model.clock(ask.at)).font(.caption.monospacedDigit()).foregroundColor(.secondary)
-                            Text("“\(ask.text)”").font(.callout).lineLimit(2).textSelection(.enabled)
+                            Text(model.clock(ask.at)).font(.ui(.caption).monospacedDigit()).foregroundColor(.secondary)
+                            Text("“\(ask.text)”").font(.ui(.callout)).lineLimit(2).textSelection(.enabled)
                             Spacer(minLength: 8)
                             Button("Help Me Answer") { companion.helpAnswer(ask.text) }
                                 .controlSize(.small)
@@ -1171,16 +1171,16 @@ struct RecallList: View {
                     Button { companion.onOpenMeeting?(item.folder, item.start) } label: {
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 4) {
-                                Text(item.title).font(.callout.bold()).lineLimit(1)
+                                Text(item.title).font(.ui(.callout).bold()).lineLimit(1)
                                 if let started = item.started {
                                     Text("· " + started.formatted(date: .abbreviated, time: .omitted))
-                                        .font(.caption).foregroundColor(.secondary)
+                                        .font(.ui(.caption)).foregroundColor(.secondary)
                                 }
                                 if let start = item.start {
-                                    Text("· " + clockString(start)).font(.caption.monospacedDigit()).foregroundColor(.secondary)
+                                    Text("· " + clockString(start)).font(.ui(.caption).monospacedDigit()).foregroundColor(.secondary)
                                 }
                             }
-                            Text(item.text).font(.caption).foregroundColor(.secondary).lineLimit(2)
+                            Text(item.text).font(.ui(.caption)).foregroundColor(.secondary).lineLimit(2)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(Rectangle())
@@ -1194,7 +1194,7 @@ struct RecallList: View {
             .animation(.easeOut(duration: 0.25), value: companion.recalled)
         } label: {
             Label("From earlier meetings", systemImage: "clock.arrow.2.circlepath")
-                .font(.caption.bold())
+                .font(.ui(.caption).bold())
                 .foregroundColor(.secondary)
         }
     }
@@ -1337,7 +1337,7 @@ struct CaptionRowView: View {
                 Text(row.isMe ? meLabel : themLabel)
                     .font(.system(size: textSize * 0.8, weight: .semibold))
             }
-            .foregroundColor(row.isMe ? .accentColor : .orange)
+            .foregroundColor(row.isMe ? Theme.accent : .orange)
             .frame(width: textSize * (compact ? 4 : 4.6), alignment: .trailing)
             .overlay(alignment: .leading) {
                 if row.asked {
@@ -1497,7 +1497,7 @@ struct LiveLanguagePickers: View, Equatable {
 
     private func labeled(_ label: String, @ViewBuilder content: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(label).font(.caption).foregroundColor(labelColor)
+            Text(label).font(.ui(.caption)).foregroundColor(labelColor)
             content().labelsHidden().pickerStyle(.menu).fixedSize()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1522,7 +1522,7 @@ struct LiveStatusBar: View {
                     Spacer()
                 }
             }
-            .font(.callout)
+            .font(.ui(.callout))
             .foregroundColor(.secondary)
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
@@ -1553,7 +1553,7 @@ struct LiveCallPage: View {
                     Circle().fill(Color.secondary).frame(width: 9, height: 9)
                     Text("Not recording").foregroundColor(.secondary)
                 }
-                Text(model.meetingTitle ?? "Live call").font(.title3.bold()).lineLimit(1)
+                Text(model.meetingTitle ?? "Live call").font(.ui(.title3).bold()).lineLimit(1)
                 Spacer()
                 Button(action: bookmark) { Image(systemName: "bookmark") }
                     .help("Bookmark this moment (\(bookmarkShortcutLabel))")
@@ -1713,7 +1713,7 @@ struct LivePanelView: View {
                 Button("Open in TeamsWatcher Window", action: openFull)
             }
             .buttonStyle(.link)
-            .font(.caption)
+            .font(.ui(.caption))
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
@@ -1722,7 +1722,7 @@ struct LivePanelView: View {
 
     private func option(_ label: String, @ViewBuilder content: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(label).font(.caption).foregroundColor(subtleColor)
+            Text(label).font(.ui(.caption)).foregroundColor(subtleColor)
             content().labelsHidden().pickerStyle(.menu).fixedSize()
         }
         .frame(maxWidth: .infinity, alignment: .leading)

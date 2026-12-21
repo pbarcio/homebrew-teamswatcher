@@ -326,10 +326,12 @@ struct FolderRow: View {
 // Four tabs, as in the redesign: Recording, People & Language, Notes, About.
 
 private func footnote(_ text: String) -> some View {
-    Text(text).font(.caption).foregroundStyle(.secondary)
+    Text(text).font(.ui(.caption)).foregroundStyle(.secondary)
 }
 
 struct RecordingTab: View {
+    /// YYYY-MM-DD; "" = off. Open items from meetings and emails before it are set aside.
+    @AppStorage("freshStart") private var freshStart = ""
     @ObservedObject var model: SettingsModel
     @State private var showMore = false
 
@@ -469,6 +471,27 @@ struct RecordingTab: View {
             }
 
             Section {
+                Toggle("Set aside open items from before a date", isOn: Binding(
+                    get: { !freshStart.isEmpty },
+                    set: { on in
+                        freshStart = on ? DigestModel.dayString(Date().addingTimeInterval(-14 * 86400)) : ""
+                    }))
+                if !freshStart.isEmpty {
+                    DatePicker("Fresh start", selection: Binding(
+                        get: { DigestModel.parseDay(freshStart) ?? Date() },
+                        set: { freshStart = DigestModel.dayString($0) }), displayedComponents: .date)
+                }
+            } header: {
+                Text("Keeping lists calm")
+            } footer: {
+                footnote("For old meetings you imported: open items from meetings and emails before this date move "
+                         + "to I Owe › Before Fresh Start, out of Home, the counts and notifications. Nothing is "
+                         + "closed or deleted; right-click one to bring it back. Separately, items you owe with no "
+                         + "date and no change in 60 days move to Stale, and Snooze (right-click) hides one until a day "
+                         + "you pick.")
+            }
+
+            Section {
                 Toggle(isOn: $model.quickSearchShortcut) {
                     LabeledContent("Search my meetings", value: quickSearchShortcutLabel)
                     Text("Find where something was said, or type a command like “record”.")
@@ -540,9 +563,9 @@ struct TranscriptionGate<Content: View>: View {
     var body: some View {
         if let error = model.transcriptionError {
             VStack(spacing: 8) {
-                Image(systemName: "exclamationmark.triangle").font(.largeTitle).foregroundStyle(.secondary)
+                Image(systemName: "exclamationmark.triangle").font(.ui(.largeTitle)).foregroundStyle(.secondary)
                 Text("Couldn't read the transcription settings.")
-                Text(error).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                Text(error).font(.ui(.caption)).foregroundStyle(.secondary).textSelection(.enabled)
             }
             .padding()
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -804,9 +827,9 @@ struct SettingsView: View {
                         .frame(minWidth: 76)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 6)
-                        .foregroundColor(page == item ? .accentColor : .secondary)
+                        .foregroundColor(page == item ? Theme.accent : .secondary)
                         .background(RoundedRectangle(cornerRadius: 7)
-                            .fill(page == item ? Color.accentColor.opacity(0.12) : Color.clear))
+                            .fill(page == item ? Theme.accent.opacity(0.12) : Color.clear))
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -837,7 +860,7 @@ struct SettingsView: View {
                 if let error = model.saveError {
                     Label(error, systemImage: "exclamationmark.triangle.fill")
                         .foregroundStyle(.red)
-                        .font(.callout)
+                        .font(.ui(.callout))
                         .lineLimit(3)
                 }
                 Spacer()
@@ -886,7 +909,7 @@ struct ProjectsSection: View {
                      + "project's own name). You can also choose a project on a meeting's page; later meetings "
                      + "with the same name follow it. The sidebar, People, Project Status and Ask can then show "
                      + "just one project.")
-                    .font(.caption)
+                    .font(.ui(.caption))
                     .foregroundColor(.secondary)
             }
     }
@@ -1132,7 +1155,7 @@ struct BackfillSection: View {
                         Spacer()
                         if runner.total > 0 { Text("\(runner.position) of \(runner.total)").monospacedDigit() }
                     }
-                    .font(.caption)
+                    .font(.ui(.caption))
                     .foregroundStyle(.secondary)
                 }
                 if let message = runner.message {
