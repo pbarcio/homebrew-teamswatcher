@@ -133,7 +133,8 @@ def project_markdown(project: str, *, meetings: list, commitments: list[dict], p
 
     links = plan.get("links", [])
     if links:
-        out += ["## Links", ""] + [f"- [{l.get('title') or l['url']}]({l['url']})" for l in links if l.get("url")]
+        out += ["## Links", ""] + [f"- [{link.get('title') or link['url']}]({link['url']})"
+                                   for link in links if link.get("url")]
         out.append("")
     snippets = plan.get("snippets", [])
     if snippets:
