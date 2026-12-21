@@ -110,6 +110,8 @@ Nothing is ever ticked off or closed for you.
 - **Looks done?** suggestions, and **Waiting a week or more** with **Nudge…**.
 - **Active projects:** only those with a meeting in the last two weeks or something due within a week, with what you owe, what you're waiting on, the last meeting and the next milestone. The rest are a click away in Project Status.
 
+**Text size:** ⌘+ and ⌘− make the text bigger or smaller in every window, ⌘0 puts it back. It's remembered.
+
 ### Keeping it calm
 
 Nothing is closed for you, but not everything open needs to be in front of you:

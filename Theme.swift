@@ -25,6 +25,30 @@ enum Theme {
     static let warnText = dynamic(0xB45309, 0xFCD34D)
     static let badText = dynamic(0xB91C1C, 0xFCA5A5)
 
+    // MARK: Text size (⌘+ / ⌘− / ⌘0, saved between launches)
+
+    static let scaleKey = "textScale"
+    static let scaleSteps: [CGFloat] = [0.85, 0.92, 1, 1.1, 1.2, 1.32, 1.45, 1.6]
+
+    static var scale: CGFloat {
+        let value = UserDefaults.standard.double(forKey: scaleKey)
+        return value > 0 ? CGFloat(value) : 1
+    }
+
+    /// One step bigger (+1), smaller (−1), or back to normal (0).
+    static func stepScale(_ direction: Int) {
+        let now = scale
+        let next: CGFloat
+        if direction == 0 {
+            next = 1
+        } else if direction > 0 {
+            next = scaleSteps.first { $0 > now + 0.001 } ?? scaleSteps.last!
+        } else {
+            next = scaleSteps.last { $0 < now - 0.001 } ?? scaleSteps.first!
+        }
+        UserDefaults.standard.set(Double(next), forKey: scaleKey)
+    }
+
     static let gradient = LinearGradient(colors: [accent, accent2], startPoint: .leading, endPoint: .trailing)
     static let radius: CGFloat = 14
 
@@ -52,13 +76,24 @@ enum Theme {
 extension Font {
     /// The app's type scale. Titles are in Plus Jakarta Sans, as in Stories; everything you read
     /// (body, labels, captions) stays in the system font, which is easier on the eyes at small sizes.
+    /// All of it follows the text size (⌘+ / ⌘− / ⌘0).
     static func ui(_ style: Font.TextStyle) -> Font {
+        let k = Theme.scale
         switch style {
-        case .largeTitle: return Font.custom(Theme.fontFamily, size: 28, relativeTo: style).weight(.heavy)
-        case .title: return Font.custom(Theme.fontFamily, size: 23, relativeTo: style).weight(.bold)
-        case .title2: return Font.custom(Theme.fontFamily, size: 18, relativeTo: style).weight(.bold)
-        case .title3: return Font.custom(Theme.fontFamily, size: 15.5, relativeTo: style).weight(.semibold)
-        default: return Font.system(style)
+        case .largeTitle: return Font.custom(Theme.fontFamily, size: 28 * k).weight(.heavy)
+        case .title: return Font.custom(Theme.fontFamily, size: 23 * k).weight(.bold)
+        case .title2: return Font.custom(Theme.fontFamily, size: 18 * k).weight(.bold)
+        case .title3: return Font.custom(Theme.fontFamily, size: 15.5 * k).weight(.semibold)
+        default:
+            if k == 1 { return Font.system(style) }
+            // macOS's sizes for the text styles, scaled.
+            switch style {
+            case .headline: return .system(size: 13 * k, weight: .bold)
+            case .callout: return .system(size: 12 * k)
+            case .subheadline: return .system(size: 11 * k)
+            case .footnote, .caption, .caption2: return .system(size: 10 * k)
+            default: return .system(size: 13 * k)
+            }
         }
     }
 }
@@ -80,11 +115,9 @@ extension NSColor {
 // MARK: - Building blocks
 
 extension View {
-    /// The app's font and accent for a window's content.
+    /// The app's font and accent for a window's content; redrawn when the text size changes.
     func themed() -> some View {
-        font(.ui(.body))
-            .tint(Theme.accent)
-            .accentColor(Theme.accent)
+        ThemedRoot(content: self)
     }
 
     /// A white (dark: slate) panel with a hairline border and rounded corners.
@@ -120,6 +153,21 @@ extension View {
     }
 }
 
+/// A window's content with the app's font and accent. Changing the text size rebuilds it, so every
+/// font is worked out again at the new size.
+struct ThemedRoot<Content: View>: View {
+    let content: Content
+    @AppStorage(Theme.scaleKey) private var scale = 1.0
+
+    var body: some View {
+        content
+            .font(.ui(.body))
+            .tint(Theme.accent)
+            .accentColor(Theme.accent)
+            .id(scale)
+    }
+}
+
 /// Section heading in the Stories style: bold, tight, with a count and a chevron when it opens more.
 struct SectionHeader: View {
     let title: String
@@ -128,7 +176,7 @@ struct SectionHeader: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Text(title).font(.custom(Theme.fontFamily, size: 18).weight(.heavy)).tracking(-0.3)
+            Text(title).font(.custom(Theme.fontFamily, size: 18 * Theme.scale).weight(.heavy)).tracking(-0.3)
             if let count { Text("\(count)").font(.ui(.callout)).foregroundColor(Theme.dim) }
             if let action {
                 Button(action: action) {

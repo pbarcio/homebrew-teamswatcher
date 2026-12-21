@@ -2603,6 +2603,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     }
 }
 
+// MARK: - Text size
+
+extension AppDelegate {
+    @objc func biggerText() { Theme.stepScale(1) }
+    @objc func smallerText() { Theme.stepScale(-1) }
+    @objc func actualSizeText() { Theme.stepScale(0) }
+}
+
 // MARK: - Keyboard menu
 
 /// macOS looks in the main menu for ⌘C, ⌘V and the other standard shortcuts; without it they do
@@ -2636,6 +2644,18 @@ func makeKeyboardMenu() -> NSMenu {
     edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
     editItem.submenu = edit
     main.addItem(editItem)
+
+    let viewItem = NSMenuItem()
+    let view = NSMenu(title: "View")
+    view.addItem(withTitle: "Bigger Text", action: #selector(AppDelegate.biggerText), keyEquivalent: "+")
+    // ⌘= too, the same key without Shift on most keyboards.
+    let equals = view.addItem(withTitle: "Bigger Text", action: #selector(AppDelegate.biggerText), keyEquivalent: "=")
+    equals.isHidden = true
+    equals.allowsKeyEquivalentWhenHidden = true
+    view.addItem(withTitle: "Smaller Text", action: #selector(AppDelegate.smallerText), keyEquivalent: "-")
+    view.addItem(withTitle: "Actual Size", action: #selector(AppDelegate.actualSizeText), keyEquivalent: "0")
+    viewItem.submenu = view
+    main.addItem(viewItem)
 
     let windowItem = NSMenuItem()
     let window = NSMenu(title: "Window")

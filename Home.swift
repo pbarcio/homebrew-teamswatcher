@@ -98,7 +98,7 @@ struct HomeView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(Date().formatted(.dateTime.weekday(.wide).month(.wide).day()).uppercased())
                     .font(.ui(.caption).weight(.bold)).tracking(1.2).foregroundColor(Theme.accentText)
-                Text(Self.greeting).font(.custom(Theme.fontFamily, size: 30).weight(.heavy)).tracking(-0.8)
+                Text(Self.greeting).font(.custom(Theme.fontFamily, size: 30 * Theme.scale).weight(.heavy)).tracking(-0.8)
                     .foregroundColor(Theme.text)
             }
             Spacer()
@@ -154,7 +154,7 @@ struct HomeView: View {
         if let next = upcoming.first {
             heroLayout(wide: wide, label: next.start <= now ? "Happening now" : "Up next · in " + Self.until(next.start),
                        side: Array(upcoming.dropFirst().prefix(3))) {
-                Text(next.title).font(.custom(Theme.fontFamily, size: 30).weight(.heavy)).tracking(-0.8)
+                Text(next.title).font(.custom(Theme.fontFamily, size: 30 * Theme.scale).weight(.heavy)).tracking(-0.8)
                     .foregroundColor(Theme.text).lineLimit(2)
                 Text("\(Self.time.string(from: next.start)) – \(Self.time.string(from: next.end))"
                      + (next.attendees.isEmpty ? "" : " · with " + next.attendees.prefix(4).joined(separator: ", ")
@@ -174,7 +174,7 @@ struct HomeView: View {
         } else if let latest = (today.last ?? lastDay?.1.last) {
             heroLayout(wide: wide, label: calendar.isDateInToday(latest.started) ? "Latest call" : "Last call · "
                        + Self.day.string(from: latest.started), side: []) {
-                Text(latest.title).font(.custom(Theme.fontFamily, size: 30).weight(.heavy)).tracking(-0.8)
+                Text(latest.title).font(.custom(Theme.fontFamily, size: 30 * Theme.scale).weight(.heavy)).tracking(-0.8)
                     .foregroundColor(Theme.text).lineLimit(2)
                 if let gist = gists[latest.id], !gist.isEmpty {
                     Text(gist).font(.ui(.body)).foregroundColor(Theme.muted).lineLimit(3).textSelection(.enabled)
@@ -682,7 +682,7 @@ struct HomeView: View {
                 Image(systemName: symbol).font(.system(size: 13, weight: .semibold)).foregroundColor(Theme.accentText)
                     .frame(width: 26, height: 26)
                     .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.accentSoft))
-                Text(title).font(.custom(Theme.fontFamily, size: 16).weight(.heavy)).tracking(-0.2)
+                Text(title).font(.custom(Theme.fontFamily, size: 16 * Theme.scale).weight(.heavy)).tracking(-0.2)
                 Spacer(minLength: 0)
             }
             content()
