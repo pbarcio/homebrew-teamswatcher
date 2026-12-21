@@ -286,6 +286,13 @@ final class SpeakersModel: ObservableObject {
                         ? "Saved."
                         : "Saved. TeamsWatcher will recognize \(remembered.joined(separator: ", ")) in later calls."
                     self.onSaved?(folder)
+                    // Newly remembered voices may be in earlier recordings: offer them there as suggestions.
+                    if !remembered.isEmpty {
+                        OwnscribeJSON.run(path, ["voices", "rematch", "--json"]) { [weak self] data in
+                            guard data != nil else { return }
+                            self?.onSaved?(folder)
+                        }
+                    }
                 } else {
                     let detail = errText.trimmingCharacters(in: .whitespacesAndNewlines)
                     self.error = detail.isEmpty ? "ownscribe exited with status \(status)." : detail

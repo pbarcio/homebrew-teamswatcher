@@ -18,16 +18,21 @@ from pathlib import Path
 
 import numpy as np
 
-#: Cosine similarity at which a voice counts as a remembered person. Same-person scores
-#: for whole-call voiceprints sit well above this; different people well below.
+#: Cosine similarity at which a voice counts as a remembered person. Call audio (compressed,
+#: different headsets) keeps same-person scores lower than studio tests suggest; `ownscribe
+#: voices check` measures yours.
 DEFAULT_MATCH_THRESHOLD = 0.5
-#: The best match must also beat the runner-up by this much, or it's only a suggestion.
-_MATCH_MARGIN = 0.08
+#: The best match must also beat the runner-up by this much, or it's only a suggestion...
+_MATCH_MARGIN = 0.05
+#: ...unless it's this far over the threshold: then it's clear whoever comes second.
+_CLEAR_LEAD = 0.12
 #: Below the threshold but above this, the name is offered as a suggestion.
 SUGGEST_THRESHOLD = 0.38
-_MAX_PRINTS_PER_PERSON = 8
-
-
+#: People invited to the meeting need this much less: there are only a few to tell apart.
+INVITED_BONUS = 0.08
+_MAX_PRINTS_PER_PERSON = 12
+#: A voice heard for less than this isn't remembered: a few seconds make a poor print.
+MIN_SECONDS_TO_REMEMBER = 15.0
 def library_path() -> Path:
     base = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
     return Path(base) / "ownscribe" / "voices.json"
@@ -61,26 +66,57 @@ class VoiceLibrary:
             return []
         return [np.asarray(p, dtype=np.float32) for p in person.get("prints", [])]
 
-    def match(self, embedding: np.ndarray | None, threshold: float = DEFAULT_MATCH_THRESHOLD) -> Match | None:
-        """The remembered person *embedding* sounds like, if any."""
+    def score(self, embedding: np.ndarray, name: str) -> float | None:
+        """How much *embedding* sounds like *name*: the best of their prints and of their average."""
+        prints = self.prints(name)
+        if not prints:
+            return None
+        best = max(float(np.dot(embedding, p)) for p in prints)
+        if len(prints) > 1:
+            mean = np.mean(prints, axis=0)
+            norm = float(np.linalg.norm(mean))
+            if norm > 0:
+                best = max(best, float(np.dot(embedding, mean / norm)))
+        return best
+
+    def match(
+        self,
+        embedding: np.ndarray | None,
+        threshold: float = DEFAULT_MATCH_THRESHOLD,
+        invited: set[str] | None = None,
+    ) -> Match | None:
+        """The remembered person *embedding* sounds like, if any. People in *invited* (names as
+        remembered) need a little less, since a call only has a few people to tell apart."""
         if embedding is None or not self._people:
             return None
+        invited = invited or set()
         scores = []
         for name in self._people:
-            prints = self.prints(name)
-            if prints:
-                best = max(float(np.dot(embedding, p)) for p in prints)
-                scores.append((best, name))
+            score = self.score(embedding, name)
+            if score is not None:
+                bonus = INVITED_BONUS if name in invited else 0.0
+                scores.append((score + bonus, score, name))
         if not scores:
             return None
         scores.sort(reverse=True)
-        best, name = scores[0]
+        adjusted, best, name = scores[0]
         runner_up = scores[1][0] if len(scores) > 1 else -1.0
-        if best >= threshold and best - runner_up >= _MATCH_MARGIN:
+        clear = adjusted - runner_up >= _MATCH_MARGIN or adjusted >= threshold + _CLEAR_LEAD
+        if adjusted >= threshold and clear:
             return Match(name, best, confident=True)
-        if best >= SUGGEST_THRESHOLD:
+        if adjusted >= SUGGEST_THRESHOLD:
             return Match(name, best, confident=False)
         return None
+
+    def invited(self, attendees: list[str]) -> set[str]:
+        """The remembered names among a meeting's invitees ("Hale, Robin", "robin.hale@…")."""
+        found: set[str] = set()
+        keys = {_name_key(a) for a in attendees if a}
+        for name in self._people:
+            key = _name_key(name)
+            if key in keys or any(_same_person(key, k) for k in keys):
+                found.add(name)
+        return found
 
     def add(self, name: str, embedding: np.ndarray) -> None:
         """Remember *embedding* as *name* (keeping the most recent few prints per person)."""
@@ -92,6 +128,33 @@ class VoiceLibrary:
             -_MAX_PRINTS_PER_PERSON:
         ]
         person["updated"] = datetime.now().isoformat(timespec="seconds")
+
+    def report(self) -> dict:
+        """How well remembered voices are told apart: for each print, its score against the
+        person's other prints (same) and the best score against anyone else (other)."""
+        same: list[float] = []
+        other: list[float] = []
+        people: list[dict] = []
+        names = [n for n in self._people if self.prints(n)]
+        for name in names:
+            prints = self.prints(name)
+            mine: list[float] = []
+            for i, p in enumerate(prints):
+                rest = prints[:i] + prints[i + 1:]
+                if rest:
+                    mine.append(max(float(np.dot(p, q)) for q in rest))
+                others = [float(np.dot(p, q)) for n in names if n != name for q in self.prints(n)]
+                if others:
+                    other.append(max(others))
+            same += mine
+            people.append({"name": name, "prints": len(prints),
+                           "same": round(float(np.median(mine)), 3) if mine else None})
+        out: dict = {"people": people, "same": _spread(same), "other": _spread(other)}
+        if same and other:
+            low_same = float(np.percentile(same, 20))
+            high_other = float(np.percentile(other, 95))
+            out["suggested_threshold"] = round(min(0.6, max(0.3, (low_same + high_other) / 2)), 2)
+        return out
 
     def forget(self, name: str) -> bool:
         return self._people.pop(name, None) is not None
@@ -110,3 +173,33 @@ class VoiceLibrary:
             os.replace(tmp, self.path)
         finally:
             Path(tmp).unlink(missing_ok=True)
+
+
+def _name_key(value: str) -> str:
+    """"Hale, Robin" / "robin.hale@x.com" / "Robin Hale" -> "robin hale"."""
+    import re
+
+    text = value.strip().lower()
+    if "@" in text:
+        text = text.split("@")[0].replace(".", " ").replace("_", " ")
+    if "," in text:
+        last, _, first = text.partition(",")
+        text = f"{first} {last}"
+    text = re.sub(r"\(.*?\)", " ", text)
+    return " ".join(re.sub(r"[^\w\s'-]", " ", text).split())
+
+
+def _same_person(a: str, b: str) -> bool:
+    """"robin" and "robin hale": one name is the other's first and only word."""
+    if not a or not b:
+        return False
+    wa, wb = a.split(), b.split()
+    short, long = (wa, wb) if len(wa) <= len(wb) else (wb, wa)
+    return len(short) == 1 and short[0] == long[0]
+
+
+def _spread(values: list[float]) -> dict | None:
+    if not values:
+        return None
+    return {"n": len(values), "low": round(float(np.percentile(values, 10)), 3),
+            "median": round(float(np.median(values)), 3), "high": round(float(np.percentile(values, 90)), 3)}

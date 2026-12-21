@@ -125,9 +125,9 @@ class TestLibrary:
 
     def test_keeps_a_few_prints_per_person(self, tmp_path):
         library = VoiceLibrary(tmp_path / "v.json")
-        for seed in range(12):
+        for seed in range(20):
             library.add("Sarah", _unit(seed))
-        assert len(library.prints("Sarah")) == 8
+        assert len(library.prints("Sarah")) == 12
 
     def test_unreadable_file_is_empty(self, tmp_path):
         path = tmp_path / "v.json"
@@ -139,6 +139,8 @@ def _recording(folder: Path, remember: bool = False) -> Path:
     folder.mkdir(parents=True)
     result = _call()
     infos = assign_voices(result, _voices(), "Them", keep_embeddings=remember)
+    for info in infos:
+        info.seconds *= 10  # a real call's worth of speech, enough to remember a voice
     write_record(folder, infos, "Robin", "Them")
     (folder / "Transcript.md").write_text(
         "# Transcript\n\n\n**Speaker 1** [00:00]\nMorning everyone.\n\n**Robin** [00:04]\nSure.\n\n"
@@ -177,7 +179,7 @@ class TestRename:
         rename_speakers(folder, {"Speaker 1": "Sarah", "Speaker 2": "Sarah"})
         record = read_record(folder)
         assert [s["label"] for s in record["speakers"]] == ["Sarah"]
-        assert record["speakers"][0]["seconds"] == 12.5
+        assert record["speakers"][0]["seconds"] == 125
         assert 'speakers: ["Sarah", "Robin"]' in (folder / "Notes.md").read_text()
 
     def test_remember_saves_voices(self, tmp_path):
@@ -337,3 +339,81 @@ def test_naming_an_ignored_voice_clears_it(tmp_path):
     rename_speakers(tmp_path, {"Speaker 2": "Wendy"}, remember=False)
     s = read_record(tmp_path)["speakers"][0]
     assert s["label"] == "Wendy" and s["named"] and "ignored" not in s
+
+
+
+def _at(similarity: float, target: np.ndarray, seed: int) -> np.ndarray:
+    other = _unit(seed)
+    other = other - np.dot(other, target) * target
+    other /= np.linalg.norm(other)
+    return (similarity * target + np.sqrt(1 - similarity**2) * other).astype(np.float32)
+
+
+def test_invited_people_need_less(tmp_path):
+    voice = _unit(2)
+    library = VoiceLibrary(tmp_path / "v.json")
+    library.add("Mike Ross", _at(0.45, voice, 50))
+    assert not library.match(voice).confident  # 0.45 < 0.5: only a suggestion
+    invited = library.invited(["Ross, Mike", "dana@example.com"])
+    assert invited == {"Mike Ross"}
+    assert library.match(voice, invited=invited).confident
+
+
+def test_invitee_names_in_other_forms(tmp_path):
+    library = VoiceLibrary(tmp_path / "v.json")
+    for name in ("Robin Hale", "Dana", "Wendy Walters"):
+        library.add(name, _unit(len(name)))
+    assert library.invited(["robin.hale@acme.test", "Dana Lee", "Walters, Wendy (Tela)"]) == {
+        "Robin Hale", "Dana", "Wendy Walters"}
+
+
+def test_clear_lead_wins_over_a_close_second(tmp_path):
+    voice = _unit(3)
+    library = VoiceLibrary(tmp_path / "v.json")
+    library.add("Sarah", _at(0.66, voice, 60))
+    library.add("Sam", _at(0.63, voice, 61))
+    assert library.match(voice).name == "Sarah" and library.match(voice).confident
+
+
+def test_report_suggests_a_threshold(tmp_path):
+    library = VoiceLibrary(tmp_path / "v.json")
+    for person in range(3):
+        base = _unit(100 + person)
+        for k in range(3):
+            library.add(f"P{person}", _near(base, 200 + 10 * person + k, 0.5))
+    report = library.report()
+    assert report["same"]["median"] > report["other"]["median"]
+    assert 0.3 <= report["suggested_threshold"] <= 0.6
+
+
+def test_short_voices_are_not_remembered(tmp_path):
+    from ownscribe.speakers.rename import rename_speakers
+
+    record = {"version": 1, "me": "Me", "them": "Them", "speakers": [
+        {"label": "Speaker 1", "seconds": 6, "samples": [], "named": False, "embedding": _unit(1).tolist()},
+        {"label": "Speaker 2", "seconds": 60, "samples": [], "named": False, "embedding": _unit(2).tolist()},
+    ]}
+    (tmp_path / "speakers.json").write_text(json.dumps(record))
+    library = VoiceLibrary(tmp_path / "v.json")
+    rename_speakers(tmp_path, {"Speaker 1": "Ann", "Speaker 2": "Bob"}, remember=True, library=library)
+    assert library.names == ["Bob"]
+
+
+def test_rematch_suggests_in_earlier_recordings(tmp_path):
+    from ownscribe.speakers.assign import rematch_folders
+
+    voice = _unit(7)
+    folder = tmp_path / "m1"
+    folder.mkdir()
+    (folder / "speakers.json").write_text(json.dumps({"version": 1, "me": "Me", "them": "Them", "speakers": [
+        {"label": "Speaker 1", "seconds": 40, "samples": [], "named": False, "embedding": voice.tolist()},
+        {"label": "Speaker 2", "seconds": 40, "samples": [], "named": False, "ignored": True,
+         "embedding": voice.tolist()},
+    ]}))
+    library = VoiceLibrary(tmp_path / "v.json")
+    library.add("Wendy", _at(0.6, voice, 70))
+    found = rematch_folders([folder], library)
+    assert [(f["speaker"], f["name"]) for f in found] == [("Speaker 1", "Wendy")]
+    s1 = read_record(folder)["speakers"][0]
+    assert s1["suggestion"] == "Wendy" and s1["suggestion_source"] == "voice" and not s1["named"]
+    assert rematch_folders([folder], library) == []  # already suggested

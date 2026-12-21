@@ -1384,6 +1384,64 @@ def voices_list(as_json: bool) -> None:
         click.echo("No voices are remembered.")
 
 
+@voices.command("check")
+@click.option("--json", "as_json", is_flag=True)
+@click.pass_context
+def voices_check(ctx: click.Context, as_json: bool) -> None:
+    """How well remembered voices are told apart, and the match threshold that suits them.
+
+    Compares each remembered print with the same person's others and with everyone else's.
+    """
+    import json
+
+    from ownscribe.speakers.library import VoiceLibrary
+
+    report = VoiceLibrary().report()
+    report["threshold"] = ctx.obj["config"].speakers.match_threshold
+    if as_json:
+        click.echo(json.dumps(report))
+        return
+    if not report["people"]:
+        click.echo("No voices are remembered yet. Name people in Name Speakers with Remember voices on.")
+        return
+    for person in report["people"]:
+        same = f"same-person score {person['same']}" if person["same"] is not None else "one print only"
+        click.echo(f"{person['name']}: {person['prints']} print(s), {same}")
+    for key, label in (("same", "Same person"), ("other", "Closest other person")):
+        spread = report.get(key)
+        if spread:
+            click.echo(f"{label}: median {spread['median']} (10% below {spread['low']}, 10% above {spread['high']})")
+    click.echo(f"Match threshold now: {report['threshold']}")
+    if "suggested_threshold" in report:
+        click.echo(f"Suggested: {report['suggested_threshold']}  "
+                   f"(set it with: ownscribe settings set --json '{{\"speakers.match_threshold\": "
+                   f"{report['suggested_threshold']}}}')")
+
+
+@voices.command("rematch")
+@click.option("--json", "as_json", is_flag=True)
+@click.pass_context
+def voices_rematch(ctx: click.Context, as_json: bool) -> None:
+    """Suggest remembered names for unnamed voices in earlier recordings (only suggestions)."""
+    import json
+
+    from ownscribe.correct import meeting_folders
+    from ownscribe.speakers.assign import rematch_folders
+    from ownscribe.speakers.library import VoiceLibrary
+
+    config = ctx.obj["config"]
+    library = VoiceLibrary()
+    found = rematch_folders(meeting_folders(config.output.resolved_dir), library,
+                            threshold=config.speakers.match_threshold) if library.names else []
+    if as_json:
+        click.echo(json.dumps({"suggested": found}, ensure_ascii=False))
+    elif found:
+        for row in found:
+            click.echo(f"{row['speaker']} in {Path(row['folder']).name}: sounds like {row['name']} ({row['score']})")
+    else:
+        click.echo("No new suggestions.")
+
+
 @voices.command("forget")
 @click.argument("names", nargs=-1)
 @click.option("--all", "forget_all", is_flag=True, help="Forget every remembered voice.")

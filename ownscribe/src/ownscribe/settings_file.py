@@ -23,6 +23,7 @@ EDITABLE: dict[str, type] = {
     "speakers.split_them": bool,
     "speakers.remember_voices": bool,
     "speakers.auto_name": bool,
+    "speakers.match_threshold": float,
     "transcription.language": str,
     "transcription.languages": list,
     "transcription.translate_to": str,

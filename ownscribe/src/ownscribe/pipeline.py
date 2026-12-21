@@ -288,7 +288,7 @@ def _clean_title(title: str) -> str:
     return title if 0 < len(title) <= 80 else ""
 
 
-def _split_voices(config: Config, result, audio_path: Path) -> list:
+def _split_voices(config: Config, result, audio_path: Path, out_dir: Path | None = None) -> list:
     """Tell the other people on the call apart by voice; relabels *result* in place.
 
     Returns the SpeakerInfo list for speakers.json (empty when there's nothing to split,
@@ -317,6 +317,13 @@ def _split_voices(config: Config, result, audio_path: Path) -> list:
         models = ensure_models()
         voices = find_voices(them_track, models, config.speakers.cluster_threshold)
         remember = config.speakers.remember_voices
+        attendees: list[str] = []
+        if out_dir is not None:
+            from ownscribe.meeting_info import read_info
+
+            with contextlib.suppress(OSError):
+                found = read_info(out_dir).get("attendees")
+                attendees = [a for a in found if isinstance(a, str)] if isinstance(found, list) else []
         return assign_voices(
             result,
             voices,
@@ -324,6 +331,7 @@ def _split_voices(config: Config, result, audio_path: Path) -> list:
             library=VoiceLibrary() if remember else None,
             keep_embeddings=remember,
             match_threshold=config.speakers.match_threshold,
+            attendees=attendees,
         )
     except Exception:
         logging.getLogger(__name__).warning("Could not tell the speakers apart", exc_info=True)
@@ -1218,7 +1226,7 @@ def _do_transcribe_and_summarize(
             _trash_recording(out_dir, audio_path.parent)
             return
         no_speech = not any(seg.text.strip() for seg in result.segments)
-        speakers = [] if no_speech else _split_voices(config, result, audio_path)
+        speakers = [] if no_speech else _split_voices(config, result, audio_path, out_dir)
         if not no_speech:
             _translate_segments(config, result)
         names_suggested = False

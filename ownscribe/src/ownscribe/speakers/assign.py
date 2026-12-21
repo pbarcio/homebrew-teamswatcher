@@ -67,6 +67,7 @@ def assign_voices(
     library: VoiceLibrary | None = None,
     keep_embeddings: bool = False,
     match_threshold: float | None = None,
+    attendees: list[str] | None = None,
 ) -> list[SpeakerInfo]:
     """Relabel the "them" lines of *result* by voice; return who's who.
 
@@ -90,7 +91,8 @@ def assign_voices(
     matches = {}
     if library is not None:
         kwargs = {"threshold": match_threshold} if match_threshold is not None else {}
-        matches = {v.index: library.match(v.embedding, **kwargs) for v in used}
+        invited = library.invited(attendees or [])
+        matches = {v.index: library.match(v.embedding, invited=invited, **kwargs) for v in used}
 
     unknown = [v for v in used if not (matches.get(v.index) and matches[v.index].confident)]
     numbered = {v.index: f"Speaker {n}" for n, v in enumerate(unknown, start=1)}
@@ -185,3 +187,43 @@ def set_ignored(folder: Path, labels: list[str], ignored: bool = True) -> list[s
     if changed:
         (folder / RECORD_FILE).write_text(json.dumps(record, indent=2, ensure_ascii=False) + "\n")
     return changed
+
+
+def rematch_folders(folders: list[Path], library, threshold: float | None = None) -> list[dict]:
+    """Suggests remembered names for unnamed voices in earlier recordings (those whose
+    voiceprint was kept). Only suggestions: nothing is renamed. Returns what was suggested."""
+    import numpy as np
+
+    from ownscribe.meeting_info import read_info
+
+    found: list[dict] = []
+    for folder in folders:
+        record = read_record(folder)
+        if record is None:
+            continue
+        candidates = [s for s in record["speakers"]
+                      if not s.get("named") and not s.get("ignored") and s.get("embedding")
+                      and s.get("suggestion_source") != "conversation"]
+        if not candidates:
+            continue
+        try:
+            attendees = read_info(folder).get("attendees") or []
+        except OSError:
+            attendees = []
+        invited = library.invited([a for a in attendees if isinstance(a, str)])
+        taken = {s.get("label") for s in record["speakers"] if s.get("named")}
+        changed = False
+        for s in candidates:
+            kwargs = {"threshold": threshold} if threshold is not None else {}
+            match = library.match(np.asarray(s["embedding"], dtype=np.float32), invited=invited, **kwargs)
+            if match is None or match.name in taken or s.get("suggestion") == match.name:
+                continue
+            s["suggestion"] = match.name
+            s["suggestion_source"] = "voice"
+            s["score"] = round(match.score, 3)
+            changed = True
+            found.append({"folder": str(folder), "speaker": s.get("label"), "name": match.name,
+                          "score": round(match.score, 3)})
+        if changed:
+            (folder / RECORD_FILE).write_text(json.dumps(record, indent=2, ensure_ascii=False) + "\n")
+    return found

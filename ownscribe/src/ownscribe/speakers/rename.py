@@ -15,7 +15,7 @@ from pathlib import Path
 
 from ownscribe.output.naming import find_notes, find_summary, find_transcript
 from ownscribe.speakers.assign import RECORD_FILE, read_record
-from ownscribe.speakers.library import VoiceLibrary
+from ownscribe.speakers.library import MIN_SECONDS_TO_REMEMBER, VoiceLibrary
 
 logger = logging.getLogger(__name__)
 
@@ -159,6 +159,9 @@ def rename_speakers(
             library = library or VoiceLibrary()
             for speaker in merged:
                 if not speaker.get("named") or speaker.get("label") == record.get("them"):
+                    continue
+                # A few seconds make a poor print, and would blur the person's others.
+                if float(speaker.get("seconds") or 0) < MIN_SECONDS_TO_REMEMBER:
                     continue
                 prints = [speaker.get("embedding"), *speaker.get("extra_embeddings", [])]
                 for vector in (p for p in prints if p):
