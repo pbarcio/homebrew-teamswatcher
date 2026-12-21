@@ -326,10 +326,14 @@ struct PeopleView: View {
     @State private var query = ""
     @State private var merging: (String, String)?
     @State private var renaming = false
+    @ObservedObject private var details = PeopleStore.shared
 
     var body: some View {
         let everyone = insights.peopleOf(model.visibleEntries)
-        let people = everyone.filter { matches(query, $0.name) }
+        let people = everyone.filter { person in
+            let info = details.info(person.name)
+            return matches(query, person.name, info.company, info.project)
+        }
         VStack(alignment: .leading, spacing: 0) {
             PageHeader(title: "People", subtitle: "Who you meet, and what's open with them.") { EmptyView() }
             Divider()
@@ -340,12 +344,18 @@ struct PeopleView: View {
             } else {
                 HStack(spacing: 0) {
                     VStack(spacing: 0) {
-                        TextField("Filter people", text: $query)
+                        TextField("Filter by name, company or project", text: $query)
                             .textFieldStyle(.roundedBorder)
                             .padding(8)
                         List(people, selection: $selected) { person in
                             HStack {
-                                Text(person.name).lineLimit(1)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(person.name).lineLimit(1)
+                                    let line = details.info(person.name).line
+                                    if !line.isEmpty {
+                                        Text(line).font(.caption).foregroundColor(.secondary).lineLimit(1)
+                                    }
+                                }
                                 Spacer()
                                 Text("\(person.meetings.count)").foregroundColor(.secondary).monospacedDigit()
                             }
@@ -383,6 +393,7 @@ struct PeopleView: View {
             }
         }
         .modifier(RefreshesIndex(model: model))
+        .onAppear { details.root = model.rootPath }
         .sheet(isPresented: Binding(get: { merging != nil }, set: { if !$0 { merging = nil } })) {
             let counts = Dictionary(everyone.map { ($0.name, $0.meetings.count) }, uniquingKeysWith: +)
             MergePeopleSheet(source: merging?.0 ?? "", target: merging?.1 ?? "", people: counts, renaming: renaming,
@@ -477,12 +488,141 @@ struct MergePeopleSheet: View {
     }
 }
 
+/// Company and project for each person, set by you: `<notes folder>/.people/people.json`.
+struct PersonInfo: Equatable {
+    var company = ""
+    var project = ""
+    /// "Northwind · Cutover" for the People list.
+    var line: String { [company, project].filter { !$0.isEmpty }.joined(separator: " · ") }
+}
+
+final class PeopleStore: ObservableObject {
+    static let shared = PeopleStore()
+    @Published private(set) var people: [String: PersonInfo] = [:]
+    private var raw: [String: Any] = [:]
+    var root = "" {
+        didSet { if root != oldValue { reload() } }
+    }
+
+    private var url: URL { URL(fileURLWithPath: root).appendingPathComponent(".people/people.json") }
+
+    func reload() {
+        guard !root.isEmpty else { return }
+        let object = (try? Data(contentsOf: url)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        raw = object?["people"] as? [String: Any] ?? [:]
+        var found: [String: PersonInfo] = [:]
+        for (name, value) in raw {
+            let d = value as? [String: Any] ?? [:]
+            found[name.lowercased()] = PersonInfo(company: d["company"] as? String ?? "", project: d["project"] as? String ?? "")
+        }
+        people = found
+    }
+
+    func info(_ name: String) -> PersonInfo { people[name.lowercased()] ?? PersonInfo() }
+
+    /// Companies already used, with how many people are at each, for suggestions.
+    var companies: [String: Int] {
+        Dictionary(people.values.map(\.company).filter { !$0.isEmpty }.map { ($0, 1) }, uniquingKeysWith: +)
+    }
+
+    func set(_ name: String, _ info: PersonInfo) {
+        guard !root.isEmpty else { return }
+        reload()
+        let key = raw.keys.first { $0.lowercased() == name.lowercased() } ?? name
+        var entry = raw[key] as? [String: Any] ?? [:]  // keeps keys this version doesn't know
+        entry["company"] = info.company.trimmingCharacters(in: .whitespaces)
+        entry["project"] = info.project
+        raw[key] = entry
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if let data = try? JSONSerialization.data(withJSONObject: ["people": raw], options: [.prettyPrinted, .sortedKeys]) {
+            try? data.write(to: url)
+        }
+        reload()
+    }
+}
+
+/// "Company" and "Project" on a person's page: set by you, saved as you go.
+struct PersonInfoEditor: View {
+    let name: String
+    let projects: [String]
+    /// The project most of their meetings are in, offered when none is set.
+    let suggestedProject: String?
+    @ObservedObject private var store = PeopleStore.shared
+    @State private var company = ""
+    @State private var loaded = false
+
+    var body: some View {
+        let info = store.info(name)
+        Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 10, verticalSpacing: 6) {
+            GridRow {
+                Text("Company").foregroundColor(.secondary)
+                NameField(text: $company, prompt: "Add a company", names: store.companies)
+                    .frame(maxWidth: 280)
+                    .onSubmit(saveCompany)
+            }
+            GridRow {
+                Text("Project").foregroundColor(.secondary)
+                HStack(spacing: 8) {
+                    Picker("Project", selection: Binding(get: { info.project }, set: { value in
+                        var changed = store.info(name)
+                        changed.project = value
+                        store.set(name, changed)
+                    })) {
+                        Text("None").tag("")
+                        ForEach(projects + (projects.contains(info.project) || info.project.isEmpty ? [] : [info.project]),
+                                id: \.self) { Text($0).tag($0) }
+                    }
+                    .labelsHidden()
+                    .frame(maxWidth: 280)
+                    if info.project.isEmpty, let suggestedProject, !suggestedProject.isEmpty {
+                        Button("Use \(suggestedProject)") {
+                            var changed = store.info(name)
+                            changed.project = suggestedProject
+                            store.set(name, changed)
+                        }
+                        .buttonStyle(.link)
+                        .help("Most of their meetings are in this project")
+                    }
+                }
+            }
+        }
+        .font(.callout)
+        .onAppear {
+            if !loaded {
+                company = info.company
+                loaded = true
+            }
+        }
+        .onChange(of: company) { _, value in
+            // Saved when they pick a suggestion or stop typing; Return saves at once.
+            if store.companies[value] != nil || value.isEmpty { saveCompany() }
+        }
+        .onDisappear(perform: saveCompany)
+    }
+
+    private func saveCompany() {
+        var changed = store.info(name)
+        let value = company.trimmingCharacters(in: .whitespaces)
+        guard changed.company != value else { return }
+        changed.company = value
+        store.set(name, changed)
+    }
+}
+
 private struct PersonDetail: View {
     let model: LibraryModel
     let person: InsightsModel.Person
     var sameAs: [String] = []
     var merge: (String) -> Void = { _ in }
     var rename: () -> Void = {}
+    @ObservedObject private var details = PeopleStore.shared
+
+    /// The project most of their meetings are in.
+    private var mostCommonProject: String? {
+        let counts = Dictionary(person.meetings.compactMap { $0.project }.filter { !$0.isEmpty }.map { ($0, 1) },
+                                uniquingKeysWith: +)
+        return counts.max { $0.value < $1.value }?.key
+    }
 
     var body: some View {
         let key = person.name.lowercased()
@@ -501,6 +641,10 @@ private struct PersonDetail: View {
                     let count = person.meetings.count
                     Text("\(count) meeting\(count == 1 ? "" : "s") · last on \(shortDay.string(from: person.last))")
                         .foregroundColor(.secondary)
+                    PersonInfoEditor(name: person.name, projects: model.knownProjects,
+                                     suggestedProject: mostCommonProject)
+                        .id(person.name)
+                        .padding(.top, 4)
                     ForEach(sameAs, id: \.self) { other in
                         HStack(spacing: 6) {
                             Image(systemName: "person.2").foregroundColor(.secondary)

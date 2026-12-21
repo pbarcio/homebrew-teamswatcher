@@ -516,7 +516,9 @@ final class LibraryModel: ObservableObject {
         insightsWatcher = insights.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
     }
 
-    var rootPath = ""
+    var rootPath = "" {
+        didSet { PeopleStore.shared.root = rootPath }
+    }
     var ownscribePath = ""
     var openNotes: ((String) -> Void)?
     /// Opens the Settings window (on Notes, for Review Older Meetings).

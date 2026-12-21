@@ -35,6 +35,27 @@ def _rename_owners(folder: Path, old: str, new: str) -> int:
     return count
 
 
+def _move_details(output_dir: Path, old: str, new: str) -> None:
+    """Company and project set in TeamsWatcher (.people/people.json) go to the new name;
+    what the new name already has wins."""
+    path = output_dir / ".people" / "people.json"
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return
+    people = data.get("people") if isinstance(data, dict) else None
+    if not isinstance(people, dict):
+        return
+    source = next((k for k in people if k.lower() == old.lower()), None)
+    if source is None:
+        return
+    moved = people.pop(source) or {}
+    target = next((k for k in people if k.lower() == new.lower()), new)
+    kept = people.get(target) or {}
+    people[target] = {**moved, **{k: v for k, v in kept.items() if v}}
+    path.write_text(json.dumps({"people": people}, indent=2, ensure_ascii=False, sort_keys=True))
+
+
 def merge_people(output_dir: Path, old: str, new: str, *, me: str = "Me", them: str = "Them",
                  extra_notes_for=None, library=None, index_cache: Path | None = None) -> MergeResult:
     """Renames *old* to *new* everywhere. *extra_notes_for(folder)* gives a notes copy to update."""
@@ -64,6 +85,8 @@ def merge_people(output_dir: Path, old: str, new: str, *, me: str = "Me", them: 
         result.meetings.append(entry.folder)
     for folder in [typed_folder(output_dir), *(f for f, _ in all_emails(output_dir))]:
         result.items += _rename_owners(folder, old, new)
+
+    _move_details(Path(output_dir), old, new)
 
     try:
         import numpy as np

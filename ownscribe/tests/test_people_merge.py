@@ -47,6 +47,9 @@ def test_merge_everywhere(tmp_path):
     add(notes, "Send the spec", owner="arthur")
     library = FakeLibrary()
     before = (other / "Transcript.md").read_text()
+    (notes / ".people").mkdir()
+    (notes / ".people" / "people.json").write_text(json.dumps({"people": {
+        "Arthur": {"company": "Tela", "project": "NRC"}, "Arthur Nettleton": {"company": "", "project": "ACWM"}}}))
 
     result = merge_people(notes, "Arthur", "Arthur Nettleton", me="Robin", library=library,
                           index_cache=tmp_path / "cache.json")
@@ -60,6 +63,8 @@ def test_merge_everywhere(tmp_path):
     assert result.voice_moved and "Arthur" not in library.people and library.saved
     assert "Arthur Nettleton" in library.people
     assert (two / "Transcript.md").exists()
+    people = json.loads((notes / ".people" / "people.json").read_text())["people"]
+    assert people == {"Arthur Nettleton": {"company": "Tela", "project": "ACWM"}}
 
 
 def test_same_name_refused(tmp_path):
