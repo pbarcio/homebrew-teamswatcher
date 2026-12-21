@@ -19,12 +19,9 @@ from ownscribe.meeting_qa import (
     discover_meetings,
     format_excerpts,
     order_for_prompt,
-    rank_passages,
+    search_docs,
     select_passages,
     source_entry,
-)
-from ownscribe.meeting_qa import (
-    build_passages as _build_passages,
 )
 
 MODES = ("reply", "rewrite", "shorten", "fix", "polish")
@@ -95,8 +92,7 @@ def reply_passages(config: Config, text: str, token_budget: int, days: int = 180
     meetings = discover_meetings(config.output.resolved_dir)
     since = (today or date.today()) - timedelta(days=days)
     meetings = [m for m in meetings if m.started.date() >= since]
-    passages = [p for doc in meetings for p in _build_passages(doc)]
-    chosen = select_passages(rank_passages(text, passages), token_budget, max_passages=10, max_per_meeting=3)
+    chosen = select_passages(search_docs(text, meetings), token_budget, max_passages=10, max_per_meeting=3)
     # Weak matches (a word or two in common) mislead more than they help.
     if chosen:
         best = chosen[0].score

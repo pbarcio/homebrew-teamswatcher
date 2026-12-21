@@ -15,6 +15,7 @@ from collections import Counter
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from ownscribe import passage_cache
 from ownscribe.meeting_qa import MeetingDoc, Passage, build_passages, discover_meetings, tokenize
 
 # Words common in talk that say nothing about the topic.
@@ -54,20 +55,22 @@ def recall(
     docs = meetings if meetings is not None else discover_meetings(Path(output_dir))
     cutoff = now - timedelta(days=days)
     docs = [d for d in docs if d.started >= cutoff and (exclude is None or d.folder.resolve() != exclude.resolve())]
-    passages: list[Passage] = []
-    for doc in docs[:400]:
-        try:
-            passages.extend(build_passages(doc))
-        except OSError:
-            continue
+    found = passage_cache.candidates(docs[:400], words, build_passages, tokenize)
+    if found is not None:
+        passages, n, _ = found
+    else:  # no cache: read the files
+        passages = []
+        for doc in docs[:400]:
+            try:
+                passages.extend(build_passages(doc))
+            except OSError:
+                continue
+        for p in passages:
+            p.tokens = tokenize(p.text) + tokenize(p.meeting.title) * 2
+        n = len(passages)
     if not passages:
         return []
-    for p in passages:
-        p.tokens = tokenize(p.text) + tokenize(p.meeting.title) * 2
-    n = len(passages)
-    df: Counter = Counter()
-    for p in passages:
-        df.update(set(p.tokens))
+    df = passage_cache.document_counts(passages)
     # The query: live words that are rare in your meetings, weighted by how much they come up now.
     weights = {
         w: math.log(1 + (n - df[w] + 0.5) / (df[w] + 0.5)) * (1 + math.log(count))

@@ -15,7 +15,9 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-CACHE_VERSION = 3
+from ownscribe.summarization.tidy import is_attendance
+
+CACHE_VERSION = 4
 _GENERIC_SPEAKER = re.compile(r"^(speaker \d+|unknown|them|me|you|speaker)$", re.IGNORECASE)
 _DECISION_HEADINGS = ("decisions", "key decisions", "decisions made", "what we committed to")
 _QUESTION_HEADINGS = ("open questions", "questions", "unresolved questions")
@@ -71,18 +73,25 @@ def summary_section(summary: str, headings: tuple[str, ...]) -> list[str]:
     return items
 
 
-def _anchor(text: str, segments) -> float | None:
+def _spoken_words(segments) -> list[tuple[float, set[str]]]:
+    """Each line's start and words, worked out once for all of a summary's bullets."""
+    from ownscribe.meeting_qa import tokenize
+
+    return [(seg.start, set(tokenize(seg.reading_text or seg.text))) for seg in segments]
+
+
+def _anchor(text: str, spoken: list[tuple[float, set[str]]]) -> float | None:
     """When *text* (a summary bullet) was said: the transcript line sharing the most words."""
     from ownscribe.meeting_qa import tokenize
 
     words = set(tokenize(text))
-    if len(words) < 2 or not segments:
+    if len(words) < 2 or not spoken:
         return None
     best, best_score = None, 1
-    for seg in segments:
-        score = len(words & set(tokenize(seg.reading_text or seg.text)))
+    for start, said in spoken:
+        score = len(words & said)
         if score > best_score:
-            best, best_score = seg.start, score
+            best, best_score = start, score
     return best
 
 
@@ -119,8 +128,11 @@ def read_meeting(folder: Path, title: str, started: datetime, me: str, them: str
         entry.duration = segments[-1].start
     summary_path = find_summary(folder, ("md",))
     summary = summary_path.read_text(errors="replace") if summary_path else ""
-    entry.decisions = [Item(t, _anchor(t, segments)) for t in summary_section(summary, _DECISION_HEADINGS)]
-    entry.questions = [Item(t, _anchor(t, segments)) for t in summary_section(summary, _QUESTION_HEADINGS)]
+    decisions = [t for t in summary_section(summary, _DECISION_HEADINGS) if not is_attendance(t)]
+    questions = summary_section(summary, _QUESTION_HEADINGS)
+    spoken = _spoken_words(segments) if decisions or questions else []
+    entry.decisions = [Item(t, _anchor(t, spoken)) for t in decisions]
+    entry.questions = [Item(t, _anchor(t, spoken)) for t in questions]
     entry.chapters = [asdict(c) for c in read_chapters(folder)]
     entry.actions = [
         {"id": a.id, "text": a.text, "owner": a.owner, "due": a.due, "due_date": a.due_date, "at": a.at,

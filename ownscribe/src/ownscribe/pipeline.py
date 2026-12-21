@@ -440,7 +440,10 @@ def _extract_actions(
         items = []
         if config.export.action_items:
             try:
-                items = extract_actions(summarizer, result, config.speakers.me_label, meeting_date)
+                from ownscribe.corrections import load as load_corrections
+
+                items = extract_actions(summarizer, result, config.speakers.me_label, meeting_date,
+                                        learned=load_corrections(config.output.resolved_dir))
                 write_actions(out_dir, items)
             except Exception:
                 logging.getLogger(__name__).warning("Could not list action items", exc_info=True)

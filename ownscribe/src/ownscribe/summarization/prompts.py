@@ -16,7 +16,11 @@ def clean_response(text: str) -> str:
     return text
 
 MEETING_SUMMARY_SYSTEM = (
-    "You are a meeting notes assistant. You produce clear, structured summaries of meeting transcripts."
+    "You are a meeting notes assistant. You produce clear, structured summaries of meeting transcripts. "
+    "A decision is a choice the people on the call made that changes what happens next; who was invited or "
+    "attended, small talk and scheduling the next call are not decisions. An open question is one still "
+    "unanswered when the call ended. Write \"None.\" only when a section has nothing else in it. Call people "
+    "by name; for a label like \"Speaker 2\", say what was said without the label."
 )
 
 MEETING_SUMMARY_PROMPT = """Summarize the following meeting transcript into structured meeting notes.
@@ -194,6 +198,7 @@ Do not add, rename, drop, or reorder sections.
 - If the partial notes use no headings, return the merged notes in that same shape.
 - Consecutive parts overlap, so fold duplicates and near-duplicates into a single entry.
 - Keep every distinct fact, decision, task, and owner. Do not invent anything the partial notes do not state.
+- Drop a "None." when any part has a real entry for that section, and drop a question a later part answers.
 - Write the result as the final notes for the whole transcript, never as commentary about the parts.
 
 {partials}
@@ -430,7 +435,8 @@ Rules:
 - One chapter per topic, usually 3 to 10 for an hour. A short call can have just 1 or 2.
 - "start": the [m:ss] time of the line where the topic begins, copied from the transcript.
 - "title": 2 to 6 words naming the topic, like "Q3 budget" or "Launch date slip". No numbering.
-- "gist": one short sentence on what was said or decided.
+- "gist": one short sentence on what was said or decided. Use people's names, never labels like "Speaker 2": \
+say what was said without them.
 - The first chapter starts at the first line.
 
 Transcript:

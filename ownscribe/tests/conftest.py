@@ -46,6 +46,13 @@ def _no_local_model_actions(request, monkeypatch):
         monkeypatch.setattr("ownscribe.pipeline._extract_actions", lambda *args, **kwargs: 0)
 
 
+@pytest.fixture(autouse=True)
+def _own_passage_cache(tmp_path_factory, monkeypatch):
+    """Keep the search cache out of the real ~/.cache."""
+    path = tmp_path_factory.mktemp("cache") / "passages.db"
+    monkeypatch.setattr("ownscribe.passage_cache.cache_path", lambda: path)
+
+
 @pytest.fixture
 def sample_transcript() -> TranscriptResult:
     """A basic transcript with two segments, no speakers."""

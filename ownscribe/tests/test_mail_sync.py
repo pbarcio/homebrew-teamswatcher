@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import os
 import time
+from email.utils import formatdate
 
 from ownscribe.emails import all_emails
-from ownscribe.mail_sync import read_emlx, sync
+from ownscribe.mail_sync import file_unsorted, read_emlx, read_unsorted, skip_unsorted, sync
 
 
 def _eml(mid, subject, sender, to, body="Can you send the plan?", extra=""):
@@ -80,3 +81,56 @@ def test_dry_run_files_nothing(tmp_path):
                   dry_run=True, days=30)
     assert result["filed"][0]["status"] == "would file"
     assert all_emails(tmp_path / "notes") == []
+
+def _now_eml(mid, subject, sender, to, body="Can you send the plan?", extra=""):
+    return _eml(mid, subject, sender, to, body, extra).replace(
+        b"Mon, 21 Dec 2026 10:00:00 +0000", formatdate().encode())
+
+
+def test_unsorted_emails_wait_in_the_inbox_and_teach_the_next(tmp_path):
+    mail, out, state = tmp_path / "Mail", tmp_path / "notes", tmp_path / "state.json"
+    to = "me@acme.test"
+    _put(mail, "Sent Items", 1, _now_eml("0@t", "Hi", "Me <me@acme.test>", "someone@else.com"))
+    for i, (subject, sender, whom) in enumerate([
+        ("Firewall rules", "Anton <anton@tela.example>", to), ("RE: Firewall rules", "Ali <ali@tela.example>", to),
+        ("Rack layout", "Anton <anton@tela.example>", to), ("Copied in", "Bob <bob@other.com>", "x@y.com"),
+        ("Offers", "Shop <sales@shop.com>", to), ("Cable plan", "Anton <anton@tela.example>", to)], 1):
+        extra = "References: <1@t>\n" if subject.startswith("RE") else ""
+        _put(mail, "Inbox", i + 1, _now_eml(f"{i}@t", subject, sender, whom, extra=extra))
+    result = sync(out, root=mail, state_path=state, rules=[])
+    rows = read_unsorted(out)["emails"]
+    subjects = {r["subject"] for r in rows}
+    # One per thread; not what you sent or were only copied on.
+    assert {"Rack layout", "Offers", "Cable plan"} < subjects and len(rows) == 4 and "Copied in" not in subjects
+    assert result["waiting"] == 4 and result["filed"] == []
+
+    offers = next(r["id"] for r in rows if r["subject"] == "Offers")
+    assert skip_unsorted(out, [offers], sender=True) == 1
+    ids = [r["id"] for r in read_unsorted(out)["emails"] if r["subject"] != "Cable plan"]
+    assert [r["status"] for r in file_unsorted(out, ids, "Tela")] == ["added", "added"]
+    # The one left goes the same way by itself.
+    result = sync(out, root=mail, state_path=state, rules=[])
+    assert [(r["subject"], r["project"], r["reason"]) for r in result["filed"]
+            if r["subject"] == "Cable plan"] == [("Cable plan", "Tela", "domain")]
+    assert "Offers" not in {r["subject"] for r in read_unsorted(out)["emails"]}
+
+
+def test_mail_arriving_during_a_sync_is_not_skipped(tmp_path, monkeypatch):
+    mail, out, state = tmp_path / "Mail", tmp_path / "notes", tmp_path / "state.json"
+    rules = [("Tela", ["tela"])]
+    first = _put(mail, "Inbox", 1, _eml("1@t", "Tela plan", "S <s@tela.example>", "me@acme.test"))
+    start = time.time()
+    os.utime(first, (start - 500, start - 500))
+    clock = [start]
+    monkeypatch.setattr("ownscribe.mail_sync.time.time", lambda: clock[0])
+
+    def slow(*args, **kwargs):  # finding commitments takes five minutes; one more arrives meanwhile
+        clock[0] = start + 300
+        late = _put(mail, "Inbox", 2, _eml("2@t", "Tela labels", "S <s@tela.example>", "me@acme.test"))
+        os.utime(late, (start + 100, start + 100))
+        return {"status": "added", "folder": str(tmp_path), "items": 0}
+
+    with monkeypatch.context() as m:
+        m.setattr("ownscribe.mail_sync._import", slow)
+        sync(out, root=mail, state_path=state, rules=rules)
+    assert "Tela labels" in {r["subject"] for r in sync(out, root=mail, state_path=state, rules=rules)["filed"]}

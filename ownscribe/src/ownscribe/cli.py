@@ -160,7 +160,7 @@ def ask(
     ctx: click.Context, question: str, since: str | None, until: str | None, limit: int | None,
     as_json: bool, classic: bool, folder: str | None, project: str | None, transcript_file: str | None, task: str,
 ) -> None:
-    """Ask a question across your meetings, answered by the local model with sources.
+    """Ask a question across your calls, emails and commitments, answered by the local model with sources.
 
     Questions can name a time: "yesterday", "last week", "on Monday", "past 10 days".
     """
@@ -189,7 +189,8 @@ def ask(
         from ownscribe.projects import project_folders
 
         folders = project_folders(_index(config), project)
-    ctx.exit(run_ask(config, question, since=since, until=until, as_json=as_json, folder=folder, folders=folders))
+    ctx.exit(run_ask(config, question, since=since, until=until, as_json=as_json, folder=folder, folders=folders,
+                     project=project))
 
 
 @cli.command()
@@ -571,6 +572,146 @@ def brief_cmd(ctx: click.Context, title: str, before: str | None, as_json: bool)
         click.echo(f"No earlier meetings called \"{title}\".")
     else:
         click.echo(brief_markdown(b), nl=False)
+
+
+@cli.command("prep")
+@click.option("--title", required=True, help="The meeting about to start, as in the calendar.")
+@click.option("--attendee", "attendees", multiple=True, help="Someone invited (repeat for each).")
+@click.option("--before", default=None, help="Its start (YYYY-MM-DDTHH:MM); only what came before counts.")
+@click.option("--fresh-start", default=None, help="Leave out untouched items from before YYYY-MM-DD.")
+@click.option("--json", "as_json", is_flag=True, help="Print JSON (for apps).")
+@click.pass_context
+def prep_cmd(ctx: click.Context, title: str, attendees: tuple[str, ...], before: str | None,
+             fresh_start: str | None, as_json: bool) -> None:
+    """Before a call: what you owe these people, what they owe you, their emails since last time
+    and the questions still open (no model needed)."""
+    from ownscribe.prep import prep, prep_markdown
+
+    config = ctx.obj["config"]
+    p = prep(_index(config), config.output.resolved_dir, config.speakers.me_label, title, list(attendees), before,
+             fresh_start)
+    if as_json:
+        click.echo(json.dumps(p, ensure_ascii=False))
+    elif p is None:
+        click.echo(f"Nothing on record for \"{title}\" or the people in it.")
+    else:
+        click.echo(prep_markdown(p), nl=False)
+
+
+@cli.command("score")
+@click.option("--check", "check_folder", type=click.Path(exists=True, file_okay=False), default=None,
+              help="Mark this meeting checked: its action items, as you corrected them, are the right answer.")
+@click.option("--uncheck", "uncheck_folder", type=click.Path(file_okay=False), default=None,
+              help="Take this meeting out of the checked ones.")
+@click.option("--list", "list_only", is_flag=True, help="Only list the checked meetings and past scores.")
+@click.option("--json", "as_json", is_flag=True, help="Print JSON (for apps).")
+@click.pass_context
+def score_cmd(ctx: click.Context, check_folder: str | None, uncheck_folder: str | None, list_only: bool,
+              as_json: bool) -> None:
+    """Score the action items against meetings you've checked: what's missed, extra or given to the
+    wrong person, and the change since last time. Uses the local model; no meeting is changed."""
+    from pathlib import Path
+
+    from ownscribe import evaluate
+
+    config = ctx.obj["config"]
+    root = config.output.resolved_dir
+    if check_folder or uncheck_folder:
+        if check_folder:
+            n = evaluate.check(root, Path(check_folder).resolve())
+            message = f"Checked, with {n} action item(s)."
+        else:
+            evaluate.uncheck(root, Path(uncheck_folder))
+            message = "No longer checked."
+        rows = evaluate.checked(root)
+        click.echo(json.dumps({"checked": [str(f) for f, _ in rows]}) if as_json
+                   else f"{message} {len(rows)} meeting(s) checked.")
+        return
+    rows = evaluate.checked(root)
+    if list_only:
+        history = evaluate.results(root)
+        if as_json:
+            click.echo(json.dumps({"checked": [str(f) for f, _ in rows], "results": history,
+                                   "summaries": evaluate.summary_slips(root)}, ensure_ascii=False))
+            return
+        for folder, right in rows:
+            click.echo(f"{folder.name}: {len(right)} action item(s)")
+        for total in history:
+            click.echo(_score_line(total))
+        if not rows:
+            click.echo("No meetings checked yet.")
+        return
+    if not rows:
+        raise click.ClickException("No meetings are checked yet. Fix a meeting's action items, then run "
+                                   "ownscribe score --check FOLDER (or Mark as Checked in TeamsWatcher).")
+    from ownscribe.pipeline import create_summarizer
+
+    summarizer = create_summarizer(config)
+    try:
+        if not summarizer.is_available():
+            raise click.ClickException("The summary model isn't available.")
+        report = evaluate.score(
+            root, summarizer, config.speakers.me_label, config.summarization.model,
+            on_progress=lambda n, total, title: click.echo(f"{n}/{total} {title}", err=True))
+    finally:
+        summarizer.close()
+    if as_json:
+        click.echo(json.dumps(report, ensure_ascii=False))
+        return
+    for m in report["meetings"]:
+        if "error" in m:
+            click.echo(f"{m['title']}: failed ({m['error']})")
+            continue
+        click.echo(f"{m['title']}: {m['matched']} of {m['right']} found")
+        for label, texts in (("missed", m["missed"]), ("extra", m["extra"]),
+                             ("wrong owner", [f"{w['text']} ({w['got'] or 'nobody'}, should be "
+                                              f"{w['right'] or 'nobody'})" for w in m["wrong_owner"]])):
+            for text in texts:
+                click.echo(f"  {label}: {text}")
+    click.echo("")
+    if report["previous"]:
+        click.echo("Before: " + _score_line(report["previous"]))
+    click.echo("Now:    " + _score_line(report["total"]))
+    slips = report["total"]["summaries"]
+    click.echo(f"Summaries: {slips['with_slips']} of {slips['summaries']} have a slip "
+               f"({slips['stray_none']} stray \"None.\", {slips['attendance']} invitees listed as decisions)")
+    voices = report["total"]["voices"]
+    if voices:
+        click.echo(f"Voices: {voices['people']} remembered, same person {voices['same']}, "
+                   f"closest other {voices['other']}")
+
+
+def _score_line(t: dict) -> str:
+    return (f"{t['when'][:10]}: {t['matched']} of {t['right']} found, {t['missed']} missed, {t['extra']} extra, "
+            f"{t['wrong_owner']} wrong owner ({t['meetings']} meetings)")
+
+
+@cli.command("tidy-summaries")
+@click.option("--apply", "apply_changes", is_flag=True, help="Fix them (without this, only say what would change).")
+@click.pass_context
+def tidy_summaries_cmd(ctx: click.Context, apply_changes: bool) -> None:
+    """Fix known slips in saved summaries: "None." beside real items, invitees listed as decisions."""
+    from ownscribe.output.naming import find_summary, recording_folders
+    from ownscribe.pipeline import _replace_notes_summary
+    from ownscribe.summarization.tidy import tidy_summary
+
+    changed = 0
+    for folder, _ in recording_folders(ctx.obj["config"].output.resolved_dir):
+        path = find_summary(folder, ("md",))
+        if path is None:
+            continue
+        text = path.read_text(errors="replace")
+        fixed = tidy_summary(text)
+        if fixed == text:
+            continue
+        changed += 1
+        if apply_changes:
+            _replace_notes_summary(folder, text, fixed.replace("# Meeting Summary", "", 1).strip())
+            path.write_text(fixed)
+        else:
+            click.echo(folder.name)
+    click.echo(f"{changed} summar{'y' if changed == 1 else 'ies'} "
+               + ("fixed." if apply_changes else "to fix. Run again with --apply."))
 
 
 @cli.command("digest")
@@ -1014,6 +1155,7 @@ def actions_extract(
     from pathlib import Path
 
     from ownscribe.actions import ACTIONS_FILE, extract_actions, write_actions
+    from ownscribe.corrections import load as load_corrections
     from ownscribe.output.export import started_at
     from ownscribe.output.markdown import parse_transcript
     from ownscribe.output.naming import find_transcript, recording_folders
@@ -1057,7 +1199,8 @@ def actions_extract(
                 click.echo(f"Skipped (no transcript): {folder.name}")
                 continue
             try:
-                items = extract_actions(summarizer, result, config.speakers.me_label, started_at(folder).date())
+                items = extract_actions(summarizer, result, config.speakers.me_label, started_at(folder).date(),
+                                        learned=load_corrections(config.output.resolved_dir))
             except Exception as exc:  # model failure: leave any existing list alone
                 failed.append(folder.name)
                 click.echo(f"Failed ({exc}): {folder.name}", err=True)
@@ -1232,6 +1375,7 @@ def email_import(ctx: click.Context, files: tuple[str, ...], project: str | None
     import json
     from pathlib import Path
 
+    from ownscribe.corrections import load as load_corrections
     from ownscribe.emails import import_email
 
     config = ctx.obj["config"]
@@ -1244,6 +1388,7 @@ def email_import(ctx: click.Context, files: tuple[str, ...], project: str | None
             summarizer.close()
             summarizer = None
             click.echo("The summary model isn't available: emails are filed without commitments.", err=True)
+    learned = load_corrections(config.output.resolved_dir) if summarizer is not None else None
     try:
         for path in files:
             if not path.lower().endswith(".eml"):
@@ -1251,7 +1396,7 @@ def email_import(ctx: click.Context, files: tuple[str, ...], project: str | None
             else:
                 try:
                     result = import_email(config.output.resolved_dir, Path(path), project=project, meeting=meeting,
-                                          summarizer=summarizer, me=config.speakers.me_label)
+                                          summarizer=summarizer, me=config.speakers.me_label, learned=learned)
                 except Exception as exc:  # one bad file shouldn't stop the rest
                     result = {"status": "failed", "error": str(exc), "subject": Path(path).name}
                 result["file"] = path
@@ -1315,6 +1460,54 @@ def email_sync(ctx: click.Context, days: int, limit: int, extract: bool, dry_run
     skipped = sum(result["skipped"].values())
     click.echo(f"{len(result['filed'])} filed, {result['unsorted']} with no project, {skipped} skipped"
                + (f", {result['left']} left for next time" if result["left"] else "") + ".")
+
+
+@email.command("unsorted")
+@click.option("--file", "file_ids", multiple=True, help="File this one (its id) under --project.")
+@click.option("--project", default="", help="With --file: the project.")
+@click.option("--skip", "skip_ids", multiple=True, help="Take this one (its id) off the list.")
+@click.option("--ignore-sender", is_flag=True, help="With --skip: never list emails from that address again.")
+@click.option("--extract/--no-extract", default=True, help="With --file: find commitments with the local model.")
+@click.option("--json", "as_json", is_flag=True)
+@click.pass_context
+def email_unsorted(ctx: click.Context, file_ids: tuple[str, ...], project: str, skip_ids: tuple[str, ...],
+                   ignore_sender: bool, extract: bool, as_json: bool) -> None:
+    """Emails to you that sync found no project for: list them, file them or take them off."""
+    import json
+
+    from ownscribe.mail_sync import file_unsorted, read_unsorted, skip_unsorted
+
+    config = ctx.obj["config"]
+    root = config.output.resolved_dir
+    if skip_ids:
+        skip_unsorted(root, list(skip_ids), sender=ignore_sender)
+    results = []
+    if file_ids:
+        if not project.strip():
+            raise click.UsageError("--file needs --project.")
+        summarizer = None
+        if extract and config.summarization.enabled:
+            from ownscribe.pipeline import create_summarizer
+
+            summarizer = create_summarizer(config)
+            if not summarizer.is_available():
+                summarizer.close()
+                summarizer = None
+        try:
+            results = file_unsorted(root, list(file_ids), project.strip(), summarizer, config.speakers.me_label)
+        finally:
+            if summarizer is not None:
+                summarizer.close()
+    rows = read_unsorted(root)["emails"]
+    if as_json:
+        click.echo(json.dumps({"emails": rows, "filed": results}, ensure_ascii=False))
+        return
+    for r in results:
+        click.echo(f"{r['status']}: {r['subject']}")
+    for r in rows:
+        click.echo(f"{r['id']}  {(r.get('sent') or '')[:10]}  {r['from']}: {r['subject']}")
+    if not rows and not results:
+        click.echo("Nothing unsorted.")
 
 
 @email.command("show")

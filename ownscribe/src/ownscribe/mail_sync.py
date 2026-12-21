@@ -9,13 +9,16 @@ them in. An email goes to a project when, in order:
 3. its other company's domain has only ever been filed under one project ("telacanada.com");
 4. the people on it have only ever been filed under one project.
 
-Anything else is left alone: nothing is filed without a reason, and the reason is reported.
+Anything else sent to you is listed in ``.emails/unsorted.json`` for the Inbox: file it there in one
+click, and similar ones go the same way next time. It drops off by itself after two weeks.
+Nothing is filed without a reason, and the reason is reported.
 Automatic replies, no-reply senders and mailing lists are skipped. Nothing is sent anywhere,
 and Mail's own files are never changed.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -23,6 +26,7 @@ import tempfile
 import time
 from collections import Counter, defaultdict
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from pathlib import Path
 
 MAIL_ROOT = Path.home() / "Library" / "Mail"
@@ -181,6 +185,106 @@ def skip_reason(raw: bytes, email) -> str:
     return ""
 
 
+# -- Emails with no project yet: the Inbox -------------------------------------------------
+
+UNSORTED_FILE = "unsorted.json"
+UNSORTED_DAYS, UNSORTED_MAX = 14, 60
+
+
+def _unsorted_path(output_dir: Path) -> Path:
+    from ownscribe.emails import emails_folder
+
+    return emails_folder(output_dir) / UNSORTED_FILE
+
+
+def read_unsorted(output_dir: Path) -> dict:
+    """{"emails": [...newest first], "ignored": [addresses never listed]}."""
+    data = _load_state(_unsorted_path(output_dir))
+    return {"emails": [e for e in data.get("emails") or [] if isinstance(e, dict)],
+            "ignored": [str(a) for a in data.get("ignored") or []]}
+
+
+def _write_unsorted(output_dir: Path, data: dict) -> None:
+    path = _unsorted_path(output_dir)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False))
+    tmp.replace(path)
+
+
+def _entry(path: Path, email) -> dict:
+    key = email.message_id or str(path)
+    return {
+        "id": hashlib.sha256(key.encode()).hexdigest()[:12], "path": str(path), "subject": email.subject,
+        "from": email.sender, "from_address": email.sender_address, "to": email.to[:8],
+        "sent": email.sent.astimezone().isoformat(timespec="minutes") if email.sent else None,
+        "preview": " ".join(email.body.split())[:240], "addresses": email.addresses,
+        "thread_ids": sorted(email.thread_ids),
+    }
+
+
+@dataclass
+class _Known:
+    """An unsorted entry, as much of an email as Sorter.decide needs."""
+
+    subject: str
+    addresses: list[str]
+    thread_ids: set[str]
+
+
+def _merge_unsorted(output_dir: Path, new: list[dict], drop: set[str]) -> int:
+    """Adds *new*, one per thread (the latest), without *drop* and old ones. Returns how many are left."""
+    data = read_unsorted(output_dir)
+    ignored = set(data["ignored"])
+    cutoff = (datetime.now().astimezone() - timedelta(days=UNSORTED_DAYS)).isoformat()
+    rows = sorted([*data["emails"], *new], key=lambda e: e.get("sent") or "", reverse=True)
+    kept: list[dict] = []
+    threads: set[str] = set()
+    for row in rows:
+        ids = set(row.get("thread_ids") or [])
+        if row.get("id") in drop or (row.get("sent") or "") < cutoff or row.get("from_address") in ignored \
+                or ids & threads or not os.path.exists(row.get("path") or ""):
+            continue
+        threads |= ids
+        kept.append(row)
+    kept = kept[:UNSORTED_MAX]
+    if kept != data["emails"]:
+        _write_unsorted(output_dir, {"emails": kept, "ignored": data["ignored"]})
+    return len(kept)
+
+
+def file_unsorted(output_dir: Path, ids: list[str], project: str, summarizer=None, me: str = "Me") -> list[dict]:
+    """Files unsorted emails under *project*, as if dragged in."""
+    from ownscribe.corrections import load
+
+    rows = {e.get("id"): e for e in read_unsorted(output_dir)["emails"]}
+    learned = load(output_dir) if summarizer is not None else None
+    out, handled = [], set()
+    for i in ids:
+        row = rows.get(i)
+        if row is None:
+            continue
+        try:
+            out.append(_import(output_dir, read_emlx(Path(row["path"])), project, summarizer, me, learned))
+            handled.add(i)
+        except OSError as exc:  # moved or deleted in Mail since
+            out.append({"status": "failed", "subject": row.get("subject"), "error": str(exc), "items": 0})
+    _merge_unsorted(output_dir, [], handled)
+    return out
+
+
+def skip_unsorted(output_dir: Path, ids: list[str], sender: bool = False) -> int:
+    """Takes emails off the list; with *sender*, never lists that address again."""
+    data = read_unsorted(output_dir)
+    gone = [e for e in data["emails"] if e.get("id") in ids]
+    ignored = set(data["ignored"])
+    if sender:
+        ignored |= {e["from_address"] for e in gone if e.get("from_address")}
+    left = [e for e in data["emails"] if e.get("id") not in ids and e.get("from_address") not in ignored]
+    _write_unsorted(output_dir, {"emails": left, "ignored": sorted(ignored)})
+    return len(data["emails"]) - len(left)
+
+
 # -- Syncing -----------------------------------------------------------------------------
 
 
@@ -197,17 +301,31 @@ def _save_state(path: Path, state: dict) -> None:
     path.write_text(json.dumps(state, indent=2))
 
 
+def _import(output_dir: Path, raw: bytes, project: str | None, summarizer, me: str, learned, filed=None) -> dict:
+    from ownscribe.emails import import_email
+
+    with tempfile.NamedTemporaryFile(suffix=".eml", delete=False) as tmp:
+        tmp.write(raw)
+    try:
+        return import_email(output_dir, Path(tmp.name), project=project or None, summarizer=summarizer, me=me,
+                            learned=learned, filed=filed)
+    finally:
+        Path(tmp.name).unlink(missing_ok=True)
+
+
 def sync(output_dir: Path, *, summarizer=None, me: str = "Me", days: int = 14, limit: int = 40,
          dry_run: bool = False, root: Path | None = None, state_path: Path | None = None,
          rules: list[tuple[str, list[str]]] | None = None, my_addresses: set[str] | None = None) -> dict:
     """Files new emails from Apple Mail under their projects. Returns what happened:
     {"filed": [...], "skipped": {reason: n}, "unsorted": n, "left": n} or {"error": ...}."""
-    from ownscribe.emails import ADDED, UPDATED, all_emails, import_email, parse_email
+    from ownscribe.corrections import load as load_corrections
+    from ownscribe.emails import ADDED, UPDATED, all_emails, parse_email, read_info
     from ownscribe.projects import load_rules
 
     root = root or MAIL_ROOT
     state_path = state_path or STATE_FILE
     state = _load_state(state_path)
+    began = time.time()
     since = float(state.get("last") or (time.time() - days * 86400))
     try:
         pending = new_messages(root, since)
@@ -218,6 +336,7 @@ def sync(output_dir: Path, *, summarizer=None, me: str = "Me", days: int = 14, l
     rules = load_rules() if rules is None else rules
     # Your own addresses: the senders of what's in your Sent mailboxes (remembered between runs).
     mine = {a.lower() for a in (state.get("me") or [])} | {a.lower() for a in (my_addresses or set())}
+    listed = read_unsorted(output_dir)
     for _, path in pending:
         if any(name.lower().startswith("sent") for name in _mailbox_names(path, root)):
             try:
@@ -227,7 +346,16 @@ def sync(output_dir: Path, *, summarizer=None, me: str = "Me", days: int = 14, l
             if sender:
                 mine.add(sender)
     my_addresses = mine
-    sorter = Sorter(all_emails(output_dir), rules, my_addresses)
+    known = all_emails(output_dir)
+    sorter = Sorter(known, rules, my_addresses)
+    learned = load_corrections(output_dir) if summarizer is not None and pending else None
+    # Emails left unsorted before may have a home now: a new project, or ones like it filed since.
+    again = [Path(e["path"]) for e in listed["emails"] if e.get("path") and sorter.decide(
+        _Known(e.get("subject") or "", e.get("addresses") or [], set(e.get("thread_ids") or [])))]
+    new_paths = {path for _, path in pending}
+    pending = [(since, path) for path in again if path.exists() and path not in new_paths] + pending
+    unplaced: list[dict] = []
+    placed: set[str] = set()
     filed: list[dict] = []
     skipped: Counter = Counter()
     unsorted = 0
@@ -236,7 +364,7 @@ def sync(output_dir: Path, *, summarizer=None, me: str = "Me", days: int = 14, l
     for mtime, path in pending:
         if done >= limit:
             break
-        last = mtime
+        last = max(last, mtime)
         try:
             raw = read_emlx(path)
             email = parse_email(raw)
@@ -250,28 +378,35 @@ def sync(output_dir: Path, *, summarizer=None, me: str = "Me", days: int = 14, l
         decision = sorter.decide(email)
         if decision is None:
             unsorted += 1
+            # The Inbox lists what was sent to you, not what you sent or were copied on.
+            sent_to = {a.lower() for a in email.to_addresses}
+            if (email.sender_address or "").lower() not in mine and (not mine or sent_to & mine):
+                unplaced.append(_entry(path, email))
             continue
         if dry_run:
             filed.append({"subject": email.subject, "project": decision.project, "reason": decision.reason,
                           "status": "would file"})
             continue
-        with tempfile.NamedTemporaryFile(suffix=".eml", delete=False) as tmp:
-            tmp.write(raw)
-        try:
-            result = import_email(output_dir, Path(tmp.name), project=decision.project or None,
-                                  summarizer=summarizer, me=me)
-        finally:
-            Path(tmp.name).unlink(missing_ok=True)
+        result = _import(output_dir, raw, decision.project, summarizer, me, learned, known)
+        placed.add(_entry(path, email)["id"])
         if result["status"] in (ADDED, UPDATED):
             done += 1
             filed.append({"subject": email.subject, "project": decision.project, "reason": decision.reason,
                           "status": result["status"], "folder": result["folder"], "items": result.get("items", 0)})
-            sorter = Sorter(all_emails(output_dir), rules, my_addresses)  # learn from it
+            # Learn from it, reading only the one that changed.
+            folder = Path(result["folder"])
+            known = [(folder, read_info(folder)), *(pair for pair in known if pair[0] != folder)]
+            sorter = Sorter(known, rules, my_addresses)
         else:
             skipped[result["status"]] += 1
     left = sum(1 for mtime, _ in pending if mtime > last)
+    waiting = len(listed["emails"])
     if not dry_run:
+        waiting = _merge_unsorted(output_dir, unplaced, placed)
         state["me"] = sorted(mine)
-        state["last"] = last if left else max(last, time.time() - 60)
+        # From when this run looked, not when it ended: finding commitments can take minutes, and
+        # what arrived meanwhile is for the next run.
+        state["last"] = last if left else max(last, began - 60)
         _save_state(state_path, state)
-    return {"filed": filed, "skipped": dict(skipped), "unsorted": unsorted, "left": left}
+    return {"filed": filed, "skipped": dict(skipped), "unsorted": unsorted, "left": left,
+            "waiting": waiting}

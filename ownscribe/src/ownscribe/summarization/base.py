@@ -116,6 +116,11 @@ class Summarizer(abc.ABC):
 
         *template* overrides the configured template (e.g. one picked from the title).
         """
+        from ownscribe.summarization.tidy import tidy_summary
+
+        return tidy_summary(self._summarize(transcript_text, template))
+
+    def _summarize(self, transcript_text: str, template: str | None) -> str:
         system, prompt = resolve_template(template or self._config.template, self._templates)
         system = self._with_vocabulary(system)
         text = transcript_text.strip()

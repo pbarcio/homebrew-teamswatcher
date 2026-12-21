@@ -203,6 +203,17 @@ def rename_speakers(
                 result.changed_files.append(actions_path)
         except (OSError, ValueError):
             result.problems.append(f"Couldn't update {actions_path.name}")
+
+    # Chapters that mention them ("Speaker 2 explained the routing").
+    chapters_path = folder / "chapters.json"
+    labels = {old: new for old, new in names.items() if old.startswith("Speaker ")}
+    if labels and chapters_path.exists():
+        def mentions(text: str) -> str:
+            for old_label, new_name in labels.items():
+                text = _mention_re(old_label).sub(new_name, text)
+            return text
+
+        _rewrite(chapters_path, mentions, result)
     return result
 
 

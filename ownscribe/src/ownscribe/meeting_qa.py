@@ -1,4 +1,4 @@
-"""Ask my meetings: answer questions across all transcripts, entirely on this Mac.
+"""Ask: answer questions across all calls, emails and commitments, entirely on this Mac.
 
 Unlike the upstream two-stage search (search.py), this works without summaries:
 
@@ -6,7 +6,11 @@ Unlike the upstream two-stage search (search.py), this works without summaries:
    is one more passage).
 2. The passages are ranked against the question with BM25 keyword scoring, limited to
    a date range when the question names one ("yesterday", "last week", ...).
-3. The best passages go to the local model, which answers and cites them as [1], [2].
+3. Filed emails are passages too, and commitments that fit the question are added as they
+   stand now (open or done), so "what do I owe Dana?" is answered from the list itself.
+4. The best passages go to the local model, which answers and cites them as [1], [2].
+
+Passages and their words are cached (passage_cache.py), so only what changed is read again.
 
 Helper functions return data; ``ask()`` prints (plain text, or JSON lines for apps).
 """
@@ -37,6 +41,8 @@ class MeetingDoc:
     notes: Path | None
     transcript: Path | None
     summary: Path | None
+    source: str = "meeting"  # or "email", "commitment"
+    extra_files: list[Path] = field(default_factory=list)  # read besides those above (an email's messages)
 
     @property
     def label(self) -> str:
@@ -48,9 +54,13 @@ class Passage:
     meeting: MeetingDoc
     text: str  # "Speaker: words" lines
     start: float | None  # seconds into the recording; None for the summary
-    kind: str = "transcript"  # or "summary"
+    kind: str = "transcript"  # or "summary", "email", "commitment"
     tokens: list[str] = field(default_factory=list)
     score: float = 0.0
+    # For a commitment: which one, and where it came from ("meeting", "email" or "typed").
+    item_id: str = ""
+    origin: str = ""
+    origin_title: str = ""
 
 
 # -- Discovery --------------------------------------------------------------
@@ -83,6 +93,34 @@ def discover_meetings(output_dir: Path) -> list[MeetingDoc]:
     return found
 
 
+def discover_emails(output_dir: Path, project: str | None = None) -> list[MeetingDoc]:
+    """Filed emails as documents, newest first (one project's, with *project*)."""
+    from ownscribe.emails import EARLIER_DIR, MESSAGE_FILE, all_emails
+
+    found = []
+    for folder, info in all_emails(output_dir):
+        if project is not None and (info.get("project") or "").lower() != project.strip().lower():
+            continue
+        started = _local_time(info.get("sent") or info.get("imported"))
+        message = folder / MESSAGE_FILE
+        if started is None or not message.is_file():
+            continue
+        earlier = folder / EARLIER_DIR
+        files = [message, *(sorted(earlier.glob("*.eml")) if earlier.is_dir() else [])]
+        found.append(MeetingDoc(folder, info.get("subject") or "Email", started, None, None, None,
+                                source="email", extra_files=files))
+    return found
+
+
+def _local_time(value: str | None) -> datetime | None:
+    """An ISO time as local time without a zone, like a meeting's."""
+    try:
+        when = datetime.fromisoformat(value or "")
+    except ValueError:
+        return None
+    return when.astimezone().replace(tzinfo=None) if when.tzinfo else when
+
+
 # -- Passages ---------------------------------------------------------------
 
 _PASSAGE_WORDS = 160
@@ -107,6 +145,8 @@ def _strip_summary(text: str) -> str:
 def build_passages(doc: MeetingDoc, words_per_passage: int = _PASSAGE_WORDS) -> list[Passage]:
     from ownscribe.output.markdown import parse_transcript
 
+    if doc.source == "email":
+        return _email_passages(doc, words_per_passage)
     passages: list[Passage] = []
     if doc.summary:
         summary = _strip_summary(doc.summary.read_text(errors="replace"))
@@ -142,6 +182,101 @@ def build_passages(doc: MeetingDoc, words_per_passage: int = _PASSAGE_WORDS) -> 
     if lines:
         passages.append(Passage(doc, "\n".join(lines), start))
     return passages
+
+
+def _email_passages(doc: MeetingDoc, words_per_passage: int) -> list[Passage]:
+    """The new text of each email in the thread, latest first, each part starting with who wrote it."""
+    from ownscribe.emails import parse_email
+
+    passages = []
+    for path in doc.extra_files:
+        try:
+            email = parse_email(path.read_bytes())
+        except Exception:  # one unreadable message doesn't lose the thread
+            continue
+        when = email.sent.astimezone().strftime("%Y-%m-%d") if email.sent else ""
+        head = f"From {email.sender} to {', '.join(email.to[:6])}" + (f", {when}" if when else "") + ":\n"
+        lines: list[str] = []
+        count = 0
+        for line in email.body.splitlines():
+            lines.append(line)
+            count += len(line.split())
+            if count >= words_per_passage:
+                passages.append(Passage(doc, head + "\n".join(lines).strip(), None, kind="email"))
+                lines, count = [], 0
+        if any(line.strip() for line in lines):
+            passages.append(Passage(doc, head + "\n".join(lines).strip(), None, kind="email"))
+    return passages
+
+
+# -- Commitments ------------------------------------------------------------
+
+_OWE_RE = re.compile(r"\b(owe[sd]?|owing|waiting (on|for)|commit\w*|promis\w*|to-?dos?|action items?|overdue|due|"
+                     r"outstanding|on my plate|follow[- ]?ups?|tasks?|asked to do)\b", re.I)
+_THEIRS_RE = re.compile(r"\b(waiting (on|for)|owes? me|owed? to me|promised me)\b", re.I)
+_MINE_RE = re.compile(r"\b(do i owe|i owe|did i (promise|commit)|have i (promised|committed)|"
+                      r"my (to-?dos?|action items?|tasks?)|on my plate|was i asked)\b", re.I)
+_DONE_RE = re.compile(r"\b(done|finished|completed?|closed)\b", re.I)
+_OWE_WORDS = "owe owes owed waiting commitment commitments promised promise todo todos task tasks item items action " \
+             "due overdue open outstanding follow ups done finished completed closed asked plate"
+
+
+def commitment_passages(output_dir: Path, me: str, question: str, date_range: DateRange | None = None,
+                        project: str | None = None, projects: dict[str, str] | None = None,
+                        today: date | None = None) -> list[Passage]:
+    """Commitments that fit *question*, best first, as they stand now. A question about who owes
+    what gets the list (narrowed by the names and topics in it); others only close matches."""
+    from ownscribe.commitments import MINE, THEIRS, all_commitments
+
+    rows = all_commitments(output_dir, me, projects=projects)
+    if project is not None:
+        rows = [r for r in rows if (r["project"] or "").lower() == project.strip().lower()]
+    asks = bool(_OWE_RE.search(question))
+    text = question.lower().replace(date_range.phrase, " ") if date_range else question.lower()
+    words = set(tokenize(text)) - (set(tokenize(_OWE_WORDS, keep_stop_words=True)) if asks else set())
+    now = (today or date.today()).isoformat()
+    if asks:
+        if _THEIRS_RE.search(question):
+            rows = [r for r in rows if r["direction"] == THEIRS]
+        elif _MINE_RE.search(question):
+            rows = [r for r in rows if r["direction"] != THEIRS]
+        if not _DONE_RE.search(question):
+            rows = [r for r in rows if not r["done"]]
+        if re.search(r"\boverdue\b", question, re.I):
+            rows = [r for r in rows if r.get("due_date") and r["due_date"] < now and not r["done"]]
+    if date_range:
+        first, last = date_range.start.isoformat(), date_range.end.isoformat()
+        rows = [r for r in rows if first <= (r.get("started") or "")[:10] <= last
+                or (r.get("due_date") and first <= r["due_date"] <= last)]
+    scored = []
+    for r in rows:
+        source = "typed in" if r["source"] == "typed" else f"{'email' if r['source'] == 'email' else 'call'}: " \
+                                                           f"{r.get('meeting') or ''}"
+        who = r.get("owner") or "Nobody yet"
+        state = f"done {r.get('done_at') or ''}".strip() if r["done"] else "open"
+        line = f"{who} owes: {r['text']} ({state}"
+        if r.get("due_date") or r.get("due"):
+            line += f"; due {r.get('due_date') or r.get('due')}"
+        line += f"; {source}"
+        if r["project"]:
+            line += f"; project {r['project']}"
+        line += ")"
+        if r.get("done_note"):
+            line += f" What was done: {r['done_note']}"
+        shared = words & set(tokenize(line + " " + (r.get("sender") or "")))
+        if words and not shared:
+            continue
+        if not asks and (len(shared) < 2 or len(shared) < 0.5 * len(words)):
+            continue
+        doc = MeetingDoc(Path(r["folder"]), r["text"], _local_time(r.get("started")) or datetime.min, None, None, None,
+                         source="commitment")
+        p = Passage(doc, line, r.get("at"), kind="commitment")
+        p.score = len(shared) / max(1, len(words))
+        p.item_id, p.origin, p.origin_title = r["id"], r["source"], r.get("meeting") or ""
+        overdue = r["direction"] == MINE and (r.get("due_date") or "9999") < now
+        scored.append((-p.score, r["done"], not overdue, r.get("due_date") or "9999", -doc.started.toordinal(), p))
+    scored.sort(key=lambda row: row[:-1])
+    return [row[-1] for row in scored]
 
 
 # -- Words ------------------------------------------------------------------
@@ -272,20 +407,42 @@ def rank_passages(
     date_range: DateRange | None = None,
 ) -> list[Passage]:
     """Passages that share words with the question, best first (BM25, title words count double)."""
-    query_text = question.lower()
-    if date_range:
-        query_text = query_text.replace(date_range.phrase, " ")
-    query = list(dict.fromkeys(tokenize(query_text)))
+    query = query_words(question, date_range)
     if not query or not passages:
         return []
-
     for p in passages:
         p.tokens = tokenize(p.text) + tokenize(p.meeting.title) * 2
-    n = len(passages)
-    avg_len = sum(len(p.tokens) for p in passages) / n or 1.0
-    df = Counter()
-    for p in passages:
-        df.update(set(p.tokens))
+    return _bm25(query, passages, len(passages), sum(len(p.tokens) for p in passages))
+
+
+def query_words(question: str, date_range: DateRange | None = None) -> list[str]:
+    text = question.lower()
+    if date_range:
+        text = text.replace(date_range.phrase, " ")
+    return list(dict.fromkeys(tokenize(text)))
+
+
+def search_docs(question: str, docs: list[MeetingDoc], date_range: DateRange | None = None) -> list[Passage]:
+    """rank_passages over everything in *docs*, through the passage cache."""
+    from ownscribe import passage_cache
+
+    query = query_words(question, date_range)
+    if not query or not docs:
+        return []
+    found = passage_cache.candidates(docs, query, build_passages, tokenize)
+    if found is None:
+        return rank_passages(question, [p for doc in docs for p in build_passages(doc)], date_range)
+    passages, total, words = found
+    return _bm25(query, passages, total, words) if passages else []
+
+
+def _bm25(query: list[str], passages: list[Passage], n: int, words: int) -> list[Passage]:
+    """*passages* scored among *n* passages of *words* words in all (those that share no word with
+    the question don't have to be given: they score nothing)."""
+    from ownscribe.passage_cache import document_counts
+
+    avg_len = words / n or 1.0
+    df = document_counts(passages)
 
     k1, b = 1.2, 0.75
     ranked: list[Passage] = []
@@ -371,24 +528,25 @@ def overview_passages(meetings: list[MeetingDoc], token_budget: int, limit: int 
 
 # -- Prompt -----------------------------------------------------------------
 
-ANSWER_SYSTEM = """You answer questions about {me}'s own work meetings, using only the meeting excerpts provided.
+ANSWER_SYSTEM = """You answer questions about {me}'s own work, using only the excerpts provided: from meetings, \
+emails and {me}'s list of commitments.
 In the excerpts, "{me}" is the person asking you; "{them}" means the other people on the call.
-Each excerpt starts with its number in brackets, then the meeting's date, time and title, and where in the \
-recording it starts.
+Each excerpt starts with its number in brackets, then the date, time and title, and where it is from. \
+A commitment says who owes what and whether it is open or done now: for that, trust it over what was said earlier.
 
 Rules:
 - Answer directly in the first sentence, then add short supporting details or bullet points if useful.
 - After each statement, cite the excerpts it comes from by number, like [2] or [1][3].
-- Use only what the excerpts say. If they don't answer the question, say you couldn't find it in the \
-meetings and stop; don't guess.
-- When excerpts from different meetings disagree, prefer the most recent one and say what changed.
+- Use only what the excerpts say. If they don't answer the question, say you couldn't find it \
+and stop; don't guess.
+- When excerpts from different days disagree, prefer the most recent one and say what changed.
 - Refer to meetings by date and title, not by folder names.
 - Don't comment on the excerpts themselves (which one is newer, what they leave out); just answer.
 - Keep it brief. Today is {today}."""
 
 ANSWER_PROMPT = """Question: {question}
 
-Meeting excerpts:
+Excerpts:
 
 {excerpts}
 
@@ -406,7 +564,10 @@ def _clock(seconds: float | None) -> str:
 def format_excerpts(passages: list[Passage]) -> str:
     blocks = []
     for i, p in enumerate(passages, 1):
-        where = "meeting summary" if p.kind == "summary" else f"at {_clock(p.start)}"
+        if p.kind == "commitment":
+            blocks.append(f"[{i}] commitment, from {p.meeting.started:%Y-%m-%d}\n{p.text}")
+            continue
+        where = {"summary": "meeting summary", "email": "email"}.get(p.kind) or f"at {_clock(p.start)}"
         blocks.append(f"[{i}] {p.meeting.started:%a %Y-%m-%d %H:%M} · {p.meeting.title} ({where})\n{p.text}")
     return "\n\n".join(blocks)
 
@@ -431,7 +592,10 @@ def source_entry(number: int, p: Passage) -> dict:
         "title": p.meeting.title,
         "date": f"{p.meeting.started:%Y-%m-%d}",
         "time": f"{p.meeting.started:%H:%M}",
-        "at": "" if p.kind == "summary" else _clock(p.start),
+        "at": _clock(p.start) if p.start is not None else "",
+        "start": p.start,
+        "item": p.item_id,
+        "origin": p.origin or p.meeting.source,
         "kind": p.kind,
         "folder": str(p.meeting.folder),
         "notes": str(p.meeting.notes or p.meeting.transcript or p.meeting.folder),
@@ -458,7 +622,11 @@ def prepare(
     today: date | None = None,
     folder: str | None = None,
     folders: set[str] | None = None,
+    project: str | None = None,
+    everything: bool = False,
 ) -> Prepared:
+    """The passages that answer *question*. With *everything*, filed emails and commitments are
+    searched as well as meetings (unless the question is about one recording or "the last call")."""
     meetings = discover_meetings(config.output.resolved_dir)
     if folders is not None:  # one project's meetings
         meetings = [m for m in meetings if str(m.folder) in folders]
@@ -485,12 +653,35 @@ def prepare(
         meetings = meetings[: recent.count]  # newest first
         query = query.lower().replace(recent.phrase, " ")
 
-    passages = [p for doc in meetings for p in build_passages(doc)]
-    has_words = bool(tokenize(query.lower().replace(date_range.phrase, " ") if date_range else query))
-    chosen = select_passages(rank_passages(query, passages, date_range), token_budget) if has_words else []
+    docs = list(meetings)
+    commitments: list[Passage] = []
+    if everything and not recent:
+        docs += [d for d in discover_emails(config.output.resolved_dir, project)
+                 if (not start or d.started.date() >= start) and (not end or d.started.date() <= end)]
+        asked = date_range or (DateRange(start or date.min, end or date.max, "") if start or end else None)
+        if asked and not asked.phrase:
+            asked = DateRange(asked.start, asked.end, "\0")  # from options: nothing to cut from the question
+        commitments = commitment_passages(config.output.resolved_dir, config.speakers.me_label or "Me", question,
+                                          asked, project, _projects(config), today)
+        # A question about who owes what gets the list; otherwise a few close matches beside the passages.
+        commitments = commitments[: 30 if _OWE_RE.search(question) else 4]
+        token_budget -= sum(estimate_tokens(p.text) + 30 for p in commitments)
+    has_words = bool(query_words(query, date_range))
+    chosen = select_passages(search_docs(query, docs, date_range), token_budget) if has_words else []
     if not chosen and (start or end or recent or not has_words):
         chosen = overview_passages(meetings, token_budget)
-    return Prepared(order_for_prompt(chosen), len(meetings), date_range, recent)
+    return Prepared(order_for_prompt(chosen) + commitments, len(docs), date_range, recent)
+
+
+def _projects(config: Config) -> dict[str, str]:
+    """Each meeting's project, from the index."""
+    try:
+        from ownscribe.meetings_index import build_index
+
+        return {e.folder: e.project for e in build_index(config.output.resolved_dir, me=config.speakers.me_label,
+                                                         them=config.speakers.them_label)}
+    except Exception:  # projects only label commitments here
+        return {}
 
 
 class _Output:
@@ -514,7 +705,7 @@ class _Output:
         elif event == "sources" and data["sources"]:
             lines = ["", "", "Sources:"]
             for s in data["sources"]:
-                at = f" at {s['at']}" if s["at"] else " (summary)"
+                at = f" at {s['at']}" if s["at"] and s["kind"] == "transcript" else f" ({s['kind']})"
                 lines.append(f"  [{s['ref']}] {s['date']} {s['time']} · {s['title']}{at}")
             sys.stdout.write("\n".join(lines) + "\n")
         elif event == "answer" and data.get("final_only"):
@@ -564,6 +755,7 @@ def ask(
     summarizer=None,
     folder: str | None = None,
     folders: set[str] | None = None,
+    project: str | None = None,
 ) -> int:
     """Answer *question* from the meetings in the output folder (or just *folders*).
     Returns an exit status."""
@@ -578,8 +770,9 @@ def ask(
     # matching meetings, which matters more for good answers than anything else here.
     cap = 16000 if context >= 32768 else 7000
     budget = max(1500, min(cap, context - 2500))
-    out.emit("status", message="Searching your meetings…")
-    prepared = prepare(config, question, budget, since=since, until=until, folder=folder, folders=folders)
+    out.emit("status", message="Searching your meetings…" if folder else "Searching your calls and emails…")
+    prepared = prepare(config, question, budget, since=since, until=until, folder=folder, folders=folders,
+                       project=project, everything=not folder)
 
     if not prepared.passages:
         if prepared.meetings_searched == 0:
@@ -587,7 +780,8 @@ def ask(
                 " in that time range." if prepared.date_range or since or until else "."
             )
         else:
-            message = f"I couldn't find anything about that in your {prepared.meetings_searched} meetings."
+            message = (f"I couldn't find anything about that in your {prepared.meetings_searched} calls and emails, "
+                       "or in your commitments.")
         out.emit("sources", sources=[])
         out.emit("answer", text=message, final_only=True)
         return 0
@@ -596,7 +790,7 @@ def ask(
     out.emit(
         "status",
         message=f"Reading {len(prepared.passages)} excerpts from {meetings_used} "
-        f"meeting{'s' if meetings_used != 1 else ''}…",
+        f"source{'s' if meetings_used != 1 else ''}…",
     )
 
     system = ANSWER_SYSTEM.format(

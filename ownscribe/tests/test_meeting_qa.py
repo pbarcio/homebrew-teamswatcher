@@ -197,7 +197,7 @@ def test_ask_without_matches_skips_the_model(tmp_path, capsys):
     assert ask(_config(tmp_path), "kubernetes migration", as_json=True, summarizer=model) == 0
     events = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
     answer = next(e for e in events if e["event"] == "answer")
-    assert "couldn't find" in answer["text"] and "3 meetings" in answer["text"]
+    assert "couldn't find" in answer["text"] and "3 calls and emails" in answer["text"]
     assert model.prompts == []
 
 

@@ -73,7 +73,7 @@ def update(folder: Path, item_id: str, **fields) -> bool:
     """Sets fields (owner, due_date, project, done, dismissed) on one item, in a meeting's
     folder or the typed folder. Unknown fields are refused."""
     allowed = {"owner", "due_date", "project", "done", "dismissed", "text", "blocked_by", "done_note", "done_at",
-               "snoozed_until", "touched", "kept"}
+               "snoozed_until", "touched", "kept", "added"}
     unknown = set(fields) - allowed
     if unknown:
         raise ValueError(f"Can't set {', '.join(sorted(unknown))}")
@@ -81,6 +81,11 @@ def update(folder: Path, item_id: str, **fields) -> bool:
     items = read_actions(folder)
     for item in items:
         if item.id == item_id:
+            # What the model had said, so later lists learn from the change (corrections.py).
+            if "owner" in fields and item.owner_was is None and (fields["owner"] or "") != (item.owner or ""):
+                item.owner_was = item.owner or ""
+            if "due_date" in fields and item.due_was is None and (fields["due_date"] or "") != (item.due_date or ""):
+                item.due_was = item.due_date or ""
             for key, value in fields.items():
                 setattr(item, key, value)
             if fields.get("done") is True and not item.done_at:
@@ -228,7 +233,13 @@ def suggest(output_dir: Path, me_label: str, days: int = 45, today: _datetime | 
     today = today or _datetime.now()
     since = today - _timedelta(days=days)
     rejected = _rejected(output_dir)
-    sources = _sources(output_dir, since)
+    # Each source's sentences that say something happened, with their words: worked out once, not per item.
+    sources = []
+    for source in sorted(_sources(output_dir, since), key=lambda s: s["date"], reverse=True):
+        said = [(sentence, _key_words(sentence)) for sentence in _sentences(source["text"])
+                if _DONE_CUES.search(sentence)]
+        if said:
+            sources.append((source, said))
     out = []
     for row in all_commitments(output_dir, me_label, open_only=True, projects={}):
         words = _key_words(row["text"])
@@ -236,17 +247,17 @@ def suggest(output_dir: Path, me_label: str, days: int = 45, today: _datetime | 
             continue
         created = (row.get("started") or "")[:16]
         best = None
-        for source in sources:
-            if source["date"] <= created or source["ref"] == row["folder"]:
+        owner = (row.get("owner") or "").split(" ")[0].lower()
+        for source, said in sources:
+            if source["date"] <= created:
+                break  # newest first: the rest are older too
+            if source["ref"] == row["folder"]:
                 continue
             if f"{row['folder']}|{row['id']}|{source['ref']}" in rejected:
                 continue
-            for sentence in _sentences(source["text"]):
-                if not _DONE_CUES.search(sentence):
-                    continue
-                shared = words & _key_words(sentence)
+            for sentence, theirs in said:
+                shared = words & theirs
                 score = len(shared) / len(words)
-                owner = (row.get("owner") or "").split(" ")[0].lower()
                 if owner and source["sender"] and source["sender"].lower().startswith(owner):
                     score += 0.15  # the person who owed it wrote the email
                 if len(shared) >= 2 and score >= 0.6 and (best is None or score > best["score"]):

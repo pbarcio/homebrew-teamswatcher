@@ -7,8 +7,9 @@ Each recording folder can hold actions.json:
       "done": false}]}
 
 TeamsWatcher ticks items off by setting "done" in place (with "done_at" and, if you typed one,
-"done_note": what you did). Extracting again keeps the done
-state of items whose text matches.
+"done_note": what you did). Extracting again keeps what you set by hand on items that say the
+same thing, and keeps items you added, ticked off or dismissed even when the model doesn't list
+them this time. What you corrected teaches the next lists (corrections.py).
 """
 
 from __future__ import annotations
@@ -42,6 +43,16 @@ class ActionItem:
     snoozed_until: str | None = None  # YYYY-MM-DD: hidden from lists until then
     touched: str | None = None  # YYYY-MM-DD it was last changed by hand (keeps it from going stale)
     kept: bool = False  # brought back from before the fresh-start date
+    owner_was: str | None = None  # the owner the model gave ("" = nobody), when you changed it
+    due_was: str | None = None  # the date the model gave ("" = none), when you changed it
+    added: bool = False  # the model missed it; you typed it in
+
+    @property
+    def by_hand(self) -> bool:
+        """Something about it was set by you."""
+        return bool(self.done or self.dismissed or self.added or self.touched or self.kept or self.done_note
+                    or self.snoozed_until or self.blocked_by or self.project is not None
+                    or self.owner_was is not None or self.due_was is not None)
 
     def __post_init__(self) -> None:
         if not self.id:
@@ -76,31 +87,56 @@ def read_actions(folder: Path) -> list[ActionItem]:
                 snoozed_until=raw.get("snoozed_until") or None,
                 touched=raw.get("touched") or None,
                 kept=bool(raw.get("kept", False)),
+                owner_was=raw.get("owner_was") if isinstance(raw.get("owner_was"), str) else None,
+                due_was=raw.get("due_was") if isinstance(raw.get("due_was"), str) else None,
+                added=bool(raw.get("added", False)),
             )
         )
     return items
 
 
 def write_actions(folder: Path, items: list[ActionItem]) -> Path:
-    """Writes actions.json, keeping what was set by hand (done, project, "not a commitment")
-    from any existing item with the same text."""
+    """Writes actions.json, keeping what was set by hand from an existing item that says the same
+    thing, and existing items you changed that aren't in the new list."""
     path = Path(folder) / ACTIONS_FILE
-    previous = {_key(i.text): i for i in read_actions(folder)}
-    for item in items:
-        old = previous.get(_key(item.text))
-        if old:
-            item.done = old.done
-            item.id = old.id
-            item.project = old.project
-            item.dismissed = old.dismissed
-            item.blocked_by = old.blocked_by
-            item.done_note = old.done_note
-            item.done_at = old.done_at
-            item.snoozed_until = old.snoozed_until
-            item.touched = old.touched
-            item.kept = old.kept
+    left = read_actions(folder)
+    pairs: list[tuple[ActionItem, ActionItem]] = []
+    waiting = []
+    for item in items:  # the same words first, so a near match can't take another's place
+        old = next((o for o in left if _key(o.text) == _key(item.text)), None)
+        if old is None:
+            waiting.append(item)
+        else:
+            left.remove(old)
+            pairs.append((item, old))
+    for item in waiting:
+        near = max(left, key=lambda o: same_item(o.text, item.text), default=None)
+        if near is not None and near.by_hand and same_item(near.text, item.text) >= 0.7:
+            left.remove(near)
+            pairs.append((item, near))
+    for item, old in pairs:
+        for name in ("done", "id", "project", "dismissed", "blocked_by", "done_note", "done_at", "snoozed_until",
+                     "touched", "kept", "owner_was", "due_was", "added"):
+            setattr(item, name, getattr(old, name))
+        if old.owner_was is not None or old.added:
+            item.owner = old.owner
+        if old.due_was is not None or old.added:
+            item.due_date = old.due_date
+    items = [*items, *(o for o in left if o.by_hand)]
     path.write_text(json.dumps({"version": 1, "items": [asdict(i) for i in items]}, indent=2, ensure_ascii=False))
     return path
+
+
+def same_item(a: str, b: str) -> float:
+    """How much two items say the same thing, 0 to 1: the words they share."""
+    from ownscribe.meeting_qa import tokenize
+
+    if _key(a) == _key(b):
+        return 1.0
+    wa, wb = set(tokenize(a)), set(tokenize(b))
+    if len(wa) < 2 or len(wb) < 2:
+        return 0.0
+    return 2 * len(wa & wb) / (len(wa) + len(wb))
 
 
 def _key(text: str) -> str:
@@ -144,12 +180,16 @@ def timed_transcript(result) -> str:
     return "\n".join(lines)
 
 
-def extract_actions(summarizer, result, me: str, meeting_date: date | None = None) -> list[ActionItem]:
-    """Action items in *result*, via the summary model. Empty when there are none."""
+def extract_actions(summarizer, result, me: str, meeting_date: date | None = None,
+                    learned=None) -> list[ActionItem]:
+    """Action items in *result*, via the summary model. Empty when there are none. *learned* is
+    what you corrected before (corrections.load)."""
     from ownscribe.summarization.chunking import truncate_to_tokens
     from ownscribe.summarization.prompts import ACTIONS_PROMPT, ACTIONS_SYSTEM
 
     system = ACTIONS_SYSTEM.format(me=me)
+    if learned is not None:
+        system += learned.prompt(" ".join(seg.reading_text or "" for seg in result.segments))
     when = meeting_date.strftime("%A %Y-%m-%d") if meeting_date else "unknown"
     template = ACTIONS_PROMPT.replace("{date}", when)
     budget = summarizer._input_budget(system, template)

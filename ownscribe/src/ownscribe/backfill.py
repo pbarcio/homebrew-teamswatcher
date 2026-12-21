@@ -80,6 +80,7 @@ def run(config: Config, jobs: list[Job], on_event: Callable[[dict], None], summa
     step counts. A failed step is reported and skipped; the rest carry on."""
     from ownscribe.actions import extract_actions, write_actions
     from ownscribe.chapters import extract_chapters, write_chapters
+    from ownscribe.corrections import load as load_corrections
     from ownscribe.output.export import started_at
     from ownscribe.output.markdown import parse_transcript
     from ownscribe.output.naming import find_transcript, parse_folder_name
@@ -121,7 +122,8 @@ def run(config: Config, jobs: list[Job], on_event: Callable[[dict], None], summa
                             raise ValueError("the transcript couldn't be read")
                         if step == "actions":
                             items = extract_actions(summarizer, result, config.speakers.me_label,
-                                                    started_at(folder).date())
+                                                    started_at(folder).date(),
+                                                    learned=load_corrections(config.output.resolved_dir))
                             write_actions(folder, items)
                         else:
                             chapters = extract_chapters(summarizer, result)

@@ -60,6 +60,7 @@ class ParsedEmail:
     references: list[str] = field(default_factory=list)
     thread_index: str = ""  # Outlook's Thread-Index; its start is the same for the whole thread
     addresses: list[str] = field(default_factory=list)  # from, to and cc
+    to_addresses: list[str] = field(default_factory=list)
 
     @property
     def thread_ids(self) -> set[str]:
@@ -151,6 +152,7 @@ def parse_email(raw: bytes) -> ParsedEmail:
         references=re.findall(r"<([^<>\s]+)>", str(msg.get("References", ""))),
         thread_index=str(msg.get("Thread-Index", "")).strip(),
         addresses=sorted({a.lower() for _, a in everyone if a}),
+        to_addresses=[a.lower() for _, a in getaddresses([str(v) for v in msg.get_all("To", [])]) if a],
     )
 
 
@@ -200,7 +202,7 @@ def _newer(email: ParsedEmail, info: dict) -> bool:
 
 
 def _update_thread(folder: Path, info: dict, email: ParsedEmail, source: Path, project: str | None,
-                   summarizer, me: str) -> dict:
+                   summarizer, me: str, learned=None) -> dict:
     """Puts the newer email of a thread in its folder, keeping the earlier one and its commitments."""
     earlier = folder / EARLIER_DIR
     earlier.mkdir(exist_ok=True)
@@ -239,7 +241,7 @@ def _update_thread(folder: Path, info: dict, email: ParsedEmail, source: Path, p
     if summarizer is not None and email.body.strip():
         existing = read_actions(folder)
         known = {re.sub(r"\W+", " ", i.text.lower()).strip() for i in existing}
-        fresh = [i for i in extract_from_email(summarizer, email, me)
+        fresh = [i for i in extract_from_email(summarizer, email, me, learned)
                  if re.sub(r"\W+", " ", i.text.lower()).strip() not in known]
         added = len(fresh)
         write_actions(folder, existing + fresh)
@@ -248,13 +250,15 @@ def _update_thread(folder: Path, info: dict, email: ParsedEmail, source: Path, p
 
 
 def import_email(output_dir: Path, source: Path, project: str | None = None, meeting: str | None = None,
-                 summarizer=None, me: str = "Me") -> dict:
+                 summarizer=None, me: str = "Me", learned=None,
+                 filed: list[tuple[Path, dict]] | None = None) -> dict:
     """Files one email. Returns {"status": added|duplicate|copy|updated|older, "folder", "subject",
-    "existing", "items"}; with a summarizer, the commitments in it are listed too."""
+    "existing", "items"}; with a summarizer, the commitments in it are listed too, helped by what
+    you corrected before (*learned*). *filed* is all_emails(), when the caller has it."""
     raw = Path(source).read_bytes()
     email = parse_email(raw)
     digest = email.content_hash
-    found = all_emails(output_dir)
+    found = all_emails(output_dir) if filed is None else filed
     for folder, info in found:
         ids = set(info.get("message_ids") or []) | {info.get("message_id")}
         if email.message_id and email.message_id in ids:
@@ -268,7 +272,7 @@ def import_email(output_dir: Path, source: Path, project: str | None = None, mee
             if not _newer(email, info):
                 return {"status": OLDER, "folder": str(folder), "existing": str(folder),
                         "subject": email.subject, "items": 0}
-            return _update_thread(folder, info, email, Path(source), project, summarizer, me)
+            return _update_thread(folder, info, email, Path(source), project, summarizer, me, learned)
     folder = emails_folder(output_dir) / _folder_name(email, digest)
     folder.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(source, folder / MESSAGE_FILE)
@@ -294,7 +298,7 @@ def import_email(output_dir: Path, source: Path, project: str | None = None, mee
     (folder / INFO_FILE).write_text(json.dumps(info, indent=2, ensure_ascii=False))
     items: list[ActionItem] = []
     if summarizer is not None and email.body.strip():
-        items = extract_from_email(summarizer, email, me)
+        items = extract_from_email(summarizer, email, me, learned)
         write_actions(folder, items)
     return {"status": ADDED, "folder": str(folder), "existing": None, "subject": email.subject,
             "items": len(items)}
@@ -320,7 +324,7 @@ Email:
 {body}"""
 
 
-def extract_from_email(summarizer, email: ParsedEmail, me: str) -> list[ActionItem]:
+def extract_from_email(summarizer, email: ParsedEmail, me: str, learned=None) -> list[ActionItem]:
     schema = {
         "type": "object",
         "properties": {"items": {"type": "array", "items": {
@@ -333,7 +337,8 @@ def extract_from_email(summarizer, email: ParsedEmail, me: str) -> list[ActionIt
     sent = email.sent.strftime("%A %Y-%m-%d") if email.sent else "unknown"
     prompt = EMAIL_PROMPT.format(date=sent, sender=email.sender or "the sender", to=", ".join(email.to) or "you",
                                  subject=email.subject, body=email.body[:12000], me=me)
-    reply = summarizer.chat(EMAIL_SYSTEM.format(me=me), prompt, json_mode=True, json_schema=schema)
+    system = EMAIL_SYSTEM.format(me=me) + (learned.prompt(email.body) if learned is not None else "")
+    reply = summarizer.chat(system, prompt, json_mode=True, json_schema=schema)
     start, end = reply.find("{"), reply.rfind("}")
     if start < 0 or end <= start:
         return []
