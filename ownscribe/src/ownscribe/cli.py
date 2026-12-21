@@ -940,6 +940,31 @@ def speakers_clues(ctx: click.Context, folder: str, apply_names: bool, undo_name
         click.echo("No names found in the conversation.")
 
 
+@speakers.command("ignore")
+@click.argument("folder", type=click.Path(exists=True, file_okay=False))
+@click.argument("labels", nargs=-1, required=True)
+@click.option("--undo", is_flag=True, help="Ask about these voices again.")
+@click.option("--json", "as_json", is_flag=True, help="Print JSON (for apps).")
+def speakers_ignore(folder: str, labels: tuple[str, ...], undo: bool, as_json: bool) -> None:
+    """Stop asking about unnamed voices: ownscribe speakers ignore FOLDER "Speaker 7".
+
+    For a voice you won't name, such as several people mixed into one. It keeps its label in
+    the transcript. --undo asks about it again.
+    """
+    import json
+    from pathlib import Path
+
+    from ownscribe.speakers.assign import set_ignored
+
+    changed = set_ignored(Path(folder).resolve(), list(labels), ignored=not undo)
+    if as_json:
+        click.echo(json.dumps({"ignored" if not undo else "restored": changed}, ensure_ascii=False))
+    elif changed:
+        click.echo(("Asking about again: " if undo else "Ignored: ") + ", ".join(changed))
+    else:
+        click.echo("Nothing changed.")
+
+
 @cli.group()
 def actions() -> None:
     """Action items from your meetings (who does what, by when)."""

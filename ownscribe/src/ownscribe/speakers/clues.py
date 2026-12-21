@@ -216,7 +216,8 @@ def folder_clues(folder: Path) -> tuple[dict | None, list[Verdict]]:
     if record is None or transcript is None:
         return record, []
     speakers = record["speakers"]
-    unnamed = {s["label"] for s in speakers if not s.get("named") and s.get("label") != record.get("them")}
+    unnamed = {s["label"] for s in speakers
+               if not s.get("named") and not s.get("ignored") and s.get("label") != record.get("them")}
     if not unnamed:
         return record, []
     turns = parse_transcript(transcript.read_text(errors="replace"))
@@ -230,7 +231,7 @@ def save_clues(folder: Path, record: dict, verdicts: list[Verdict]) -> None:
     by_speaker = {v.speaker: v for v in verdicts}
     for s in record["speakers"]:
         v = by_speaker.get(s.get("label"))
-        if v is None or s.get("named"):
+        if v is None or s.get("named") or s.get("ignored"):
             continue
         s["suggestion"] = v.name
         s["suggestion_source"] = "conversation"

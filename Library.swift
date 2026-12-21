@@ -584,7 +584,8 @@ final class LibraryModel: ObservableObject {
                let speakers = record["speakers"] as? [[String: Any]] {
                 hasSpeakers = !speakers.isEmpty
                 unnamed = speakers.filter {
-                    !($0["named"] as? Bool ?? false) && (($0["label"] as? String) ?? "").hasPrefix("Speaker ")
+                    !($0["named"] as? Bool ?? false) && !($0["ignored"] as? Bool ?? false)
+                        && (($0["label"] as? String) ?? "").hasPrefix("Speaker ")
                 }.count
             }
             var kind = "call"
@@ -2063,6 +2064,7 @@ struct MeetingDetailView: View {
                             }
                             .disabled(model.busyMessage != nil)
                         }
+                        ignoreControl
                         Button("Name Speakers…") { model.speakersSheet = meeting.id }
                     }
                     .font(.callout)
@@ -2158,6 +2160,36 @@ struct MeetingDetailView: View {
     /// Voices named automatically from the conversation (shown once, until reviewed).
     @State private var autoNamed: [String] = []
 
+    /// Unnamed voices still to name ("Speaker 7"), for Ignore.
+    @State private var unnamedLabels: [String] = []
+
+    /// Stops asking about a voice: one you won't name, such as several people mixed into one.
+    @ViewBuilder private var ignoreControl: some View {
+        if unnamedLabels.count == 1, let label = unnamedLabels.first {
+            Button("Ignore") { ignore([label]) }
+                .help("Stop asking about \(label), for a voice you won't name (several people mixed into one, say). "
+                      + "Name Speakers can ask about it again.")
+                .disabled(model.busyMessage != nil)
+        } else if unnamedLabels.count > 1 {
+            Menu("Ignore") {
+                ForEach(unnamedLabels, id: \.self) { label in
+                    Button(label) { ignore([label]) }
+                }
+                Divider()
+                Button("All \(unnamedLabels.count) Voices") { ignore(unnamedLabels) }
+            }
+            .fixedSize()
+            .help("Stop asking about a voice you won't name (several people mixed into one, say). "
+                  + "Name Speakers can ask about it again.")
+            .disabled(model.busyMessage != nil)
+        }
+    }
+
+    private func ignore(_ labels: [String]) {
+        model.run(["speakers", "ignore", meeting.folder.path] + labels,
+                  message: labels.count == 1 ? "Ignoring \(labels[0])…" : "Ignoring the voices…")
+    }
+
     private var suggestedSentence: String {
         let names = suggested.map { "\($0.label) is probably \($0.name)" }
         return ListFormatter.localizedString(byJoining: names) + "."
@@ -2169,11 +2201,17 @@ struct MeetingDetailView: View {
               let record = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let list = record["speakers"] as? [[String: Any]] else {
             suggested = []
+            unnamedLabels = []
             autoNamed = []
             return
         }
+        unnamedLabels = list.compactMap { s in
+            guard !(s["named"] as? Bool ?? false), !(s["ignored"] as? Bool ?? false),
+                  let label = s["label"] as? String, label.hasPrefix("Speaker ") else { return nil }
+            return label
+        }
         suggested = list.compactMap { s in
-            guard !(s["named"] as? Bool ?? false), let label = s["label"] as? String,
+            guard !(s["named"] as? Bool ?? false), !(s["ignored"] as? Bool ?? false), let label = s["label"] as? String,
                   let name = s["suggestion"] as? String else { return nil }
             let clue = (s["clues"] as? [[String: Any]])?.first?["text"] as? String
             return (label, name, clue)

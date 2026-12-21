@@ -303,3 +303,37 @@ class TestCli:
             assert runner.invoke(cli, ["speakers", "name", str(folder), "nonsense"]).exit_code == 2
             assert "Forgot Sarah." in runner.invoke(cli, ["voices", "forget", "Sarah"]).output
             assert "No voices" in runner.invoke(cli, ["voices", "list"]).output
+
+
+def test_ignore_voice_drops_suggestions_and_undo(tmp_path):
+    from ownscribe.speakers.assign import set_ignored
+    from ownscribe.speakers.clues import folder_clues
+
+    record = {"version": 1, "me": "Me", "them": "Them", "speakers": [
+        {"label": "Speaker 7", "seconds": 30, "samples": [], "named": False,
+         "suggestion": "Wendy", "suggestion_source": "conversation", "clues": [{"at": 1}], "clue_count": 1},
+        {"label": "Sarah", "seconds": 10, "samples": [], "named": True},
+    ]}
+    (tmp_path / "speakers.json").write_text(json.dumps(record))
+    assert set_ignored(tmp_path, ["Speaker 7", "Sarah"]) == ["Speaker 7"]
+    s7 = read_record(tmp_path)["speakers"][0]
+    assert s7["ignored"] is True and "suggestion" not in s7 and "clues" not in s7
+    (tmp_path / "transcript.md").write_text("**Sarah** [0:01]: hi Wendy\n\n**Speaker 7** [0:03]: hello\n")
+    _, verdicts = folder_clues(tmp_path)
+    assert verdicts == []
+    assert set_ignored(tmp_path, ["Speaker 7"]) == []
+    assert set_ignored(tmp_path, ["Speaker 7"], ignored=False) == ["Speaker 7"]
+    assert "ignored" not in read_record(tmp_path)["speakers"][0]
+
+
+def test_naming_an_ignored_voice_clears_it(tmp_path):
+    from ownscribe.speakers.assign import set_ignored
+    from ownscribe.speakers.rename import rename_speakers
+
+    record = {"version": 1, "me": "Me", "them": "Them",
+              "speakers": [{"label": "Speaker 2", "seconds": 5, "samples": [], "named": False}]}
+    (tmp_path / "speakers.json").write_text(json.dumps(record))
+    set_ignored(tmp_path, ["Speaker 2"])
+    rename_speakers(tmp_path, {"Speaker 2": "Wendy"}, remember=False)
+    s = read_record(tmp_path)["speakers"][0]
+    assert s["label"] == "Wendy" and s["named"] and "ignored" not in s

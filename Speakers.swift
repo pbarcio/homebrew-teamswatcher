@@ -56,6 +56,8 @@ final class SpeakerEntry: ObservableObject, Identifiable {
     let clueCount: Int
     /// Named automatically because the conversation showed it more than once.
     let autoNamed: Bool
+    /// A voice you chose not to name (several people mixed into one, say): not asked about.
+    let ignored: Bool
     @Published var name: String
 
     init(_ object: [String: Any]) {
@@ -76,6 +78,7 @@ final class SpeakerEntry: ObservableObject, Identifiable {
         }
         clueCount = (object["clue_count"] as? NSNumber)?.intValue ?? clues.count
         autoNamed = object["auto_named"] as? Bool ?? false
+        ignored = object["ignored"] as? Bool ?? false
         name = named ? label : ""
     }
 
@@ -173,7 +176,31 @@ final class SpeakersModel: ObservableObject {
     }
 
     /// Unnamed voices with a suggested name.
-    var suggestions: [SpeakerEntry] { speakers.filter { !$0.named && $0.suggestion != nil } }
+    var suggestions: [SpeakerEntry] { speakers.filter { !$0.named && !$0.ignored && $0.suggestion != nil } }
+
+    /// Stops (or starts again) asking about a voice, keeping names typed but not saved yet.
+    func setIgnored(_ entry: SpeakerEntry, _ ignored: Bool) {
+        let folder = self.folder
+        let typed = Dictionary(speakers.map { ($0.label, $0.name) }, uniquingKeysWith: { a, _ in a })
+        saving = true
+        error = nil
+        var args = ["speakers", "ignore", folder, entry.label, "--json"]
+        if !ignored { args.insert("--undo", at: 4) }
+        OwnscribeJSON.run(ownscribePath, args) { [weak self] data in
+            guard let self else { return }
+            self.saving = false
+            self.load(folder: folder)
+            for row in self.speakers where !row.named && !row.ignored {
+                if let name = typed[row.label], !name.isEmpty { row.name = name }
+            }
+            if data == nil {
+                self.error = "Couldn't change it."
+            } else {
+                self.message = ignored ? "\(entry.label) won't be asked about." : "\(entry.label) is back to name."
+            }
+            self.onSaved?(folder)
+        }
+    }
 
     /// Fills in every suggested name and saves.
     func acceptAll() {
@@ -198,6 +225,7 @@ final class SpeakersModel: ObservableObject {
 
     var changes: [String] {
         speakers.compactMap { entry in
+            guard !entry.ignored else { return nil }
             let name = entry.name.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !name.isEmpty, name != entry.label else { return nil }
             return "\(entry.label)=\(name)"
@@ -292,7 +320,8 @@ struct SpeakersView: View {
                 Form {
                     Section {
                         Text("Type a name for each voice, or leave it blank. Giving two voices the same "
-                             + "name makes them one person."
+                             + "name makes them one person. Ignore a voice you won't name, such as several "
+                             + "people mixed into one."
                              + (model.audio == nil ? "" : " Press ▶ to hear a line."))
                             .font(.callout)
                             .foregroundColor(.secondary)
@@ -314,7 +343,8 @@ struct SpeakersView: View {
                         SpeakerRow(entry: entry, attendees: model.attendees.filter { name in
                             !model.speakers.contains { $0 !== entry && $0.name == name }
                         }, undo: { model.undo(entry) }, audio: model.audio, player: model.player,
-                           knownPeople: model.namesToSuggest)
+                           knownPeople: model.namesToSuggest,
+                           setIgnored: { model.setIgnored(entry, $0) }, busy: model.saving)
                     }
                     Section {
                         if model.canRemember {
@@ -368,6 +398,8 @@ struct SpeakerRow: View {
     var audio: URL? = nil
     var player: SnippetPlayer? = nil
     var knownPeople: [String: Int] = [:]
+    var setIgnored: (Bool) -> Void = { _ in }
+    var busy = false
 
     var body: some View {
         Section {
@@ -385,27 +417,32 @@ struct SpeakerRow: View {
                         .textSelection(.enabled)
                 }
             }
-            HStack {
-                NameField(text: $entry.name, prompt: entry.label, names: knownPeople)
-                if !attendees.isEmpty {
-                    Menu("Invited") {
-                        ForEach(attendees, id: \.self) { name in
-                            Button(name) { entry.name = name }
+            if entry.ignored {
+                Text("Ignored: it keeps the label \(entry.label) and isn't asked about.")
+                    .font(.caption).foregroundColor(.secondary)
+            } else {
+                HStack {
+                    NameField(text: $entry.name, prompt: entry.label, names: knownPeople)
+                    if !attendees.isEmpty {
+                        Menu("Invited") {
+                            ForEach(attendees, id: \.self) { name in
+                                Button(name) { entry.name = name }
+                            }
                         }
+                        .menuStyle(.borderlessButton)
+                        .fixedSize()
+                        .help("People invited to this meeting, from your calendar")
                     }
-                    .menuStyle(.borderlessButton)
-                    .fixedSize()
-                    .help("People invited to this meeting, from your calendar")
+                    if let suggestion = entry.suggestion, entry.name != suggestion {
+                        Button("Use “\(suggestion)”") { entry.name = suggestion }
+                            .help(entry.suggestionNote ?? "")
+                    }
                 }
-                if let suggestion = entry.suggestion, entry.name != suggestion {
-                    Button("Use “\(suggestion)”") { entry.name = suggestion }
-                        .help(entry.suggestionNote ?? "")
+                if let note = entry.suggestionNote, entry.name.isEmpty {
+                    Text(note).font(.caption).foregroundColor(.secondary)
                 }
             }
-            if let note = entry.suggestionNote, entry.name.isEmpty {
-                Text(note).font(.caption).foregroundColor(.secondary)
-            }
-            if !entry.clues.isEmpty && (entry.autoNamed || !entry.named) {
+            if !entry.ignored && !entry.clues.isEmpty && (entry.autoNamed || !entry.named) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(entry.autoNamed ? "Why it's \(entry.label):" : "Why:")
                         .font(.caption.bold()).foregroundColor(.secondary)
@@ -440,6 +477,20 @@ struct SpeakerRow: View {
                     Button("Undo", action: undo)
                         .controlSize(.small)
                         .help("Put this voice back as unnamed, with \(entry.label) as a suggestion")
+                }
+                if entry.ignored {
+                    Text("ignored").font(.caption).foregroundColor(.secondary)
+                    Spacer()
+                    Button("Ask Again") { setIgnored(false) }
+                        .controlSize(.small)
+                        .disabled(busy)
+                        .help("Ask about this voice again")
+                } else if !entry.named {
+                    Spacer()
+                    Button("Ignore") { setIgnored(true) }
+                        .controlSize(.small)
+                        .disabled(busy)
+                        .help("Stop asking about this voice, for one you won't name (several people mixed into one, say)")
                 }
             }
         }

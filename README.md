@@ -225,7 +225,7 @@ Ask across all your transcripts ("what did we decide about the go-live date?"). 
 Your own lines always carry your name. The other side is one audio track, so voices are told apart on the Mac with two small models (about 40 MB).
 
 - **Named from the conversation:** when the same name ("Hey Mike", "This is Dev from IT") points at the same voice at least twice, that voice is named, with **Show Why** and **Undo**. A single clue becomes a suggestion.
-- **Name Speakers…** shows each voice with a few things they said, with ▶ to hear each line when the audio was kept. As you type a name, matching people from your meetings appear below: click one or press ⇥. **Accept All** takes every suggestion. Giving two voices the same name merges them.
+- **Name Speakers…** shows each voice with a few things they said, with ▶ to hear each line when the audio was kept. As you type a name, matching people from your meetings appear below: click one or press ⇥. **Accept All** takes every suggestion. Giving two voices the same name merges them. **Ignore** (there or in the meeting's banner) stops asking about a voice you won't name, such as several people mixed into one: it keeps its label and drops out of Review; **Ask Again** brings it back.
 - **Remember voices** (off by default, **Settings › People & Language**) recognizes people you've named in later calls. Voiceprints stay in `~/.local/share/ownscribe/voices.json`.
 
 Similar voices can share a label, and a bad line can split one person in two; fix either in Name Speakers.

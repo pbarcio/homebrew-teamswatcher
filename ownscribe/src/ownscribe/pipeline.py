@@ -1380,7 +1380,7 @@ def _do_transcribe_and_summarize(
                 logging.getLogger(__name__).warning("Could not look for names in the conversation", exc_info=True)
         record = read_record(out_dir) or {}
         unnamed_left = sum(1 for s in record.get("speakers", [])
-                           if not s.get("named") and s.get("label") != record.get("them"))
+                           if not s.get("named") and not s.get("ignored") and s.get("label") != record.get("them"))
     _write_result_file(
         output_dir=out_dir,
         transcript=transcript_path,

@@ -162,3 +162,26 @@ def read_record(folder: Path) -> dict | None:
 
 def unnamed_count(infos: list[SpeakerInfo]) -> int:
     return sum(1 for i in infos if not i.named)
+
+
+def set_ignored(folder: Path, labels: list[str], ignored: bool = True) -> list[str]:
+    """Marks unnamed voices as ignored (or not): ones you won't name, such as several people
+    mixed into one voice. They keep their label in the transcript, but no longer count as voices
+    to name and get no name suggestions. Returns the labels changed."""
+    record = read_record(folder)
+    if record is None:
+        return []
+    changed: list[str] = []
+    for s in record["speakers"]:
+        if s.get("label") not in labels or s.get("named") or bool(s.get("ignored")) == ignored:
+            continue
+        if ignored:
+            s["ignored"] = True
+            for key in ("suggestion", "suggestion_source", "clues", "clue_count"):
+                s.pop(key, None)
+        else:
+            s.pop("ignored", None)
+        changed.append(s["label"])
+    if changed:
+        (folder / RECORD_FILE).write_text(json.dumps(record, indent=2, ensure_ascii=False) + "\n")
+    return changed

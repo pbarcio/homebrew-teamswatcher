@@ -138,6 +138,7 @@ def rename_speakers(
                 speaker["label"] = names[old]
                 speaker["named"] = True
                 speaker["recognized"] = False
+                speaker.pop("ignored", None)
                 speaker.pop("suggestion", None)
                 speaker.pop("suggestion_source", None)
             same = next((m for m in merged if m.get("label") == speaker.get("label")), None)
