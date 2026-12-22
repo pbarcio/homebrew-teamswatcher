@@ -228,11 +228,7 @@ final class DraftModel: ObservableObject {
         case "error": error = object["message"] as? String
         case "sources":
             let list = object["sources"] as? [[String: Any]] ?? []
-            sources = list.map { s in
-                AskSource(ref: s["ref"] as? Int ?? 0, title: s["title"] as? String ?? "",
-                          date: s["date"] as? String ?? "", time: s["time"] as? String ?? "",
-                          at: s["at"] as? String ?? "", notes: s["notes"] as? String ?? "")
-            }
+            sources = list.map(AskSource.init(json:))
             for s in list {
                 if let ref = s["ref"] as? Int, let folder = s["folder"] as? String {
                     folders[ref] = (folder, s["at"] as? String ?? "")

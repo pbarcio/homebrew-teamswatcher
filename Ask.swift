@@ -37,6 +37,23 @@ struct AskSource: Identifiable {
     }
 }
 
+extension AskSource {
+    /// One entry of ownscribe's "sources" event (Ask and Draft a Reply).
+    init(json s: [String: Any]) {
+        self.init(ref: s["ref"] as? Int ?? 0,
+                  title: s["title"] as? String ?? "",
+                  date: s["date"] as? String ?? "",
+                  time: s["time"] as? String ?? "",
+                  at: s["at"] as? String ?? "",
+                  notes: s["notes"] as? String ?? "",
+                  kind: s["kind"] as? String ?? "",
+                  folder: s["folder"] as? String ?? "",
+                  start: (s["start"] as? NSNumber)?.doubleValue,
+                  item: s["item"] as? String ?? "",
+                  origin: s["origin"] as? String ?? "")
+    }
+}
+
 final class AskExchange: ObservableObject, Identifiable {
     let id = UUID()
     let question: String
@@ -162,19 +179,7 @@ final class AskModel: ObservableObject {
             exchange.answer = object["text"] as? String ?? exchange.answer
         case "sources":
             let list = object["sources"] as? [[String: Any]] ?? []
-            exchange.sources = list.map { s in
-                AskSource(ref: s["ref"] as? Int ?? 0,
-                          title: s["title"] as? String ?? "",
-                          date: s["date"] as? String ?? "",
-                          time: s["time"] as? String ?? "",
-                          at: s["at"] as? String ?? "",
-                          notes: s["notes"] as? String ?? "",
-                          kind: s["kind"] as? String ?? "",
-                          folder: s["folder"] as? String ?? "",
-                          start: (s["start"] as? NSNumber)?.doubleValue,
-                          item: s["item"] as? String ?? "",
-                          origin: s["origin"] as? String ?? "")
-            }
+            exchange.sources = list.map(AskSource.init(json:))
         case "error":
             exchange.error = object["message"] as? String
         default:
