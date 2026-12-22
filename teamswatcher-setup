@@ -77,6 +77,25 @@ running_path() {
   for pid in $(pgrep -x "$APP_NAME" 2>/dev/null); do ps -o comm= -p "$pid" 2>/dev/null; done
 }
 
+# What ownscribe is doing now, a line each: process ID, running time, and "recording or
+# transcribing a call" or the command. Leaves out "ownscribe mcp" (the read-only server Claude
+# Code keeps running: safe to update under) and the `script` that wraps a recording.
+ownscribe_jobs() {
+  ps -axww -o pid=,etime=,args= | OWNSCRIBE_EXE="$HOME/.local/bin/ownscribe" awk '
+    {
+      exe = ENVIRON["OWNSCRIBE_EXE"]
+      at = index($0, exe)
+      if (!at || $3 ~ /(^|\/)script$/) next
+      rest = substr($0, at + length(exe))
+      if (rest != "" && substr(rest, 1, 1) != " ") next
+      sub(/^ +/, "", rest)
+      if (rest ~ /^mcp( |$)/) next
+      if (rest == "" || rest ~ /^-/ || rest ~ /^(transcribe|resume|import)( |$)/) what = "recording or transcribing a call"
+      else what = "ownscribe " substr(rest, 1, 80)
+      printf "  %s  %s  %s\n", $1, $2, what
+    }'
+}
+
 quit_app() {
   if pgrep -x "$APP_NAME" >/dev/null 2>&1; then
     osascript -e "quit app \"$APP_NAME\"" >/dev/null 2>&1 || pkill -x "$APP_NAME" || true
@@ -96,10 +115,21 @@ if (( major < 14 )) || { (( major == 14 )) && (( minor < 2 )); }; then
   die "macOS 14.2 or later is required (found $os_ver)."
 fi
 xcode-select -p >/dev/null 2>&1 || die "Xcode Command Line Tools are missing. Run: xcode-select --install"
-# A recording or transcription in progress. "ownscribe mcp" (the read-only server Claude
-# Code keeps running) doesn't count: it's safe to update under it.
-if pgrep -lf "$HOME/.local/bin/ownscribe" 2>/dev/null | grep -vqE "/ownscribe mcp( |$)"; then
-  die "ownscribe is recording or processing right now. Re-run when it has finished."
+# Wait out TeamsWatcher's quick background jobs (the Mail check, "Looks done?"); a recording,
+# or anything still running after that, stops the update and is listed.
+jobs="$(ownscribe_jobs)"
+if [[ -n "$jobs" ]] && ! grep -q "recording" <<< "$jobs"; then
+  echo "Waiting for ownscribe to finish a background job..."
+  for _ in {1..20}; do
+    sleep 1
+    jobs="$(ownscribe_jobs)"
+    if [[ -z "$jobs" ]] || grep -q "recording" <<< "$jobs"; then break; fi
+  done
+fi
+if [[ -n "$jobs" ]]; then
+  printf '%s\n' "ownscribe is still running (process, running for, what):" "$jobs" >&2
+  echo "Left over from an earlier call? Stop it with: kill -INT PROCESS" >&2
+  die "ownscribe is busy. Re-run when it has finished."
 fi
 echo "macOS $os_ver on Apple Silicon: OK"
 
