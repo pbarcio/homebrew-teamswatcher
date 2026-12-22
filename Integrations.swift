@@ -73,15 +73,16 @@ final class CalendarLink {
         return meetings(from: start, to: start.addingTimeInterval(86400))
     }
 
-    /// The meeting going on at *date*: started up to 10 minutes later than planned, or up to
-    /// 15 minutes early. Online meetings (with a Teams, Zoom or Meet link) win ties.
-    func meeting(at date: Date) -> CalendarMeeting? {
-        let candidates = meetings(from: date.addingTimeInterval(-6 * 3600), to: date.addingTimeInterval(15 * 60))
+    /// The meetings a call starting at *date* could be, likeliest first: under way (or over by less
+    /// than 10 minutes) or starting within 15 minutes. Online meetings (with a Teams, Zoom or Meet
+    /// link) come first, then the closest start.
+    func candidates(at date: Date) -> [CalendarMeeting] {
+        meetings(from: date.addingTimeInterval(-6 * 3600), to: date.addingTimeInterval(15 * 60))
             .filter { $0.start.addingTimeInterval(-15 * 60) <= date && date <= $0.end.addingTimeInterval(10 * 60) }
-        return candidates.min { a, b in
-            if a.isOnline != b.isOnline { return a.isOnline }
-            return abs(a.start.timeIntervalSince(date)) < abs(b.start.timeIntervalSince(date))
-        }
+            .sorted { a, b in
+                if a.isOnline != b.isOnline { return a.isOnline }
+                return abs(a.start.timeIntervalSince(date)) < abs(b.start.timeIntervalSince(date))
+            }
     }
 
     private static func declined(_ event: EKEvent) -> Bool {

@@ -532,6 +532,7 @@ let genericTitleParts: Set<String> = [
     "microsoft teams", "microsoft teams (work or school)", "microsoft teams classic", "teams",
     "zoom", "zoom meeting", "zoom workplace", "zoom.us", "webex", "cisco webex meetings", "webex meetings",
     "meeting", "meeting compact view", "call", "calling", "sharing control bar", "screen sharing",
+    "teams nrc", "microsoft teams nrc",  // a background window of Teams', open during any call
     "notification", "microsoft teams notification", "slack", "huddle", "lobby", "pre-join",
 ]
 
@@ -638,18 +639,36 @@ final class Session {
     var kind = "call"
     /// "Last time in this meeting" was looked up for the title.
     var briefChecked = false
-    /// The calendar event going on when recording started.
-    var calendarTitle: String?
-    var attendees: [String] = []
+    /// The calendar meetings this call could be, likeliest first (from when recording started).
+    var calendarCandidates: [CalendarMeeting] = []
+
+    /// The calendar meeting this call is: the one a window is named after, else the likeliest.
+    var calendarMeeting: CalendarMeeting? {
+        let windows = titleVotes.keys.map(Self.plain).filter { $0.count >= 4 }
+        return calendarCandidates.first { event in
+            let name = Self.plain(event.title)
+            return name.count >= 4 && windows.contains { $0.contains(name) || name.contains($0) }
+        } ?? calendarCandidates.first
+    }
+
+    /// Letters and digits only, so "ACWM – SAP to AIF…" matches "ACWM - SAP to AIF API".
+    private static func plain(_ title: String) -> String {
+        title.lowercased().split { !$0.isLetter && !$0.isNumber }.joined(separator: " ")
+    }
+
+    var attendees: [String] { calendarMeeting?.attendees ?? [] }
     /// The calendar invite's text (agenda), for the summary.
-    var invite = ""
+    var invite: String { calendarMeeting?.notes ?? "" }
     /// Discard This Call: ownscribe deletes the recording instead of transcribing it.
     var discard = false
 
-    /// The meeting's name from its window, or else from the calendar.
+    /// The meeting's name: from the calendar when an online meeting is on (or about to start), since the
+    /// meeting app has other windows too; else from its window; else any calendar event.
     var meetingTitle: String? {
-        titleVotes.max { a, b in a.value == b.value ? a.key.count < b.key.count : a.value < b.value }?.key
-            ?? calendarTitle
+        let event = calendarMeeting
+        if let event, event.isOnline, event.start.timeIntervalSince(started) <= 5 * 60 { return event.title }
+        return titleVotes.max { a, b in a.value == b.value ? a.key.count < b.key.count : a.value < b.value }?.key
+            ?? event?.title
     }
 
     init(process: Process, stdinPipe: Pipe, logURL: URL, resultURL: URL, optionsURL: URL,
@@ -1416,11 +1435,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         session.appBundlePrefixes = kind == "call" ? app?.bundlePrefixes ?? [] : []
         session.liveServer = liveServer
         session.kind = kind
-        if kind == "call", config.useCalendar, let event = eventKit.meeting(at: Date()) {
-            session.calendarTitle = event.title
-            session.attendees = event.attendees
-            session.invite = event.notes
-            log("Calendar: \(event.title) with \(event.attendees.count) invited")
+        if kind == "call", config.useCalendar {
+            session.calendarCandidates = eventKit.candidates(at: session.started)
+            if session.calendarCandidates.isEmpty { log("Calendar: no meeting around now") }
+            for event in session.calendarCandidates {
+                log("Calendar: \(event.title) with \(event.attendees.count) invited\(event.isOnline ? "" : ", no online link")")
+            }
         }
         session.writeOptions(saveRecording: config.saveRecording, createSummary: config.createSummary)
         process.terminationHandler = { [weak self] proc in

@@ -44,7 +44,7 @@ Setup re-signs an installed copy when a better certificate turns up. Allow the p
 - **Action items** with who, by when and the moment they were agreed. They feed [I Owe and Waiting On](#commitments-i-owe-and-waiting-on).
 - **Chapters:** each topic with a line on what was said.
 - **A follow-up email draft** to send the others.
-- **The real meeting name**, from the Teams window, the calendar or what was said.
+- **The real meeting name**, from the calendar, the Teams window or what was said.
 - **Bookmarks:** press **⌃⌥B** in any app during a call to mark a moment. They show as ★ lines in the transcript, and the summary covers them.
 - **A notification when it's done**, with **Open Notes**, **Open Follow-up Email** and **Name Speakers**.
 
