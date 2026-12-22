@@ -128,7 +128,7 @@ Everything that needs sorting, in one list, with a count in the sidebar:
 - **The top card** (with the calendar on): your next meeting, how long until it starts, who's invited and a line on what's between you, with **Prepare** for the whole page, and the rest of today beside it. Without a meeting ahead, it shows your latest call with its gist and **Follow-up Email**.
 - **Later today:** the remaining meetings, each with its brief. Earlier meetings fold away, with their recordings.
 - **Today's calls** (or the last day's, first thing): the gist of each, with **Follow-up Email** and **Name voices** one click away.
-- **Due:** what you owe that's overdue or due today, to tick off (and say what you did). With nothing due, the newest things you owe without a date.
+- **Due:** what you owe that's overdue, due today or due in the next two working days, to tick off (and say what you did). With nothing due soon, the newest things you owe without a date.
 - **Inbox:** how much there is to sort, by kind.
 - **Waiting a week or more**, with **Nudge…**.
 - **Active projects:** only those with a meeting in the last two weeks or something due within a week, with what you owe, what you're waiting on, the last meeting and the next milestone. The rest are a click away in Project Status.

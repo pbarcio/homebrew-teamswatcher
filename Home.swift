@@ -416,14 +416,35 @@ struct HomeView: View {
                                 to: calendar.startOfDay(for: Date())).day ?? 0
     }
 
-    /// Overdue and due today; with nothing due, the newest things you owe without a date.
+    private struct ComingDay: Identifiable {
+        let id: String  // YYYY-MM-DD
+        let name: String
+    }
+
+    /// The days after today to warn about: through the second working day from now, so tomorrow and the
+    /// day after, and on a Friday also Monday and Tuesday.
+    private var comingDays: [ComingDay] {
+        var days: [ComingDay] = []
+        var working = 0
+        for offset in 1...7 where working < 2 {
+            guard let date = calendar.date(byAdding: .day, value: offset, to: Date()) else { break }
+            if !calendar.isDateInWeekend(date) { working += 1 }
+            days.append(ComingDay(id: DigestModel.dayString(date),
+                                  name: offset == 1 ? "Tomorrow" : date.formatted(.dateTime.weekday(.wide))))
+        }
+        return days
+    }
+
+    /// Overdue, due today and in the next two working days; with none of those, the newest things you
+    /// owe without a date.
     @ViewBuilder private var dueSection: some View {
         let mine = model.iOwe.filter(model.isActive)
         let overdue = mine.filter { ($0.dueDate ?? "9999") < todayString }.sorted { ($0.dueDate ?? "") < ($1.dueDate ?? "") }
         let dueToday = mine.filter { $0.dueDate == todayString }
-        if overdue.isEmpty && dueToday.isEmpty {
+        let coming = comingDays.filter { next in mine.contains { $0.dueDate == next.id } }
+        if overdue.isEmpty && dueToday.isEmpty && coming.isEmpty {
             let undated = mine.filter { $0.dueDate == nil }.sorted { $0.started > $1.started }
-            section("Nothing due today", "hand.raised") {
+            section("Nothing due soon", "hand.raised") {
                 if undated.isEmpty {
                     Text(mine.isEmpty ? "You don't owe anything right now." : "Everything you owe has a later date.")
                         .foregroundColor(.secondary)
@@ -433,9 +454,18 @@ struct HomeView: View {
                 }
             }
         } else {
-            section("Due", "hand.raised") {
+            section(overdue.isEmpty && dueToday.isEmpty ? "Coming up" : "Due", "hand.raised") {
                 if !overdue.isEmpty { group("Overdue", overdue, color: .red) }
                 if !dueToday.isEmpty { group("Today", dueToday, color: .orange) }
+                ForEach(coming) { next in
+                    let items = mine.filter { $0.dueDate == next.id }
+                    group(next.name, Array(items.prefix(5)), color: Theme.accentText)
+                    if items.count > 5 {
+                        Button("\(items.count - 5) more in I Owe") { model.selection = LibraryModel.actionsID }
+                            .buttonStyle(.link)
+                            .font(.ui(.caption))
+                    }
+                }
             }
         }
     }
