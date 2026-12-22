@@ -160,7 +160,7 @@ Put meetings under a client, team or piece of work. In **Settings › Notes**, g
 A project's page covers the last 7, 30 or 90 days or all time:
 
 - **Overview:** "Where it stands" from the latest meeting, plus cards for decisions, open questions, milestones, commitments, meetings, people and topics.
-- **Commitments**, **Meetings** and **Decisions** (switch to **Open Questions** there). Right-click a decision › **Mark as Scope Change…** to record what it was before and after.
+- **Commitments** (**+ Add** puts in your own, for you or someone else), **Meetings** and **Decisions** (switch to **Open Questions** there). Right-click a decision › **Mark as Scope Change…** to record what it was before and after.
 - **Plan**, set by you and never worked out for you:
   - **Milestones:** key dates with a plain countdown ("in 5 days", "3 days past its date").
   - **Risks and issues:** add your own, or turn an open question from the project's calls into one. You set the severity and close them.

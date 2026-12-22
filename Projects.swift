@@ -23,6 +23,8 @@ struct ProjectStatusView: View {
     @State private var showDone = false
     @AppStorage("statusShowQuestions") private var showQuestions = false
     @State private var scopeDecision: String?
+    /// The add form for a commitment, with this project filled in.
+    @State private var adding = false
     @ObservedObject private var plans = PlanStore.shared
 
     private var project: String {
@@ -91,6 +93,14 @@ struct ProjectStatusView: View {
         .sheet(isPresented: Binding(get: { scopeDecision != nil }, set: { if !$0 { scopeDecision = nil } })) {
             ScopeChangeSheet(project: project, decision: scopeDecision ?? "",
                              shown: Binding(get: { scopeDecision != nil }, set: { if !$0 { scopeDecision = nil } }))
+        }
+        .sheet(isPresented: $adding) {
+            QuickAddForm(projects: model.knownProjects, myName: model.myName, initialProject: project,
+                         save: { text, owner, project, due in
+                             model.addTyped(text: text, owner: owner, project: project, dueDate: due)
+                             adding = false
+                         },
+                         cancel: { adding = false })
         }
         .onChange(of: insights.generation) { loadGists() }
     }
@@ -262,6 +272,7 @@ struct ProjectStatusView: View {
                         } else {
                             ForEach(openActions.prefix(6)) { actionRow($0, showMeeting: false) }
                         }
+                        Button("Add…") { adding = true }.buttonStyle(.link).font(.ui(.caption))
                     }
                     card("Meetings", symbol: "calendar", count: recent.count, more: .meetings) {
                         ForEach(recent.prefix(5)) { entry in
@@ -452,7 +463,7 @@ struct ProjectStatusView: View {
             return byOwner[a]!.count > byOwner[b]!.count
         }
         return VStack(alignment: .leading, spacing: 0) {
-            HStack {
+            HStack(spacing: 10) {
                 Spacer()
                 Picker("", selection: $showDone) {
                     Text("Open").tag(false)
@@ -461,12 +472,17 @@ struct ProjectStatusView: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .fixedSize()
+                Button { adding = true } label: { Label("Add", systemImage: "plus") }
+                    .buttonStyle(.pillPrimary)
+                    .help("Add a commitment to \(project), yours or someone else's")
             }
             .padding(.horizontal, 16)
             .padding(.top, 12)
             if owners.isEmpty {
                 EmptyState(symbol: "checklist", title: "Nothing open",
-                           detail: "Action items from this project's meetings show up here, by person.")
+                           detail: "Action items from this project's meetings and emails show up here, by person. "
+                               + "You can also add your own.",
+                           action: ("Add a Commitment…", { adding = true }))
             } else {
                 ScrollView {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 340), spacing: 14, alignment: .top)],
