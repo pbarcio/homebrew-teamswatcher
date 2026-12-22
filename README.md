@@ -75,7 +75,7 @@ Calls under two minutes with almost nothing said (test calls, dropped joins) go 
   .checked/               <- meetings you've checked, and past quality scores
 ```
 
-**Settings › Notes** can also copy each notes file to OneDrive or another folder. **Tidy…** there converts folders from older versions, and **Name calls from the calendar** renames old calls that got a Teams window's name ("Teams NRC"), listing every change first.
+**Settings › Notes** can also copy each notes file to OneDrive or another folder. **Tidy…** there converts folders from older versions, and **Name calls from the calendar** gives old calls the meeting's exact name in place of a Teams window's ("Teams NRC") or an added topic, listing every change first.
 
 ## Commitments: I Owe and Waiting On
 

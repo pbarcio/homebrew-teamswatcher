@@ -800,8 +800,8 @@ def project_cmd(folder: str, name: str | None, no_project: bool, auto: bool) -> 
 @click.option("--summaries/--no-summaries", default=True, help="Write missing summaries.")
 @click.option("--actions/--no-actions", "with_actions", default=True, help="List missing action items.")
 @click.option("--chapters/--no-chapters", default=True, help="Find missing chapters.")
-@click.option("--topics/--no-topics", default=True,
-              help='Add the topic to titles many meetings share ("Teams NRC · Label printing fix").')
+@click.option("--topics/--no-topics", default=False,
+              help='Add the topic to titles many meetings share ("Weekly sync · Label printing fix"). Off by default.')
 @click.option("--plan", "plan_only", is_flag=True, help="Only say what's missing; change nothing.")
 @click.option("--json", "as_json", is_flag=True, help="Print one JSON object per line (for apps).")
 @click.pass_context

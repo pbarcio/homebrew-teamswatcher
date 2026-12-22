@@ -1,12 +1,10 @@
 import SwiftUI
 
-/// A call that got the name of one of Teams' background windows ("Teams NRC"), with the calendar
-/// meetings it could be.
+/// A call that got the name of one of Teams' background windows ("Teams NRC"), or its meeting's name
+/// with a topic after it, with the calendar meetings it could be.
 struct CallNameRow: Identifiable {
     let id: String  // the folder's path
     let title: String
-    /// What Review Older Meetings added: "Label printing fix" in "Teams NRC · Label printing fix". Kept.
-    let topic: String?
     let started: Date
     let options: [CalendarMeeting]
     var choice: String
@@ -15,7 +13,7 @@ struct CallNameRow: Identifiable {
     let doubt: String?
 
     var event: CalendarMeeting? { options.first { $0.id == choice } }
-    var newTitle: String { [event?.title, topic].compactMap { $0 }.joined(separator: " · ") }
+    var newTitle: String { event?.title ?? title }
 }
 
 final class CallNamesModel: ObservableObject {
@@ -40,26 +38,42 @@ final class CallNamesModel: ObservableObject {
     func load(root: URL, calendar: CalendarLink) {
         loading = true
         DispatchQueue.global(qos: .userInitiated).async {
-            let calls = LibraryModel.scan(root).compactMap { meeting -> (MeetingItem, String?)? in
-                let parts = meeting.title.components(separatedBy: " · ")
-                guard parts[0].lowercased() == Self.wrongName else { return nil }
-                return (meeting, parts.count > 1 ? parts.dropFirst().joined(separator: " · ") : nil)
-            }
             var rows: [CallNameRow] = []
-            for (meeting, topic) in calls {
-                let options = calendar.candidates(at: meeting.started).filter { $0.title.lowercased() != Self.wrongName }
-                guard let first = options.first else { continue }
-                let doubt = Self.doubt(first, others: options.dropFirst().filter(\.isOnline).count, started: meeting.started)
-                rows.append(CallNameRow(id: meeting.id, title: meeting.title, topic: topic, started: meeting.started,
+            var unmatched = 0
+            for meeting in LibraryModel.scan(root) {
+                // "Teams NRC", or a name Review Older Meetings added a topic to ("Vendor sync · Label printing fix").
+                let parts = meeting.title.components(separatedBy: " · ")
+                let wrong = parts[0].lowercased() == Self.wrongName
+                guard wrong || parts.count > 1 else { continue }
+                var options = calendar.candidates(at: meeting.started).filter { $0.title.lowercased() != Self.wrongName }
+                if !wrong {
+                    // Only the topic goes, and only when the calendar has the name without it.
+                    let base = Self.plain(parts[0])
+                    guard !options.contains(where: { Self.plain($0.title) == Self.plain(meeting.title) }) else { continue }
+                    options = options.filter { !base.isEmpty && Self.plain($0.title) == base }
+                }
+                guard let first = options.first else {
+                    if wrong { unmatched += 1 }
+                    continue
+                }
+                let doubt = wrong ? Self.doubt(first, others: options.dropFirst().filter(\.isOnline).count,
+                                               started: meeting.started) : nil
+                rows.append(CallNameRow(id: meeting.id, title: meeting.title, started: meeting.started,
                                         options: options, choice: first.id, on: doubt == nil, doubt: doubt))
             }
+            let without = unmatched
             let found = rows
             DispatchQueue.main.async {
                 self.rows = found
-                self.unmatched = calls.count - found.count
+                self.unmatched = without
                 self.loading = false
             }
         }
+    }
+
+    /// Letters and digits only: folder names drop ":" and "/".
+    private static func plain(_ title: String) -> String {
+        title.lowercased().split { !$0.isLetter && !$0.isNumber }.joined(separator: " ")
     }
 
     /// nil when the call is clearly that meeting: online, the only one then, and joined around its start.
@@ -130,8 +144,8 @@ struct CallNamesView: View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Name calls from the calendar").font(.ui(.title2).weight(.bold))
-                Text("“Teams NRC” is the name of a Teams window. These calls get the name of the calendar meeting they "
-                     + "match. Untick any that are wrong; nothing changes until you choose Rename.")
+                Text("These calls get exactly the name of the calendar meeting they match, without “Teams NRC” or an "
+                     + "added topic. Untick any that are wrong; nothing changes until you choose Rename.")
                     .font(.ui(.callout)).foregroundColor(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -150,7 +164,7 @@ struct CallNamesView: View {
         if model.loading {
             ProgressView("Checking your calendar…")
         } else if model.rows.isEmpty {
-            Text(model.unmatched > 0 ? "No more matches in your calendar." : "No calls are named “Teams NRC”.")
+            Text(model.unmatched > 0 ? "No more matches in your calendar." : "No calls need a new name.")
                 .foregroundColor(.secondary)
         } else {
             List {

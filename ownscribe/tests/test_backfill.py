@@ -132,3 +132,23 @@ def test_topic_added_to_repeated_titles(tmp_path, monkeypatch):
     names = sorted(p.name for p in month.iterdir())
     assert "2026-12-03 Thu 10.00 – Teams NRC · Label printing fix" in names
     assert backfill.plan(config)[0].title == "Teams NRC"  # the others still to do
+
+
+def test_topics_are_only_added_when_asked(tmp_path, monkeypatch):
+    import json
+
+    from click.testing import CliRunner
+
+    import ownscribe.config
+    from ownscribe.cli import cli
+
+    for day in ("01 Tue", "02 Wed", "03 Thu"):
+        folder = tmp_path / "2026" / "2026-12 December" / f"2026-12-{day} 10.00 – Vendor sync"
+        folder.mkdir(parents=True)
+        (folder / "Transcript.md").write_text("# Transcript\n\n**Me** [00:00]\nHello.\n")
+    path = tmp_path / "config.toml"
+    path.write_text(f'[output]\ndir = "{tmp_path}"\n')
+    monkeypatch.setattr(ownscribe.config, "CONFIG_PATH", path)
+    for flags, topics in ([], 0), (["--topics"], 3):
+        result = CliRunner().invoke(cli, ["backfill", "--plan", "--json", *flags])
+        assert json.loads(result.output.splitlines()[0])["topic"] == topics

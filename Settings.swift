@@ -698,7 +698,7 @@ struct NotesTab: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Name calls from the calendar")
-                            footnote("Renames calls called “Teams NRC” after the meeting they were. You see every change first.")
+                            footnote("Replaces “Teams NRC” and added topics with the meeting's own name. You see every change first.")
                         }
                         Spacer()
                         Button("Check…", action: nameCalls)
@@ -1181,8 +1181,7 @@ struct BackfillSection: View {
             footnote("Writes what's missing with the local model, newest meetings first, so Project Status, People, "
                      + "briefs and Ask can use them. It runs in the background (about a minute per meeting) "
                      + "and pauses during calls. Stop any time; it carries on from there next time. Meetings that "
-                     + "only have a generic name, like \"Microsoft Teams call\", get a title from their summary, and a "
-                     + "name many meetings share gets the topic added: \"Teams NRC · Label printing fix\".")
+                     + "only have a generic name, like \"Microsoft Teams call\", get a title from their summary.")
         }
         .onAppear { runner.refreshPlan() }
     }
