@@ -75,7 +75,7 @@ Calls under two minutes with almost nothing said (test calls, dropped joins) go 
   .checked/               <- meetings you've checked, and past quality scores
 ```
 
-**Settings › Notes** can also copy each notes file to OneDrive or another folder. **Tidy…** there converts folders from older versions.
+**Settings › Notes** can also copy each notes file to OneDrive or another folder. **Tidy…** there converts folders from older versions, and **Name calls from the calendar** renames old calls that got a Teams window's name ("Teams NRC"), listing every change first.
 
 ## Commitments: I Owe and Waiting On
 
@@ -367,7 +367,7 @@ Tell people when you're transcribing a call, especially clients; some places and
 
 | Path | What it is |
 |---|---|
-| `*.swift`, `Info.plist`, `build.sh` | The menu bar app: `main.swift` (menu, hotkeys, notifications), `Library.swift` (meetings window, commitments), `Home.swift`, `Inbox.swift`, `Prep.swift` (before a call), `Projects.swift` (project pages, Plan), `Integrations.swift` (calendar, Reminders), `Insights.swift`, `LiveCaptions.swift`, `Speakers.swift`, `Ask.swift`, `QuickSearch.swift`, `Draft.swift`, `Dictation.swift`, `Settings.swift`, `Welcome.swift` |
+| `*.swift`, `Info.plist`, `build.sh` | The menu bar app: `main.swift` (menu, hotkeys, notifications), `Library.swift` (meetings window, commitments), `Home.swift`, `Inbox.swift`, `Prep.swift` (before a call), `CallNames.swift`, `Projects.swift` (project pages, Plan), `Integrations.swift` (calendar, Reminders), `Insights.swift`, `LiveCaptions.swift`, `Speakers.swift`, `Ask.swift`, `QuickSearch.swift`, `Draft.swift`, `Dictation.swift`, `Settings.swift`, `Welcome.swift` |
 | `ownscribe/` | The ownscribe fork: transcription, speakers, summaries, action items, commitments, emails, plans, `ask`, `update`, `correct`, Markdown export, the MCP server. See `ownscribe/FORK.md`. |
 | `ownscribe-config.toml` | Default transcription settings installed by setup |
 | `teamswatcher-setup`, `install.sh`, `uninstall.sh` | Setup and removal |

@@ -857,6 +857,25 @@ def rename_cmd(ctx: click.Context, folder: str, title: str) -> None:
         raise click.ClickException(str(exc)) from exc
 
 
+@cli.command("rename-many")
+@click.argument("folders_and_titles", nargs=-1, required=True, metavar="FOLDER TITLE [FOLDER TITLE]...")
+@click.option("--json", "as_json", is_flag=True, help="Print what happened as JSON.")
+@click.pass_context
+def rename_many_cmd(ctx: click.Context, folders_and_titles: tuple[str, ...], as_json: bool) -> None:
+    """Give several recordings new titles in one go."""
+    from ownscribe.rename import rename_recordings
+
+    if len(folders_and_titles) % 2:
+        raise click.UsageError("Give a title after each folder.")
+    pairs = [(Path(f), t) for f, t in zip(folders_and_titles[::2], folders_and_titles[1::2], strict=True)]
+    rows = rename_recordings(pairs, ctx.obj["config"])
+    if as_json:
+        click.echo(json.dumps(rows, ensure_ascii=False))
+        return
+    for row in rows:
+        click.echo(f"Couldn't rename {row['was']}: {row['error']}" if row["error"] else Path(row["folder"]).name)
+
+
 @cli.command("merge")
 @click.argument("first", type=click.Path(exists=True, file_okay=False))
 @click.argument("second", type=click.Path(exists=True, file_okay=False))

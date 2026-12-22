@@ -818,6 +818,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     /// The latest recording whose speakers can be named.
     var latestSpeakersFolder: String?
     var settingsWindow: NSWindow?
+    var callNamesWindow: NSWindow?
     var settingsModel: SettingsModel?
     var checkingForUpdates = false
     /// Catching up older meetings (Settings › Notes › Review Older Meetings).
@@ -2387,6 +2388,52 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         }
     }
 
+    /// Settings › Notes › Name Calls from the Calendar: the list of changes, then renames the ticked ones.
+    func openCallNames() {
+        eventKit.requestCalendar { [weak self] granted in
+            guard let self else { return }
+            guard granted else {
+                self.showAlert("TeamsWatcher can't read your calendar",
+                               "Allow it in System Settings › Privacy & Security › Calendars, then try again.")
+                return
+            }
+            if let window = self.callNamesWindow, window.isVisible {
+                NSApp.activate()
+                window.makeKeyAndOrderFront(nil)
+                return
+            }
+            let model = CallNamesModel()
+            model.ownscribePath = expand(self.config.ownscribePath)
+            model.busy = { [weak self] in
+                guard let self else { return true }
+                return self.current != nil || !self.processing.isEmpty || self.backfill.running
+            }
+            model.renamed = { [weak self] moved in
+                guard let library = self?.libraryModel else { return }
+                if let selected = library.selection, let new = moved[selected] {
+                    library.releaseAudio?()
+                    library.selection = new
+                }
+                library.reload()
+            }
+            let root = URL(fileURLWithPath: expand(self.config.transcriptsDir))
+            let load = { [weak self, weak model] in
+                guard let self, let model else { return }
+                model.load(root: root, calendar: self.eventKit)
+            }
+            let view = CallNamesView(model: model, reload: load, close: { [weak self] in self?.callNamesWindow?.close() })
+            let window = NSWindow(contentViewController: NSHostingController(rootView: view.themed()))
+            window.title = "Name Calls from the Calendar"
+            window.styleMask = [.titled, .closable, .resizable]
+            window.isReleasedWhenClosed = false
+            window.center()
+            self.callNamesWindow = window
+            load()
+            NSApp.activate()
+            window.makeKeyAndOrderFront(nil)
+        }
+    }
+
     @objc func openTranscripts() {
         let path = expand(config.transcriptsDir)
         try? FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
@@ -2444,6 +2491,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 self.loadTranscriptionSettings(into: model)
             },
             tidy: { [weak self] in self?.tidyTranscripts() },
+            nameCalls: { [weak self] in self?.openCallNames() },
             checkForUpdates: { [weak self] in self?.checkForUpdatesNow() },
             openLogs: { [weak self] in self?.openLogs() },
             logAudioProcesses: { [weak self] in self?.dumpAudioProcesses() },

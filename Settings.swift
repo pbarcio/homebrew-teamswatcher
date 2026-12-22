@@ -648,6 +648,7 @@ struct PeopleLanguageTab: View {
 struct NotesTab: View {
     @ObservedObject var model: SettingsModel
     var tidy: () -> Void
+    var nameCalls: () -> Void
     var backfill: BackfillRunner?
 
     var body: some View {
@@ -693,6 +694,14 @@ struct NotesTab: View {
                         }
                         Spacer()
                         Button("Tidy…", action: tidy)
+                    }
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Name calls from the calendar")
+                            footnote("Renames calls called “Teams NRC” after the meeting they were. You see every change first.")
+                        }
+                        Spacer()
+                        Button("Check…", action: nameCalls)
                     }
                 }
             }
@@ -810,6 +819,7 @@ struct SettingsView: View {
     var openTranscriptionFile: () -> Void
     var reload: () -> Void
     var tidy: () -> Void = {}
+    var nameCalls: () -> Void = {}
     var checkForUpdates: () -> Void = {}
     var openLogs: () -> Void = {}
     var logAudioProcesses: () -> Void = {}
@@ -848,7 +858,7 @@ struct SettingsView: View {
                 switch page {
                 case .recording: RecordingTab(model: model)
                 case .people: PeopleLanguageTab(model: model)
-                case .notes: NotesTab(model: model, tidy: tidy, backfill: backfill)
+                case .notes: NotesTab(model: model, tidy: tidy, nameCalls: nameCalls, backfill: backfill)
                 case .about:
                     AboutTab(model: model, checkForUpdates: checkForUpdates, openLogs: openLogs,
                              logAudioProcesses: logAudioProcesses,
