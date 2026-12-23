@@ -1,0 +1,129 @@
+# Handoff
+
+Written 2026-12-23, at commit `1795d0f` on `claude/teamswatcher-claude-subscription-8mpxr2`. This file is for whoever picks the project up next. `README.md` describes every feature for users and `ownscribe/FORK.md` lists what the Python side adds to upstream; this covers what those don't.
+
+**Read this first**
+
+- All work so far was written in a Linux container with **no Swift compiler**. The Swift was checked for syntax only and first compiled when the user built it on a Mac. The last two commits have never been compiled. On a Mac, compile before anything else.
+- **Nothing has been merged or released since 0.9.0.** The branch is 32 commits ahead of `main` (plus this file). Don't merge, tag, open a pull request or run `release.sh` unless the user asks.
+- **The repository is public.** Keep names of people, clients and employers, and anything from real meetings, out of code, tests, commits and docs. No passwords, keys or certificate files, ever.
+
+## What the app does
+
+TeamsWatcher is a Mac menu bar app meant to be one place for calls, email and to-dos across many projects: what you owe, what others owe you, and where each item came from. Everything runs and stays on the Mac.
+
+1. It sees Teams, Zoom or Webex open the microphone and starts recording, then stops when the call ends.
+2. It transcribes the call with the speakers labeled, and writes a summary, action items, chapters and a follow-up email draft with a local model.
+3. Action items, filed emails and typed items become one list of commitments, shown as I Owe and Waiting On, by project.
+
+Around that: Home, an Inbox for sorting, a prep page before calls, project pages, People, Ask, live captions and translation, dictation, reply drafts, quick search, filing from Apple Mail, and a read-only MCP server.
+
+## How it's built
+
+Two parts that talk through command-line calls and shared files:
+
+| Part | What it is |
+|---|---|
+| `*.swift` (repo root) | The app: AppKit and SwiftUI, macOS 14.2+, Apple Silicon, compiled by `build.sh` with plain `swiftc`. No Xcode project, no packages. Live captions and dictation need macOS 26. |
+| `ownscribe/` | A Python fork of [paberr/ownscribe](https://github.com/paberr/ownscribe) 0.15.0: recording, Whisper (MLX), telling voices apart, the local summary model (Qwen 3.6 35B-A3B, about 21 GB), and all the logic over meetings, emails and commitments. Includes a Swift audio helper in `ownscribe/swift/`. |
+
+- **Setup:** `./install.sh` runs `teamswatcher-setup`, which installs ownscribe with uv, builds the audio helper, builds and signs the app, installs it and adds it to Login Items.
+- **Where the app's code is:** `main.swift` holds the app delegate (menu, detecting calls, recording, background jobs, notifications, saving settings). `Library.swift` holds the main window, its model, commitments and the meeting page. The other files are one feature each.
+- **How they connect:** the app runs `ownscribe <command> --json` (`OwnscribeJSON.run` in `Insights.swift`) and reads the recording folders directly for speed. Recording runs inside `/usr/bin/script`, with options passed through environment variables and a small options file.
+- **Data:** everything about meetings is plain files under `~/ownscribe` (layout in the README). Settings are in `~/.config/teamswatcher/config.json` (app), `~/.config/ownscribe/config.toml` (transcription), `~/.config/ownscribe/projects.json` (projects) and `~/.config/ownscribe/mail_sync.json` (how far Mail was read). Remembered voices are in `~/.local/share/ownscribe/voices.json`. Logs are in `~/Library/Logs/TeamsWatcher`.
+- **Both sides change the same JSON files.** Always write them safely: `files.write_json` / `write_text` in Python, `SafeFile` (`Library.swift`) and `ActionsFile.save` in Swift. They swap the new file in whole and keep a damaged one aside.
+
+### Working on it
+
+```
+git fetch && git checkout claude/teamswatcher-claude-subscription-8mpxr2 && git pull
+./build.sh                                   # compile the app only
+./install.sh                                 # build, sign and install everything that changed
+cd ownscribe && uv run pytest && uv run ruff check src tests
+```
+
+- `./install.sh` reinstalls ownscribe by itself when anything in it changed. `--upgrade` is only needed to also fetch newer versions of its dependencies. `--rebuild` reinstalls the app even if it's unchanged.
+- **A new Swift file** has to be added in three places: both lists in `build.sh` and the hash list in `teamswatcher-setup`.
+- **Adding a field to a struct** can break places that build it in other files. Search for every caller.
+- `uv run` creates `ownscribe/uv.lock`, which isn't tracked. Leave it out of commits.
+- The app and its commands work on real data in `~/ownscribe`. Try anything that changes files on a copy, or with `--dry-run` / preview where the command has one.
+- The README pictures are drawings with made-up data: edit `tools/screenshots/screens.html`, then run `node tools/screenshots/render.js`.
+- An older checkout on a Mac may hold a hand-applied patch or a stash from 22 December (to `Ask.swift` and `Draft.swift`). The fix is in the branch (`3d90de1`). Look at `git status` and `git stash list` before pulling.
+
+## What's finished
+
+Built and pushed. "Finished" here means written, with tests on the Python side; see the next section for what has been tried.
+
+- **Recording and notes:** automatic recording, transcripts with speakers, summaries, action items, chapters, follow-up drafts, in-person and voice memo recordings, imports.
+- **All six phases of `docs/build-plan.md`:** commitments, Home, email, "Looks done?", project add-ons (milestones, risks, people, blocked-by, scope changes), links and notes, Markdown export.
+- **Since then:** Inbox with keyboard triage, Prepare before a call, Ask over calls, emails and commitments with sources, learning from corrections, quality scores, merging and renaming people with company and project, ignoring a voice, notes on closed items, fresh start, stale and snooze, text size with ⌘+ and ⌘−, call names from the calendar.
+- **Reliability pass (`2ac000e`, `2976e7f`):** a call that's cut off is finished later (`ownscribe recover`), recording stops and is written up if the app dies, files survive a crash, long background jobs have limits, failed recordings back off before retrying.
+- **Email import limit (`219190d`, `1795d0f`):** Settings › Recording › Email › Only emails from, default 30 days, by the date an email was sent. A test with 20,000 made-up emails took about 6 seconds.
+- **Settings inside the main window (`1795d0f`):** at the bottom of the sidebar; the menu bar item and ⌘, open the same page.
+- **Signing:** setup uses a Developer ID certificate when that Mac has one, and says why when it doesn't. `tools/notarize.sh` makes a notarized zip.
+
+## What's untested
+
+**Never compiled:** the Swift in `1795d0f` (Settings page, sidebar row, email picker, Mail sync changes). The same goes for `2976e7f` as far as anyone has confirmed: the user saw a build reach the signing step on 23 December, but not which commit it was.
+
+**Check these on the Mac, roughly in this order:**
+
+1. `./build.sh` compiles.
+2. Settings opens from the sidebar, the menu bar and ⌘,. Changing something and saving works, and is still there after a restart. Unsaved changes survive looking at another page. Undo Changes works. A project added from another page meanwhile isn't lost.
+3. Turning on the email limit clears the backlog quickly and gives one notification at the end.
+4. Setup stops a running Mail check instead of refusing to install.
+5. A short Teams test call has both sides in the transcript. This matters most after switching to the Developer ID certificate, because it uses stricter permissions.
+6. Force quit during a recording of two or three minutes: it should stop by itself and its notes should appear in the list.
+7. Live captions: changing the language or translation in Settings during a call.
+8. `tools/notarize.sh` has not been reported as run on the current code.
+
+**Tests:** 708 Python tests pass. 7 in `tests/test_pipeline.py` failed in the container only because it has no PortAudio library; they should pass on a Mac, which hasn't been checked. The Swift app has no automated tests.
+
+**Not reviewed closely in the reliability pass:** `whisperx_transcriber.py` (the backup transcriber), `multilingual.py`, `textlang.py`, and most of `evaluate.py`.
+
+## Known bugs and limits
+
+- **Voice matching is weak.** The user reported that remembered voices were recognized only 5–10% of the time. It was reworked in `53fbc83`, but there's no result from real use yet. Sometimes one "voice" is a mix of several people; those can be ignored, not split.
+- **The version always shows 0.1.0.** `Info.plist` is never updated by `release.sh`, so Settings › About and the notarized zip's name are wrong.
+- **A Mail check that's already running isn't stopped when a call starts.** New ones wait for the call to end. It shares the local model with the call's write-up, so that can be slower.
+- **A direct call during a scheduled online meeting** gets that meeting's name.
+- **Old calls named "Teams NRC"** (a Teams background window) keep that name when nothing was in the calendar at the time.
+- **Renaming or merging people** doesn't change their name inside summary sentences.
+- **Old emails imported before the limit** stay filed. There's no bulk way to remove them.
+- **Text size** doesn't affect the live captions strip or a few small icons and badges.
+- **On other people's Macs** Homebrew compiles the app locally, so it isn't signed with the Developer ID certificate, and macOS may ask for permissions again after each update.
+
+## Decisions and why
+
+| Decision | Why |
+|---|---|
+| Everything stays on the Mac; no cloud services | Calls and email are confidential. The MCP server is the one exception: whatever Claude reads through it goes to Claude. |
+| The app never decides a project's status. It shows facts and the user sets the status. | The user doesn't want a computed verdict. |
+| Nothing closes by itself. "Looks done?" is a suggestion with one click to accept. | A wrong guess would hide real work. |
+| Every item shows where it came from | Extracted owners and dates can be wrong, so the source has to be one click away. |
+| No Gantt charts, resource planning or time tracking | Out of scope from the start. |
+| It has to stay quiet and fast: few notifications, short windows, lists set aside rather than deleted | A large import of old data made the lists noisy. |
+| Calls take the calendar meeting's exact name, before the Teams window's, with no topic added | The user asked for the name only. |
+| Topics, the weekly digest page and Today are gone from the sidebar | The user found them useless as separate pages. The week is in Project Status, and Today is part of Home. |
+| Light mode by default. Plus Jakarta Sans for titles only, the system font for reading. | The style comes from the user's Stories app; its font was hard to read at small sizes. |
+| Email is read from Apple Mail's files, not a Microsoft sign-in | It needs no approval from an IT department. It does need Full Disk Access. |
+| The email limit goes by the sent date and defaults to 30 days | Adding an account to Mail downloads years of email with new file dates, so all of it looked new and took days. |
+| Settings has a Save button, and saving writes only what was changed there | Projects, the menu and live captions change some of the same settings while the page is open. |
+| Developer ID first, then a local certificate, then none | The same certificate on every build keeps macOS permissions across updates. |
+| No CI for the app | The user was offered it and is fine with how it is. |
+
+## Next steps
+
+1. **Compile and fix** whatever the first build on the Mac turns up, then go through the checks above.
+2. **Get the Developer ID certificate onto this Mac** if `security find-identity -v -p codesigning` doesn't list it. The README (Updating) says how to move it. Notarizing also needs the `teamswatcher-notary` keychain profile, made once with `xcrun notarytool store-credentials`. The user does both of these; don't ask for the files or passwords.
+3. **Ask the user about releases.** They were asked, and haven't answered, whether Homebrew should install a ready-made app signed with their certificate instead of compiling it on each Mac. That means changing `release.sh`, the formula and setup, and running each release on the Mac with the certificate. Fix the version number at the same time.
+4. **Release when the user says so.** `main` has only a merge commit that this branch lacks, so merging should be clean. Homebrew users are still on 0.9.0.
+5. **Improve voice matching and action items from real numbers.** Both wait on the user: the output of `ownscribe voices check`, and 10–15 meetings marked **Checked: this list is right** followed by **Score Now** in Settings › Notes › Quality.
+
+**Offered, not answered. Don't build these without a yes:**
+
+- a morning notification of what's due
+- naming leftover "Teams NRC" calls from their summaries
+- a way to clear out old emails that were already imported
+
+**On hold by the user's choice. Don't start or suggest them:** the iPhone app, Microsoft or Teams sign-in, more project management features. Their designs and `docs/build-plan.md` ("Later") are there for when the user brings them up. Mockups are in `design/`; `design/backlog-mockups/gen.py` redraws the ones that aren't tracked.
