@@ -18,6 +18,14 @@ let configPath = expand("~/.config/teamswatcher/config.json")
 let ownscribeConfigPath = expand("~/.config/ownscribe/config.toml")
 var logDirectory = expand("~/Library/Logs/TeamsWatcher")
 
+/// The ownscribe inside this app, in the self-contained version (tools/bundle-app.sh). Nil in one
+/// installed with Homebrew or from source, which uses the copy setup installed.
+let bundledOwnscribe: String? = {
+    guard let path = Bundle.main.resourceURL?.appendingPathComponent("runtime/bin/ownscribe").path,
+          FileManager.default.isExecutableFile(atPath: path) else { return nil }
+    return path
+}()
+
 func expand(_ path: String) -> String { (path as NSString).expandingTildeInPath }
 
 let stampFormatter: DateFormatter = {
@@ -134,7 +142,13 @@ struct MeetingApp: Codable, Equatable {
 
 struct Config: Codable, Equatable {
     /// Where `uv tool install ownscribe` puts the command.
-    var ownscribePath = "~/.local/bin/ownscribe"
+    static let defaultOwnscribePath = "~/.local/bin/ownscribe"
+    var ownscribePath = Config.defaultOwnscribePath
+    /// What to run: the copy inside the app, unless the config names another one.
+    var ownscribeCommand: String {
+        if ownscribePath == Config.defaultOwnscribePath, let bundledOwnscribe { return bundledOwnscribe }
+        return expand(ownscribePath)
+    }
     /// Extra ownscribe flags, e.g. ["--template", "meeting"].
     var extraArgs: [String] = []
     /// Apps that trigger recording. Set "enabled" to turn one on or off.
@@ -447,6 +461,7 @@ struct InstallInfo {
     var dir: String?   // git checkout for "source"
 
     static func load() -> InstallInfo {
+        if bundledOwnscribe != nil { return InstallInfo(mode: "app", dir: nil) }
         let url = URL(fileURLWithPath: expand("~/.config/teamswatcher/install.json"))
         if let data = try? Data(contentsOf: url),
            let object = try? JSONSerialization.jsonObject(with: data) as? [String: String],
@@ -911,11 +926,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         buildMenu()
         registerHotKey()
         setUpNotifications()
-        MyName.refresh(expand(config.ownscribePath))
+        MyName.refresh(config.ownscribeCommand)
         if config.useCalendar { eventKit.requestCalendar() }
         NotificationCenter.default.addObserver(forName: .twVocabularyChanged, object: nil, queue: .main) { [weak self] _ in
             guard let self else { return }
-            MyName.refresh(expand(self.config.ownscribePath))
+            MyName.refresh(self.config.ownscribeCommand)
             // Settings shows (and would save) the new list, not the old one.
             if self.settingsModel.transcriptionLoaded { self.loadTranscriptionSettings() }
         }
@@ -932,7 +947,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         if let configProblem {
             notify("TeamsWatcher is using its standard settings", configProblem, open: configPath, reveal: true)
         }
-        let exe = expand(config.ownscribePath)
+        let exe = config.ownscribeCommand
         if !FileManager.default.isExecutableFile(atPath: exe) {
             notify("TeamsWatcher", "ownscribe not found at \(exe). Edit the config.")
         }
@@ -1447,7 +1462,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     func startRecording(app: MeetingApp?, automatic: Bool, kind: String = "call") {
         guard current == nil else { return }
-        let exe = expand(config.ownscribePath)
+        let exe = config.ownscribeCommand
         guard FileManager.default.isExecutableFile(atPath: exe) else {
             log("ownscribe not found at \(exe)")
             notify("TeamsWatcher", "ownscribe not found at \(exe). \(pauseAfterFailure())")
@@ -1691,7 +1706,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     /// Writes up recordings that were cut off (the Mac restarted, something crashed): `ownscribe recover`.
     /// Done in a second when there are none.
     func recoverUnfinished() {
-        let exe = expand(config.ownscribePath)
+        let exe = config.ownscribeCommand
         guard recoverStarted == nil, FileManager.default.isExecutableFile(atPath: exe) else { return }
         recoverStarted = Date()
         OwnscribeJSON.run(exe, ["recover", "--json"], started: { [weak self] process in
@@ -1868,7 +1883,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     func showBriefIfAny(_ session: Session) {
         guard config.briefAtCallStart, !session.briefChecked, let title = session.meetingTitle else { return }
         session.briefChecked = true
-        Brief.load(expand(config.ownscribePath), title: title, before: session.started) { [weak self] brief in
+        Brief.load(config.ownscribeCommand, title: title, before: session.started) { [weak self] brief in
             guard let self, let brief, self.current === session else { return }
             log("Brief for \(title): last time \(brief.last.started)")
             self.notify("Before \(title)", brief.oneLine, openLive: true)
@@ -1931,12 +1946,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     var dictation: DictationController {
         if let existing = dictationController as? DictationController {
             existing.language = config.liveLanguage
-            existing.ownscribePath = expand(config.ownscribePath)
+            existing.ownscribePath = config.ownscribeCommand
             return existing
         }
         let controller = DictationController()
         controller.language = config.liveLanguage
-        controller.ownscribePath = expand(config.ownscribePath)
+        controller.ownscribePath = config.ownscribeCommand
         dictationController = controller
         return controller
     }
@@ -2036,7 +2051,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     /// into the draft panel, which drafts a reply from your meetings.
     func openDrafter(useClipboard: Bool = false) {
         let drafter = self.drafter
-        drafter.ownscribePath = expand(config.ownscribePath)
+        drafter.ownscribePath = config.ownscribeCommand
         drafter.openMeeting = { [weak self] folder, at in
             guard let self else { return }
             self.openLibrary()
@@ -2069,7 +2084,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     @objc func openLibrary() {
         let model = libraryModel ?? LibraryModel()
         model.rootPath = expand(config.transcriptsDir)
-        model.ownscribePath = expand(config.ownscribePath)
+        model.ownscribePath = config.ownscribeCommand
         model.openNotes = { [weak self] folder in self?.openNotes(in: folder) }
         model.notify = { [weak self] title, body in self?.notify(title, body, openToday: true) }
         model.openSettings = { [weak self] in
@@ -2153,7 +2168,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     func syncMail() {
         guard !mailSyncRunning else { return }
         mailSyncRunning = true
-        OwnscribeJSON.run(expand(config.ownscribePath), ["email", "sync", "--days", String(config.mailDays), "--json"],
+        OwnscribeJSON.run(config.ownscribeCommand, ["email", "sync", "--days", String(config.mailDays), "--json"],
                           timeout: 3600, started: { [weak self] process in
             guard let self else { return }
             self.mailRun = process
@@ -2217,7 +2232,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         var args = ["digest", "--week", week, "--save", "--json"]
         if config.createSummary { args.insert("--highlights", at: 3) }
         log("Writing the weekly digest for \(week)")
-        OwnscribeJSON.run(expand(config.ownscribePath), args) { [weak self] data in
+        OwnscribeJSON.run(config.ownscribeCommand, args) { [weak self] data in
             guard let self else { return }
             guard let digest = OwnscribeJSON.decode(Digest.self, data) else {
                 log("Couldn't write the weekly digest")
@@ -2241,7 +2256,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         where meeting.start > now.addingTimeInterval(30) && !announcedMeetings.contains(meeting.id) {
             announcedMeetings.insert(meeting.id)
             guard !meeting.attendees.isEmpty || meeting.isOnline else { continue }  // focus time, reminders to yourself
-            Prep.load(expand(config.ownscribePath), meeting) { [weak self] prep in
+            Prep.load(config.ownscribeCommand, meeting) { [weak self] prep in
                 guard let self, let prep else { return }
                 let time = clockFormatter.string(from: meeting.start)
                 self.upcoming[meeting.id] = meeting
@@ -2273,7 +2288,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             return
         }
         let model = askModel ?? AskModel()
-        model.ownscribePath = expand(config.ownscribePath)
+        model.ownscribePath = config.ownscribeCommand
         model.openSource = { [weak self] source in
             guard let self else { return }
             self.openLibrary()
@@ -2313,7 +2328,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     func openSpeakers(folder: String) {
         let model = speakersModel ?? SpeakersModel()
-        model.ownscribePath = expand(config.ownscribePath)
+        model.ownscribePath = config.ownscribeCommand
         model.onSaved = { [weak self] folder in
             self?.latestSpeakersFolder = folder
             self?.updateUI()
@@ -2352,7 +2367,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             saveConfig(self.config)
             self.settingsModel.load(from: self.config)
         }
-        controller.companion.ownscribePath = expand(config.ownscribePath)
+        controller.companion.ownscribePath = config.ownscribeCommand
         controller.keepDark = config.liveCaptionsDark
         controller.listenAllCall = config.liveListenAllCall
         controller.recallEnabled = config.liveRecall
@@ -2411,7 +2426,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         alert.addButton(withTitle: "Forget")
         alert.addButton(withTitle: "Cancel")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
-        runShell("\"$TW_OWNSCRIBE\" voices forget --all", env: ["TW_OWNSCRIBE": expand(config.ownscribePath)]) { status, output in
+        runShell("\"$TW_OWNSCRIBE\" voices forget --all", env: ["TW_OWNSCRIBE": config.ownscribeCommand]) { status, output in
             log("Forgot all voices (status \(status))")
             if status != 0 {
                 self.showAlert("Couldn't forget the voices", output.trimmingCharacters(in: .whitespacesAndNewlines))
@@ -2435,6 +2450,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     /// With *quietly* (the weekly check), says nothing unless an update is available.
     func checkForUpdates(quietly: Bool = false) {
         guard !checkingForUpdates else { return }
+        if InstallInfo.load().mode == "app" {  // to come: updates from GitHub Releases
+            if !quietly { showAlert("Updates aren't set up yet", "This is a test build of the self-contained app.") }
+            return
+        }
         UserDefaults.standard.set(Date(), forKey: "lastUpdateCheck")
         checkingForUpdates = true
         updateUI()
@@ -2557,7 +2576,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     /// Previews `ownscribe tidy`, and applies it if confirmed.
     @objc func tidyTranscripts() {
         guard current == nil, processing.isEmpty else { return }
-        let env = ["TW_OWNSCRIBE": expand(config.ownscribePath)]
+        let env = ["TW_OWNSCRIBE": config.ownscribeCommand]
         runShell("\"$TW_OWNSCRIBE\" tidy", env: env) { status, output in
             let text = output.trimmingCharacters(in: .whitespacesAndNewlines)
             guard status == 0 else {
@@ -2606,7 +2625,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 return
             }
             let model = CallNamesModel()
-            model.ownscribePath = expand(self.config.ownscribePath)
+            model.ownscribePath = self.config.ownscribeCommand
             model.busy = { [weak self] in
                 guard let self else { return true }
                 return self.current != nil || !self.processing.isEmpty || self.backfill.running
@@ -2713,7 +2732,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     /// The backfill runner, set to do what Settings has turned on.
     func configureBackfill() {
-        backfill.ownscribePath = expand(config.ownscribePath)
+        backfill.ownscribePath = config.ownscribeCommand
         backfill.steps = (settingsModel.createSummary, settingsModel.actionItems, settingsModel.chapters)
     }
 
@@ -2722,7 +2741,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         let model = settingsModel
         settingsReads += 1
         let read = settingsReads
-        runShell("\"$TW_OWNSCRIBE\" settings show", env: ["TW_OWNSCRIBE": expand(config.ownscribePath)]) { [weak self] status, output in
+        runShell("\"$TW_OWNSCRIBE\" settings show", env: ["TW_OWNSCRIBE": config.ownscribeCommand]) { [weak self] status, output in
             // A later read or a save has started: this may be how it was before.
             guard let self, read == self.settingsReads else { return }
             // Keep only the JSON object, in case anything else was printed.
@@ -2766,7 +2785,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         if config.useCalendar && !before.useCalendar { eventKit.requestCalendar() }
         libraryModel?.calendarEnabled = config.useCalendar
         model.saveProjects()
-        libraryModel?.insights.refresh(expand(config.ownscribePath))
+        libraryModel?.insights.refresh(config.ownscribeCommand)
         if #available(macOS 26, *), let controller = liveCaptionsController as? LiveCaptionsController {
             // Read first: setting one of them saves them both as they are in that window.
             let language = config.liveLanguage, translateTo = config.liveTranslateTo
@@ -2802,14 +2821,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             return
         }
         model.saving = true
-        let env = ["TW_OWNSCRIBE": expand(config.ownscribePath), "TW_JSON": json]
+        let env = ["TW_OWNSCRIBE": config.ownscribeCommand, "TW_JSON": json]
         runShell("\"$TW_OWNSCRIBE\" settings set --json \"$TW_JSON\"", env: env) { status, output in
             model.saving = false
             if status == 0 {
                 log("Transcription settings saved: \(changes.keys.sorted().joined(separator: ", "))")
                 model.savedTranscription(changes)
                 model.justSaved = true
-                MyName.refresh(expand(self.config.ownscribePath)) { [weak self] in
+                MyName.refresh(self.config.ownscribeCommand) { [weak self] in
                     self?.libraryModel?.objectWillChange.send()
                 }
             } else {
