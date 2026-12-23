@@ -902,7 +902,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         }
         return runner
     }()
-    var lastUpdateCheck = UserDefaults.standard.object(forKey: "lastUpdateCheck") as? Date ?? Date()
+    var lastUpdateCheck: Date = {
+        if let date = UserDefaults.standard.object(forKey: "lastUpdateCheck") as? Date { return date }
+        UserDefaults.standard.set(Date(), forKey: "lastUpdateCheck")  // or each launch would start the week again
+        return Date()
+    }()
 
     var current: Session?
     /// Set once Quit was confirmed, so the system quit goes ahead.

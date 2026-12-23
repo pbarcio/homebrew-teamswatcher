@@ -43,6 +43,7 @@ cd ownscribe && uv run pytest && uv run ruff check src tests
 ```
 
 - `./install.sh` reinstalls ownscribe by itself when anything in it changed. `--upgrade` is only needed to also fetch newer versions of its dependencies. `--rebuild` reinstalls the app even if it's unchanged.
+- **The self-contained app** (branch `bundled-app`): `tools/bundle-app.sh` builds it (`--reuse` keeps Python and its libraries from last time), `tools/make-dmg.sh` makes the disk image, `--notarize` sends it to Apple, `tools/publish-dmg.sh` publishes it. The last two only with the user's OK.
 - **A new Swift file** has to be added in three places: both lists in `build.sh` and the hash list in `teamswatcher-setup`.
 - **Adding a field to a struct** can break places that build it in other files. Search for every caller.
 - `uv run` creates `ownscribe/uv.lock`, which isn't tracked. Leave it out of commits.
@@ -65,7 +66,12 @@ Built and pushed. "Finished" here means written, with tests on the Python side; 
 - **Smaller Macs:** with less than 32 GB of memory, setup uses Llama 3.1 8B for summaries instead of the 21 GB model.
 - **Signing:** setup uses a Developer ID certificate when that Mac has one, and says why when it doesn't. `tools/notarize.sh` makes a notarized zip.
 
+- **Self-contained app (branch `bundled-app`, not pushed or released):** the app carries its own Python, ownscribe, audio helper and ffmpeg, so it needs no Homebrew, uv or Xcode. A setup window at first launch asks for the permissions and downloads the models (`Setup.swift`), and updates come from GitHub Releases (`Updater.swift`), installed only when signed with this Developer ID. Homebrew installs keep working as before.
+- **Model downloads carry on where they stopped** (`downloads.py`): huggingface_hub starts a stopped file over. Each one is checked against its SHA-256.
+
 ## What's untested
+
+**Self-contained app, tried on a Mac on 23 December:** a recording and summary with Homebrew, Xcode and uv blocked; the setup window's download, Stop, Continue and Done; an update from 0.9.0 to a 0.9.1 test image, and refusing one signed by someone else and one changed after signing. Not tried: a Mac that never had TeamsWatcher (permission prompts from scratch), notarizing, a real GitHub release, and moving a Homebrew install over to it. To try an update, start the app with `TW_UPDATE_URL` set to a file like GitHub's `releases/latest`.
 
 **Compiled and installed on a Mac on 23 December** (16 GB, macOS 27): no errors. Checked there: Settings opens with ⌘,, saves, survives a restart, keeps unsaved changes across pages, and Undo Changes works; a Mail check (a stand-in) stops when a recording starts and restarts after it. Not checked yet: a real call, and the rest of the list below.
 
@@ -80,7 +86,7 @@ Built and pushed. "Finished" here means written, with tests on the Python side; 
 7. Live captions: changing the language or translation in Settings during a call.
 8. `tools/notarize.sh` has not been reported as run on the current code.
 
-**Tests:** all 715 Python tests pass on a Mac. Two in `test_config.py` (`TestResolveDiarizationDevice`) fail if the files run in a different order, because torch gets imported twice. The Swift app has no automated tests.
+**Tests:** all 721 Python tests pass on a Mac. Two in `test_config.py` (`TestResolveDiarizationDevice`) fail if the files run in a different order, because torch gets imported twice. The Swift app has no automated tests.
 
 **Not reviewed closely in the reliability pass:** `whisperx_transcriber.py` (the backup transcriber), `multilingual.py`, `textlang.py`, and most of `evaluate.py`.
 
@@ -117,7 +123,7 @@ Built and pushed. "Finished" here means written, with tests on the Python side; 
 
 1. **Go through the checks above** that are still open.
 2. **Get the Developer ID certificate onto this Mac** if `security find-identity -v -p codesigning` doesn't list it. The README (Updating) says how to move it. Notarizing also needs the `teamswatcher-notary` keychain profile, made once with `xcrun notarytool store-credentials`. The user does both of these; don't ask for the files or passwords.
-3. **Ask the user about releases.** They were asked, and haven't answered, whether Homebrew should install a ready-made app signed with their certificate instead of compiling it on each Mac. That means changing `release.sh`, the formula and setup, and running each release on the Mac with the certificate.
+3. **The self-contained app is the way forward** (the user's choice: for them and a couple of coworkers, from GitHub Releases, no App Store). Next: their OK to notarize, then a try on another Mac, then a release.
 4. **Release when the user says so.** `main` has only a merge commit that this branch lacks, so merging should be clean. Homebrew users are still on 0.9.0.
 5. **Improve voice matching and action items from real numbers.** Both wait on the user: the output of `ownscribe voices check`, and 10–15 meetings marked **Checked: this list is right** followed by **Score Now** in Settings › Notes › Quality.
 
