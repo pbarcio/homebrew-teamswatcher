@@ -50,7 +50,7 @@ Setup says which one it used, and why when it isn't the first. It re-signs an in
 
 Two menu options are remembered between calls:
 
-- **Create Summary** (on): the summary, action items, chapters and email. The first call downloads the model (about 21 GB), which needs about 24 GB of free memory while it runs.
+- **Create Summary** (on): the summary, action items, chapters and email. The first call downloads the model (about 21 GB), which needs about 24 GB of free memory while it runs. On a Mac with less than 32 GB of memory, setup uses a smaller model instead (Llama 3.1 8B, about 5 GB).
 - **Keep Audio** (off): keeps the recording, for playback and audio clips.
 
 Calls under two minutes with almost nothing said (test calls, dropped joins) go to the Trash; turn that off in **Settings › Notes**.

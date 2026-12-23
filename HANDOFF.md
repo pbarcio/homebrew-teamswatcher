@@ -4,7 +4,7 @@ Written 2026-12-23, at commit `1795d0f` on `claude/teamswatcher-claude-subscript
 
 **Read this first**
 
-- All work so far was written in a Linux container with **no Swift compiler**. The Swift was checked for syntax only and first compiled when the user built it on a Mac. The last two commits have never been compiled. On a Mac, compile before anything else.
+- Work up to `407013a` was written in a Linux container with **no Swift compiler**. It has since been compiled on a Mac, with fixes.
 - **Nothing has been merged or released since 0.9.0.** The branch is 32 commits ahead of `main` (plus this file). Don't merge, tag, open a pull request or run `release.sh` unless the user asks.
 - **The repository is public.** Keep names of people, clients and employers, and anything from real meetings, out of code, tests, commits and docs. No passwords, keys or certificate files, ever.
 
@@ -60,11 +60,14 @@ Built and pushed. "Finished" here means written, with tests on the Python side; 
 - **Reliability pass (`2ac000e`, `2976e7f`):** a call that's cut off is finished later (`ownscribe recover`), recording stops and is written up if the app dies, files survive a crash, long background jobs have limits, failed recordings back off before retrying.
 - **Email import limit (`219190d`, `1795d0f`):** Settings › Recording › Email › Only emails from, default 30 days, by the date an email was sent. A test with 20,000 made-up emails took about 6 seconds.
 - **Settings inside the main window (`1795d0f`):** at the bottom of the sidebar; the menu bar item and ⌘, open the same page.
+- **Version number:** `release.sh` writes it to `Info.plist` in the tagged commit, so Settings › About and the notarized zip's name are right from the next release on.
+- **A Mail check makes way for a call:** it's stopped when recording starts and carries on once the call is processed.
+- **Smaller Macs:** with less than 32 GB of memory, setup uses Llama 3.1 8B for summaries instead of the 21 GB model.
 - **Signing:** setup uses a Developer ID certificate when that Mac has one, and says why when it doesn't. `tools/notarize.sh` makes a notarized zip.
 
 ## What's untested
 
-**Never compiled:** the Swift in `1795d0f` (Settings page, sidebar row, email picker, Mail sync changes). The same goes for `2976e7f` as far as anyone has confirmed: the user saw a build reach the signing step on 23 December, but not which commit it was.
+**Compiled and installed on a Mac on 23 December** (16 GB, macOS 27): no errors. Checked there: Settings opens with ⌘,, saves, survives a restart, keeps unsaved changes across pages, and Undo Changes works; a Mail check (a stand-in) stops when a recording starts and restarts after it. Not checked yet: a real call, and the rest of the list below.
 
 **Check these on the Mac, roughly in this order:**
 
@@ -77,15 +80,13 @@ Built and pushed. "Finished" here means written, with tests on the Python side; 
 7. Live captions: changing the language or translation in Settings during a call.
 8. `tools/notarize.sh` has not been reported as run on the current code.
 
-**Tests:** 708 Python tests pass. 7 in `tests/test_pipeline.py` failed in the container only because it has no PortAudio library; they should pass on a Mac, which hasn't been checked. The Swift app has no automated tests.
+**Tests:** all 715 Python tests pass on a Mac. Two in `test_config.py` (`TestResolveDiarizationDevice`) fail if the files run in a different order, because torch gets imported twice. The Swift app has no automated tests.
 
 **Not reviewed closely in the reliability pass:** `whisperx_transcriber.py` (the backup transcriber), `multilingual.py`, `textlang.py`, and most of `evaluate.py`.
 
 ## Known bugs and limits
 
 - **Voice matching is weak.** The user reported that remembered voices were recognized only 5–10% of the time. It was reworked in `53fbc83`, but there's no result from real use yet. Sometimes one "voice" is a mix of several people; those can be ignored, not split.
-- **The version always shows 0.1.0.** `Info.plist` is never updated by `release.sh`, so Settings › About and the notarized zip's name are wrong.
-- **A Mail check that's already running isn't stopped when a call starts.** New ones wait for the call to end. It shares the local model with the call's write-up, so that can be slower.
 - **A direct call during a scheduled online meeting** gets that meeting's name.
 - **Old calls named "Teams NRC"** (a Teams background window) keep that name when nothing was in the calendar at the time.
 - **Renaming or merging people** doesn't change their name inside summary sentences.
@@ -114,9 +115,9 @@ Built and pushed. "Finished" here means written, with tests on the Python side; 
 
 ## Next steps
 
-1. **Compile and fix** whatever the first build on the Mac turns up, then go through the checks above.
+1. **Go through the checks above** that are still open.
 2. **Get the Developer ID certificate onto this Mac** if `security find-identity -v -p codesigning` doesn't list it. The README (Updating) says how to move it. Notarizing also needs the `teamswatcher-notary` keychain profile, made once with `xcrun notarytool store-credentials`. The user does both of these; don't ask for the files or passwords.
-3. **Ask the user about releases.** They were asked, and haven't answered, whether Homebrew should install a ready-made app signed with their certificate instead of compiling it on each Mac. That means changing `release.sh`, the formula and setup, and running each release on the Mac with the certificate. Fix the version number at the same time.
+3. **Ask the user about releases.** They were asked, and haven't answered, whether Homebrew should install a ready-made app signed with their certificate instead of compiling it on each Mac. That means changing `release.sh`, the formula and setup, and running each release on the Mac with the certificate.
 4. **Release when the user says so.** `main` has only a merge commit that this branch lacks, so merging should be clean. Homebrew users are still on 0.9.0.
 5. **Improve voice matching and action items from real numbers.** Both wait on the user: the output of `ownscribe voices check`, and 10–15 meetings marked **Checked: this list is right** followed by **Score Now** in Settings › Notes › Quality.
 

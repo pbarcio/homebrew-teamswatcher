@@ -505,7 +505,9 @@ struct RecordingTab: View {
             } header: {
                 Text("For each call")
             } footer: {
-                footnote("Written by a local AI model (Qwen 3.6); the first call downloads it, about 21 GB. "
+                footnote((ProcessInfo.processInfo.physicalMemory < 32 << 30
+                          ? "Written by a local AI model (Llama 3.1 8B, the smaller one for this Mac's memory); the first call downloads it, about 5 GB. "
+                          : "Written by a local AI model (Qwen 3.6); the first call downloads it, about 21 GB. ")
                          + "Nothing leaves the Mac. The follow-up email is a draft and is never sent by itself.")
             }
 

@@ -2,8 +2,8 @@
 # Publishes a new version to your Homebrew tap.
 #   ./release.sh 0.2.0
 #
-# Tags the current commit, pushes it, and points Formula/teamswatcher.rb at the new
-# release tarball (URL + sha256). Coworkers then get it with `brew upgrade teamswatcher`.
+# Sets the app's version in Info.plist, tags that commit, pushes it, and points
+# Formula/teamswatcher.rb at the new release tarball (URL + sha256). Coworkers then get it with `brew upgrade teamswatcher`.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -28,6 +28,9 @@ fi
 [[ "$repo" == "homebrew-teamswatcher" ]] || die "The repo must be named homebrew-teamswatcher for 'brew tap $owner/teamswatcher' to work (found $repo)."
 
 branch="$(git rev-parse --abbrev-ref HEAD)"
+# The version the app shows (Settings > About) goes in the tagged commit.
+/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $version" -c "Set :CFBundleVersion $version" Info.plist
+if [[ -n "$(git status --porcelain Info.plist)" ]]; then git commit -m "Version $version" Info.plist; fi
 git tag "$tag"
 git push origin "$branch" "$tag"
 

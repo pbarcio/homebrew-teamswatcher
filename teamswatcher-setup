@@ -206,6 +206,24 @@ step "Writing ownscribe config"
 # apart from an outdated default and never overwrite edits silently.
 last_template="$(dirname "$OWN_CONFIG")/.teamswatcher-defaults.toml"
 mkdir -p "$(dirname "$OWN_CONFIG")"
+
+SMALL_SUMMARY_MODEL='model = "hf:bartowski/Meta-Llama-3.1-8B-Instruct-GGUF/Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf"'
+# The default summary model needs about 24 GB of memory. With less than 32 GB, the defaults
+# for this Mac use the small one instead (about 5 GB).
+SMALL_MAC=0
+if (( $(sysctl -n hw.memsize) < 32 * 1024 * 1024 * 1024 )); then
+  SMALL_MAC=1
+  small_template="$(mktemp)"
+  trap 'rm -f "$small_template"' EXIT
+  awk -v model="$SMALL_SUMMARY_MODEL" '
+    /^\[/ { in_summary = ($0 ~ /^\[summarization\]/) }
+    in_summary && /^model = "hf:/ { print model; next }
+    in_summary && /^context_size = / { print "context_size = 16384"; next }
+    { print }
+  ' "$CONFIG_TEMPLATE" > "$small_template"
+  CONFIG_TEMPLATE="$small_template"
+  echo "This Mac has less than 32 GB of memory: using the smaller summary model."
+fi
 if [[ ! -f "$OWN_CONFIG" ]]; then
   cp "$CONFIG_TEMPLATE" "$OWN_CONFIG"
   echo "Config written to $OWN_CONFIG"
@@ -229,15 +247,15 @@ fi
 cp "$CONFIG_TEMPLATE" "$last_template"
 
 # An edited config is kept as is, but if it still names the previous default summary model
-# (Llama 3.1 8B, 16k context), move it to the current one. A model you chose yourself is left alone.
-OLD_SUMMARY_MODEL='model = "hf:bartowski/Meta-Llama-3.1-8B-Instruct-GGUF/Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf"'
+# (Llama 3.1 8B, 16k context), move it to the current one, unless it's what this Mac should use.
+# A model you chose yourself is left alone.
 new_summary_model="$(grep -m1 -E '^model = "hf:' "$CONFIG_TEMPLATE")"
 new_context="$(grep -m1 -E '^context_size = ' "$CONFIG_TEMPLATE" | sed -E 's/[[:space:]]*#.*$//')"
-if grep -qxF "$OLD_SUMMARY_MODEL" "$OWN_CONFIG" && [[ -n "$new_summary_model" && -n "$new_context" ]]; then
+if (( ! SMALL_MAC )) && grep -qxF "$SMALL_SUMMARY_MODEL" "$OWN_CONFIG" && [[ -n "$new_summary_model" && -n "$new_context" ]]; then
   backup="$OWN_CONFIG.bak-$(date +%Y%m%d-%H%M%S)"
   cp "$OWN_CONFIG" "$backup"
   tmp="$(mktemp "$OWN_CONFIG.XXXXXX")"
-  awk -v old="$OLD_SUMMARY_MODEL" -v model="$new_summary_model" -v ctx="$new_context" '
+  awk -v old="$SMALL_SUMMARY_MODEL" -v model="$new_summary_model" -v ctx="$new_context" '
     /^\[/ { in_summary = ($0 ~ /^\[summarization\]/) }
     $0 == old { print model; next }
     in_summary && /^context_size = 16384([[:space:]]|$)/ { print ctx; next }
@@ -249,7 +267,7 @@ fi
 # ---------------------------------------------------------------------------
 step "Downloading models (quick if they're already cached)"
 ownscribe warmup --language en
-# The summary model (about 21 GB the first time) also titles recordings and answers
+# The summary model (about 21 GB the first time, 5 GB on a small Mac) also titles recordings and answers
 # Ask My Meetings. Not fatal: it downloads on first use otherwise.
 ownscribe warmup --summary-model \
   || warn "Couldn't download the summary model now; it downloads the first time a summary or question needs it."

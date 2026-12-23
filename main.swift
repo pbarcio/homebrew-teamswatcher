@@ -838,6 +838,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     var lastMailSync = Date.distantPast
     var mailSyncRunning = false
     var mailRun: Process?
+    /// The check under way was stopped for a call: it carries on right after.
+    var mailStoppedForCall = false
     /// Filed so far while catching up over several runs, by project: one notification at the end.
     var mailFiled: [String: Int] = [:]
     /// When to look for calls that were cut off (`ownscribe recover`): a minute after opening, and after a
@@ -1525,6 +1527,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         current = session
         backfill.pauseForCall()
         makeWayForCall()
+        stopMailForCall()
         if #available(macOS 26, *) {
             live.recordingStarted(at: session.started)
             if config.liveCaptions { live.show() }
@@ -2133,6 +2136,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         libraryModel?.selection = LibraryModel.projectID
     }
 
+    /// A call started: a Mail check under way stops, so the local model is free for the call. What it
+    /// filed is saved as it goes, and the rest waits until the call is processed.
+    private func stopMailForCall() {
+        guard mailSyncRunning else { return }
+        mailStoppedForCall = true
+        guard let run = mailRun, run.isRunning else { return }  // not started yet: stopped when it is
+        run.interrupt()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10) {  // busy in the model, and didn't notice
+            if run.isRunning { run.terminate() }
+        }
+    }
+
     /// Files new emails from Apple Mail under their projects (ownscribe email sync). Quiet unless
     /// something was filed, or Full Disk Access is missing (said once a day).
     func syncMail() {
@@ -2140,11 +2155,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         mailSyncRunning = true
         OwnscribeJSON.run(expand(config.ownscribePath), ["email", "sync", "--days", String(config.mailDays), "--json"],
                           timeout: 3600, started: { [weak self] process in
-            self?.mailRun = process
+            guard let self else { return }
+            self.mailRun = process
+            if self.current != nil { self.stopMailForCall() }  // a call started in the meantime
         }) { [weak self] data in
             guard let self else { return }
             self.mailSyncRunning = false
             self.mailRun = nil
+            let stopped = self.mailStoppedForCall
+            self.mailStoppedForCall = false
+            if data == nil, stopped {
+                log("Mail check stopped for the call; it carries on afterwards")
+                self.lastMailSync = .distantPast
+                return
+            }
             guard let data, let result = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
                 log("Mail sync failed")
                 return
