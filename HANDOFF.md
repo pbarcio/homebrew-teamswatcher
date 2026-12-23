@@ -5,7 +5,7 @@ Written 2026-12-23, at commit `1795d0f` on `claude/teamswatcher-claude-subscript
 **Read this first**
 
 - Work up to `407013a` was written in a Linux container with **no Swift compiler**. It has since been compiled on a Mac, with fixes.
-- **Nothing has been merged or released since 0.9.0.** The branch is 32 commits ahead of `main` (plus this file). Don't merge, tag, open a pull request or run `release.sh` unless the user asks.
+- **Nothing has been merged since 0.9.0**, and Homebrew is still on it. 0.10.0 is released from `bundled-app` as a disk image. The branch is 32 commits ahead of `main` (plus this file). Don't merge, tag, open a pull request or run `release.sh` unless the user asks.
 - **The repository is public.** Keep names of people, clients and employers, and anything from real meetings, out of code, tests, commits and docs. No passwords, keys or certificate files, ever.
 
 ## What the app does
@@ -66,7 +66,7 @@ Built and pushed. "Finished" here means written, with tests on the Python side; 
 - **Smaller Macs:** with less than 32 GB of memory, setup uses Llama 3.1 8B for summaries instead of the 21 GB model.
 - **Signing:** setup uses a Developer ID certificate when that Mac has one, and says why when it doesn't. `tools/notarize.sh` makes a notarized zip.
 
-- **Self-contained app (branch `bundled-app`; 0.9.0 is a notarized test version, posted as the pre-release `v0.9.0-app-test`, which the update check ignores):** the app carries its own Python, ownscribe, audio helper and ffmpeg, so it needs no Homebrew, uv or Xcode. A setup window at first launch asks for the permissions and downloads the models (`Setup.swift`), and updates come from GitHub Releases (`Updater.swift`), installed only when signed with this Developer ID. Homebrew installs keep working as before.
+- **Self-contained app (branch `bundled-app`; 0.9.0 is a notarized test version, posted as the pre-release `v0.9.0-app-test`; 0.10.0 is the first real release, for the self-contained app only: Homebrew and `main` stay at 0.9.0):** the app carries its own Python, ownscribe, audio helper and ffmpeg, so it needs no Homebrew, uv or Xcode. A setup window at first launch asks for the permissions and downloads the models (`Setup.swift`), and updates come from GitHub Releases (`Updater.swift`), installed only when signed with this Developer ID. Homebrew installs keep working as before.
 - **Setup's Ask Again** clears refused Microphone and Screen Recording permissions with `tccutil` and reopens the app: ones left by a differently signed copy look turned on but don't count. `tccutil` only knows apps in an Applications folder, so test it from there.
 - **One action item list:** the summary's own list is hidden beside the action items. When none were found in the transcript, the summary's are offered under "Mentioned in the summary", each with an Add button.
 - **Model downloads carry on where they stopped** (`downloads.py`): huggingface_hub starts a stopped file over. Each one is checked against its SHA-256.
@@ -125,7 +125,7 @@ Built and pushed. "Finished" here means written, with tests on the Python side; 
 
 1. **Go through the checks above** that are still open.
 2. **Get the Developer ID certificate onto this Mac** if `security find-identity -v -p codesigning` doesn't list it. The README (Updating) says how to move it. Notarizing also needs the `teamswatcher-notary` keychain profile, made once with `xcrun notarytool store-credentials`. The user does both of these; don't ask for the files or passwords.
-3. **The self-contained app is the way forward** (the user's choice: for them and a couple of coworkers, from GitHub Releases, no App Store). Installed on the work Mac. Next: a test call there, then 0.10.0 as the first real release.
+3. **The self-contained app is the way forward** (the user's choice: for them and a couple of coworkers, from GitHub Releases, no App Store). Released as 0.10.0. Next: a real Teams call and the first in-app update on the work Mac, then whether to merge `bundled-app` into `main` and what to do with the Homebrew version.
 4. **Release when the user says so.** `main` has only a merge commit that this branch lacks, so merging should be clean. Homebrew users are still on 0.9.0.
 5. **Improve voice matching and action items from real numbers.** Both wait on the user: the output of `ownscribe voices check`, and 10–15 meetings marked **Checked: this list is right** followed by **Score Now** in Settings › Notes › Quality.
 

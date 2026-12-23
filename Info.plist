@@ -2,33 +2,33 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleIdentifier</key>
-    <string>net.barcio.teamswatcher</string>
-    <key>CFBundleName</key>
-    <string>TeamsWatcher</string>
-    <key>CFBundleDisplayName</key>
-    <string>TeamsWatcher</string>
-    <key>CFBundleExecutable</key>
-    <string>TeamsWatcher</string>
-    <key>CFBundleIconFile</key>
-    <string>AppIcon</string>
-    <key>CFBundlePackageType</key>
-    <string>APPL</string>
-    <key>CFBundleShortVersionString</key>
-    <string>0.9.0</string>
-    <key>CFBundleVersion</key>
-    <string>1</string>
-    <key>LSMinimumSystemVersion</key>
-    <string>14.2</string>
-    <key>LSUIElement</key>
-    <true/>
-    <key>NSMicrophoneUsageDescription</key>
-    <string>TeamsWatcher launches ownscribe to record your side of Teams calls for local transcription.</string>
-    <key>NSCalendarsFullAccessUsageDescription</key>
-    <string>TeamsWatcher reads your calendar on this Mac to name recordings after the meeting, offer the people invited when you name voices, and list today's meetings.</string>
-    <key>NSRemindersFullAccessUsageDescription</key>
-    <string>TeamsWatcher adds a meeting's action items to Reminders when you ask it to.</string>
-    <key>NSAudioCaptureUsageDescription</key>
-    <string>TeamsWatcher launches ownscribe to capture Teams call audio for local transcription.</string>
+	<key>CFBundleDisplayName</key>
+	<string>TeamsWatcher</string>
+	<key>CFBundleExecutable</key>
+	<string>TeamsWatcher</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
+	<key>CFBundleIdentifier</key>
+	<string>net.barcio.teamswatcher</string>
+	<key>CFBundleName</key>
+	<string>TeamsWatcher</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.10.0</string>
+	<key>CFBundleVersion</key>
+	<string>0.10.0</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>14.2</string>
+	<key>LSUIElement</key>
+	<true/>
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>TeamsWatcher launches ownscribe to capture Teams call audio for local transcription.</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>TeamsWatcher reads your calendar on this Mac to name recordings after the meeting, offer the people invited when you name voices, and list today's meetings.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>TeamsWatcher launches ownscribe to record your side of Teams calls for local transcription.</string>
+	<key>NSRemindersFullAccessUsageDescription</key>
+	<string>TeamsWatcher adds a meeting's action items to Reminders when you ask it to.</string>
 </dict>
 </plist>

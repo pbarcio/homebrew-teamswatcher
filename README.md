@@ -10,7 +10,9 @@ Requires an Apple Silicon Mac with macOS 14.2 or later (live captions and dictat
 
 ## Install
 
-You need Xcode Command Line Tools first (`xcode-select --install`), because Homebrew builds the app on your Mac.
+**The app:** download the disk image from the [latest release](https://github.com/pbarcio/homebrew-teamswatcher/releases/latest), open it, drag TeamsWatcher to Applications, eject it, and open TeamsWatcher from Applications. A setup window asks for the permissions and downloads the AI models (about 6.5 GB, or 23 GB with 32 GB of memory or more). It needs an Apple Silicon Mac with macOS 14.2 or later, and nothing else. Updates come through the app. Coming from Homebrew? See [Switching](#switching-from-the-homebrew-version-to-the-self-contained-app).
+
+**With Homebrew** (still 0.9.0): you need Xcode Command Line Tools first (`xcode-select --install`), because Homebrew builds the app on your Mac.
 
 ```
 brew tap pbarcio/teamswatcher
@@ -397,7 +399,7 @@ Tell people when you're transcribing a call, especially clients; some places and
 | `teamswatcher-setup`, `install.sh`, `uninstall.sh` | Setup and removal |
 | `Formula/teamswatcher.rb` | The Homebrew formula (this repo is its own tap) |
 | `release.sh` | Publishes a release |
-| `tools/bundle-app.sh`, `make-dmg.sh`, `publish-dmg.sh` | The self-contained app, its disk image and its GitHub release (not released yet) |
+| `tools/bundle-app.sh`, `make-dmg.sh`, `publish-dmg.sh` | The self-contained app, its disk image and its GitHub release |
 | `docs/build-plan.md` | The phased plan for commitments, Home, email and project features |
 | `tools/screenshots/` | The README pictures, drawn with made-up data in `screens.html` and rendered to `docs/images/` by `node tools/screenshots/render.js` |
 | `AppIcon.png`, `tools/make_icon.py` | The app icon and the script that draws it |
