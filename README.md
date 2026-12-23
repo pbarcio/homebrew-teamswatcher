@@ -29,11 +29,11 @@ TeamsWatcher checks weekly and tells you when an update is out (**Settings › A
 
 **Keep permissions across updates.** Every build is signed with the best certificate in your login keychain, so macOS keeps the Accessibility, Microphone, Screen Recording and Calendar permissions:
 
-1. A **Developer ID Application** certificate, if you have an Apple developer account. Builds also get the hardened runtime and a secure timestamp, so they can be notarized.
+1. A **Developer ID Application** certificate, if you have an Apple developer account. It has to be in the keychain of the Mac you build on, with its private key: on the Mac that has it, export it from Keychain Access (**My Certificates**) as a .p12 file, open that on the other Mac, then delete the file. Check with `security find-identity -v -p codesigning`. Builds also get the hardened runtime and a secure timestamp, so they can be notarized.
 2. Otherwise a self-signed **TeamsWatcher Local Signing** certificate, made once with `~/src/homebrew-teamswatcher/tools/make-signing-cert.sh`.
 3. Otherwise ad hoc, and macOS asks again after each update.
 
-Setup re-signs an installed copy when a better certificate turns up. Allow the permissions one last time after that, and choose **Always Allow** if codesign asks for the key. Over SSH the login keychain is locked: run `security unlock-keychain ~/Library/Keychains/login.keychain-db` first, or run setup in Terminal on the Mac. To force one certificate, set `TEAMSWATCHER_SIGN_ID` to its name or SHA-1.
+Setup says which one it used, and why when it isn't the first. It re-signs an installed copy when a better certificate turns up. Allow the permissions one last time after that, and choose **Always Allow** if codesign asks for the key. Over SSH the login keychain is locked: run `security unlock-keychain ~/Library/Keychains/login.keychain-db` first, or run setup in Terminal on the Mac. To force one certificate, set `TEAMSWATCHER_SIGN_ID` to its name or SHA-1.
 
 **To hand someone a copy** that opens without a warning, notarize it: `tools/notarize.sh`. It sends the installed app to Apple, staples the ticket and leaves a zip in `dist/`. It reads the notarytool keychain profile `teamswatcher-notary` (made once with `xcrun notarytool store-credentials`; set `TEAMSWATCHER_NOTARY_PROFILE` for another). A copy built on a Mac doesn't need it.
 
@@ -92,7 +92,7 @@ Group by project, person, due date or source, or show one project. Every row say
 
 - **⌃⌥T: add one from any app.** Type what you owe (or what someone owes you, with their name), pick a project and optionally a date, and press Return.
 - **Emails.** Drag emails straight from Outlook or Mail onto the window (or drop saved .eml files) and choose a project. The local model finds the commitments in them, each linking back to the email. Originals aren't moved. Each project has an **Email** tab that lists its emails and shows the one you pick, with its formatting, attachments (click to save to Downloads) and the commitments found in it. Pictures from the internet and scripts aren't loaded, and links open in your browser.
-- **Keep up with Mail** (Settings › Recording › Email, off by default). Every 15 minutes, outside calls, new emails in Apple Mail are filed on their own when they continue a thread you've filed, have a project's keywords in the subject, or come from a company or people that have only ever been filed under one project (learned from what you file). Other emails sent to you wait in the [Inbox](#inbox) for two weeks; file one there and similar ones go the same way next time. Automatic replies, no-reply senders and mailing lists are left alone. A notification says what was filed where. It reads Mail's copies on this Mac, so give TeamsWatcher **Full Disk Access** (System Settings › Privacy & Security); Mail itself is never changed. From Terminal: `ownscribe email sync --dry-run` shows what it would file.
+- **Keep up with Mail** (Settings › Recording › Email, off by default). Every 15 minutes, outside calls, new emails in Apple Mail from the last 30 days are filed on their own when they continue a thread you've filed, have a project's keywords in the subject, or come from a company or people that have only ever been filed under one project (learned from what you file). Other emails sent to you wait in the [Inbox](#inbox) for two weeks; file one there and similar ones go the same way next time. Automatic replies, no-reply senders and mailing lists are left alone. **Only emails from** sets how far back to look, by when an email was sent, from the last 3 days to any time; adding an account to Mail downloads years of email at once, and older ones are passed over. A notification says what was filed where. It reads Mail's copies on this Mac, so give TeamsWatcher **Full Disk Access** (System Settings › Privacy & Security); Mail itself is never changed. From Terminal: `ownscribe email sync --dry-run` shows what it would file.
 - **Threads.** A newer reply in a thread you've already filed updates that thread instead of adding another email: the latest message is shown, the earlier ones are kept with it, and commitments in the new text are added (ticked ones stay ticked). An older email of a thread already in, or the same email twice, is skipped.
 - **Looks done?** When a later meeting or email seems to settle an open item ("I've attached the invoice template"), the item shows **Looks done?** with that sentence and its source. **Mark done** ticks it off; **No** hides the suggestion for good. You get a notification for new ones.
 - **Draft a Nudge…** (right-click something you're waiting on) writes a short reminder to copy into Outlook or Teams.
@@ -330,11 +330,11 @@ The server never changes anything, but **whatever Claude reads from your meeting
 
 ![Settings](docs/images/settings.png)
 
-Everything is set in the app (**Settings…**, ⌘,).
+Everything is set in the app: **Settings** at the bottom of the sidebar, or ⌘,. Changes take effect when you press **Save** (⌘S). Look at another page first and they're kept, with a dot beside Settings until you save.
 
 | Tab | What's there |
 |---|---|
-| **Recording** | What's written after each call, which apps start a recording, options during a call, the calendar, call prep and weekly digest, shortcuts in any app |
+| **Recording** | What's written after each call, which apps start a recording, options during a call, the calendar, filing email from Mail and how far back, call prep and weekly digest, shortcuts in any app |
 | **People & Language** | Your name, telling voices apart, remembered voices, languages and translation, Spell These Correctly, the Whisper model |
 | **Notes** | The recordings folder, meeting names, the notes file and an extra copy, projects, Review Older Meetings, Quality, skipping short calls, Tidy |
 | **About** | Appearance (light by default), whether TeamsWatcher shows in the Dock and ⌘Tab, version and updates, logs, the welcome tour |

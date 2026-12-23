@@ -1,4 +1,4 @@
-// TeamsWatcher Settings window (SwiftUI).
+// The Settings page of the TeamsWatcher window (SwiftUI).
 //
 // TeamsWatcher's own settings are edited in memory and saved to its JSON config.
 // Transcription settings live in ownscribe's config.toml; they're read with
@@ -55,6 +55,8 @@ final class SettingsModel: ObservableObject {
     @Published var briefAtCallStart = true
     @Published var weeklyDigest = true
     @Published var mailSync = false
+    /// Only emails sent in the last this many days; 0 = all of them.
+    @Published var mailDays = 30
     @Published var useCalendar = false
     @Published var meetingReminders = true
     @Published var appearance = "light"
@@ -100,14 +102,31 @@ final class SettingsModel: ObservableObject {
     @Published var copyMode: CopyMode = .none
     @Published var copyFolder = ""
 
-    // Window state
+    // Page state
     @Published var saving = false
     @Published var saveError: String?
+    @Published var justSaved = false
 
     /// Values as loaded, so only real changes are written back.
     private var loadedTranscription: [String: Any] = [:]
+    /// What `wantedTranscription` was before anything was changed here.
+    private var untouched: [String: Any]?
+    private var loaded: Config?
+    private var loadedProjects: [ProjectRule]?
 
+    /// Shows *config*, keeping what was changed here and isn't saved yet.
     func load(from config: Config) {
+        var shown = config
+        apply(to: &shown)
+        loaded = config
+        show(shown)
+
+        let now = ProjectsFile.load()
+        projects = withProjectsAddedElsewhere(now)
+        loadedProjects = now
+    }
+
+    private func show(_ config: Config) {
         saveRecording = config.saveRecording
         createSummary = config.createSummary
         notifications = config.notifications
@@ -127,6 +146,7 @@ final class SettingsModel: ObservableObject {
         briefAtCallStart = config.briefAtCallStart
         weeklyDigest = config.weeklyDigest
         mailSync = config.mailSync
+        mailDays = config.mailDays
         useCalendar = config.useCalendar
         meetingReminders = config.meetingReminders
         appearance = config.appearance
@@ -134,16 +154,116 @@ final class SettingsModel: ObservableObject {
         menuBarTimer = config.menuBarTimer
         quietMenuIcon = config.quietMenuIcon
         liveCaptionsDark = config.liveCaptionsDark
-        projects = ProjectsFile.load()
         startDebounceSeconds = config.startDebounceSeconds
         stopGraceSeconds = config.stopGraceSeconds
         let builtInNames = Set(MeetingApp.defaults.map { $0.name })
         meetingApps = config.meetingApps.map { EditableApp(app: $0, isBuiltIn: builtInNames.contains($0.name)) }
     }
 
-    /// Fills the transcription fields from `ownscribe settings show` output.
+    /// Puts what was changed here into *config*. The rest stays as it is there: the menu and the
+    /// live captions window change some of these too.
+    func apply(to config: inout Config) {
+        guard let loaded else { return }
+        func set<T: Equatable>(_ key: WritableKeyPath<Config, T>, _ mine: T) {
+            if mine != loaded[keyPath: key] { config[keyPath: key] = mine }
+        }
+        set(\.saveRecording, saveRecording)
+        set(\.createSummary, createSummary)
+        set(\.notifications, notifications)
+        set(\.captureAppAudioOnly, captureAppAudioOnly)
+        set(\.useWindowTitles, useWindowTitles)
+        set(\.bookmarkShortcut, bookmarkShortcut)
+        set(\.liveCaptions, liveCaptions)
+        set(\.liveLanguage, liveLanguage)
+        set(\.liveTranslateTo, liveTranslateTo)
+        set(\.liveListenAllCall, liveListenAllCall)
+        set(\.liveRecall, liveRecall)
+        set(\.quickAskShortcut, quickAskShortcut)
+        set(\.quickSearchShortcut, quickSearchShortcut)
+        set(\.draftShortcut, draftShortcut)
+        set(\.quickAddShortcut, quickAddShortcut)
+        set(\.dictationShortcut, dictationShortcut)
+        set(\.briefAtCallStart, briefAtCallStart)
+        set(\.weeklyDigest, weeklyDigest)
+        set(\.mailSync, mailSync)
+        set(\.mailDays, mailDays)
+        set(\.useCalendar, useCalendar)
+        set(\.meetingReminders, meetingReminders)
+        set(\.appearance, appearance)
+        set(\.dockIcon, dockIcon)
+        set(\.menuBarTimer, menuBarTimer)
+        set(\.quietMenuIcon, quietMenuIcon)
+        set(\.liveCaptionsDark, liveCaptionsDark)
+        set(\.startDebounceSeconds, startDebounceSeconds)
+        set(\.stopGraceSeconds, stopGraceSeconds)
+        set(\.meetingApps, meetingApps.map { $0.app })
+    }
+
+    /// Something here was changed and isn't saved.
+    var edited: Bool {
+        guard let loaded else { return false }
+        var config = loaded
+        apply(to: &config)
+        return config != loaded || projectsEdited || !transcriptionEdits.isEmpty
+    }
+
+    /// Back to what's saved.
+    func revert(to config: Config) {
+        loaded = nil
+        loadedProjects = nil
+        untouched = nil
+        load(from: config)
+        if transcriptionLoaded { loadTranscription(loadedTranscription) }
+        saveError = nil
+        justSaved = false
+    }
+
+    private var projectsEdited: Bool {
+        guard let loadedProjects else { return false }
+        return projects.map { [$0.name, $0.keywords] } != loadedProjects.map { [$0.name, $0.keywords] }
+    }
+
+    /// The projects to show, given what's in the file *now*: what you changed here, plus any that
+    /// were added on another page meanwhile.
+    private func withProjectsAddedElsewhere(_ now: [ProjectRule]) -> [ProjectRule] {
+        guard let loadedProjects, projectsEdited else { return now }
+        let known = Set((loadedProjects + projects).map { $0.name })
+        return projects + now.filter { !known.contains($0.name) }
+    }
+
+    func saveProjects() {
+        guard projectsEdited else { return }
+        ProjectsFile.save(withProjectsAddedElsewhere(ProjectsFile.load()))
+        projects = ProjectsFile.load()
+        loadedProjects = projects
+    }
+
+    /// Fills the transcription fields from `ownscribe settings show` output, keeping what was
+    /// changed here and isn't saved yet.
     func loadTranscription(_ values: [String: Any]) {
+        let edits = transcriptionEdits
         loadedTranscription = values
+        showTranscription(values)
+        untouched = wantedTranscription
+        if !edits.isEmpty { showTranscription(values.merging(edits) { _, mine in mine }) }
+        transcriptionLoaded = true
+        transcriptionError = nil
+    }
+
+    /// These are saved now.
+    func savedTranscription(_ changes: [String: Any]) {
+        loadTranscription(loadedTranscription.merging(changes) { _, new in new })
+    }
+
+    private var transcriptionEdits: [String: Any] {
+        guard let untouched else { return [:] }
+        return wantedTranscription.filter { key, value in
+            guard let before = untouched[key] as? NSObject else { return true }
+            return !before.isEqual(value)
+        }
+    }
+
+    private func showTranscription(_ values: [String: Any]) {
         myName = values["speakers.me"] as? String ?? ""
         if let fallback = values["speakers.default_me"] as? String, !fallback.isEmpty {
             myNamePlaceholder = fallback
@@ -184,8 +304,6 @@ final class SettingsModel: ObservableObject {
             copyMode = .folder
             copyFolder = copyTo
         }
-        transcriptionLoaded = true
-        transcriptionError = nil
     }
 
     var languagesFooter: String {
@@ -232,21 +350,33 @@ final class SettingsModel: ObservableObject {
         if let bad = codes.first(where: { !$0.allSatisfy({ $0.isLetter }) || !(2...3).contains($0.count) }) {
             return .failure(SettingsProblem("\"\(bad)\" isn't a language code. Use codes like pt or fr."))
         }
-        let copyTo: String
-        switch copyMode {
-        case .none: copyTo = ""
-        case .oneDrive: copyTo = "auto"
-        case .folder:
-            if copyFolder.trimmingCharacters(in: .whitespaces).isEmpty {
-                return .failure(SettingsProblem("Choose a folder to copy notes to, or pick Nowhere."))
-            }
-            copyTo = copyFolder
+        if copyMode == .folder, copyFolder.trimmingCharacters(in: .whitespaces).isEmpty {
+            return .failure(SettingsProblem("Choose a folder to copy notes to, or pick Nowhere."))
         }
         if outputDir.trimmingCharacters(in: .whitespaces).isEmpty {
             return .failure(SettingsProblem("Choose a folder for recordings."))
         }
 
-        let wanted: [String: Any] = [
+        var changes: [String: Any] = [:]
+        for (key, value) in wantedTranscription {
+            if let before = loadedTranscription[key] as? NSObject, before.isEqual(value) {
+                continue
+            }
+            changes[key] = value
+        }
+        return .success(changes)
+    }
+
+    /// The transcription settings as chosen here.
+    private var wantedTranscription: [String: Any] {
+        let codes = languageCodes
+        let copyTo: String
+        switch copyMode {
+        case .none: copyTo = ""
+        case .oneDrive: copyTo = "auto"
+        case .folder: copyTo = copyFolder
+        }
+        return [
             "speakers.me": myName.trimmingCharacters(in: .whitespaces),
             "speakers.them": theirLabel.trimmingCharacters(in: .whitespaces).isEmpty ? "Them" : theirLabel,
             "speakers.split_them": splitThem,
@@ -270,14 +400,6 @@ final class SettingsModel: ObservableObject {
             "export.followup_email": followupEmail,
             "summarization.template": summaryTemplate,
         ]
-        var changes: [String: Any] = [:]
-        for (key, value) in wanted {
-            if let before = loadedTranscription[key] as? NSObject, before.isEqual(value) {
-                continue
-            }
-            changes[key] = value
-        }
-        return .success(changes)
     }
 }
 
@@ -329,11 +451,27 @@ private func footnote(_ text: String) -> some View {
     Text(text).font(.ui(.caption)).foregroundStyle(.secondary)
 }
 
+/// "The last 30 days"; 0 is every email Mail has.
+private func mailDaysLabel(_ days: Int) -> String {
+    switch days {
+    case 0: return "Any time (can take days)"
+    case 1: return "The last day"
+    case 365: return "The last year"
+    default: return "The last \(days) days"
+    }
+}
+
 struct RecordingTab: View {
     /// YYYY-MM-DD; "" = off. Open items from meetings and emails before it are set aside.
     @AppStorage("freshStart") private var freshStart = ""
     @ObservedObject var model: SettingsModel
     @State private var showMore = false
+
+    /// The usual limits, plus one typed into the config file.
+    private var mailDayChoices: [Int] {
+        let usual = [3, 7, 14, 30, 60, 90, 180, 365]
+        return Set(usual + [model.mailDays]).filter { $0 > 0 }.sorted() + [0]
+    }
 
     var body: some View {
         Form {
@@ -455,6 +593,12 @@ struct RecordingTab: View {
             Section {
                 Toggle("File new emails from Apple Mail under their projects", isOn: $model.mailSync)
                 if model.mailSync {
+                    Picker(selection: $model.mailDays) {
+                        ForEach(mailDayChoices, id: \.self) { days in Text(mailDaysLabel(days)).tag(days) }
+                    } label: {
+                        Text("Only emails from")
+                        Text("By when they were sent. Older ones in Mail are passed over.")
+                    }
                     Button("Open Full Disk Access Settings") {
                         NSWorkspace.shared.open(URL(string:
                             "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!)
@@ -796,7 +940,7 @@ struct AboutTab: View {
     }
 }
 
-// MARK: - Window content
+// MARK: - The page
 
 enum SettingsPage: String, CaseIterable, Identifiable {
     case recording = "Recording", people = "People & Language", notes = "Notes", about = "About"
@@ -813,8 +957,10 @@ enum SettingsPage: String, CaseIterable, Identifiable {
 
 struct SettingsView: View {
     @ObservedObject var model: SettingsModel
+    /// The page came up: read the settings again.
+    var onShow: () -> Void
     var onSave: () -> Void
-    var onCancel: () -> Void
+    var onRevert: () -> Void
     var openTeamsWatcherFile: () -> Void
     var openTranscriptionFile: () -> Void
     var reload: () -> Void
@@ -827,7 +973,8 @@ struct SettingsView: View {
     @AppStorage("settingsPage") private var page: SettingsPage = .recording
 
     var body: some View {
-        VStack(spacing: 0) {
+        let edited = model.edited
+        return VStack(spacing: 0) {
             HStack(spacing: 4) {
                 ForEach(SettingsPage.allCases) { item in
                     Button {
@@ -866,7 +1013,8 @@ struct SettingsView: View {
                              openTranscriptionFile: openTranscriptionFile, reload: reload)
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .frame(maxWidth: 780, maxHeight: .infinity)  // readable lines in a wide window
+            .frame(maxWidth: .infinity)
 
             Divider()
             HStack {
@@ -877,17 +1025,59 @@ struct SettingsView: View {
                         .lineLimit(3)
                 }
                 Spacer()
-                if model.saving { ProgressView().controlSize(.small) }
-                Button("Cancel", action: onCancel)
-                    .keyboardShortcut(.cancelAction)
+                if model.saving {
+                    ProgressView().controlSize(.small)
+                } else if edited {
+                    Text("Not saved yet").font(.ui(.callout)).foregroundColor(Theme.warnText)
+                } else if model.justSaved {
+                    Label("Saved", systemImage: "checkmark").font(.ui(.callout)).foregroundColor(Theme.goodText)
+                }
+                Button("Undo Changes", action: onRevert)
+                    .disabled(!edited || model.saving)
                 Button("Save", action: onSave)
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(model.saving)
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut("s", modifiers: .command)
+                    .disabled(!edited || model.saving)
+                    .help("Save (⌘S)")
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 12)
         }
-        .frame(width: 680, height: 700)
+        .onAppear(perform: onShow)
+    }
+}
+
+/// Settings in the sidebar: at the bottom, so it's there however long the list of meetings is.
+struct SettingsRow: View {
+    @ObservedObject var settings: SettingsModel
+    let selected: Bool
+    let open: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Divider()
+            Button(action: open) {
+                HStack(spacing: 8) {
+                    Image(systemName: "gearshape")
+                    Text("Settings")
+                    Spacer()
+                    if settings.edited {
+                        Circle().fill(Theme.amber).frame(width: 7, height: 7)
+                            .accessibilityLabel("Changes not saved yet")
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .foregroundColor(selected ? Theme.accentText : Theme.text)
+                .background(RoundedRectangle(cornerRadius: 6).fill(selected ? Theme.accentSoft : Color.clear))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .padding(8)
+            .help(settings.edited ? "Settings (⌘,): changes not saved yet" : "Settings (⌘,)")
+            .accessibilityAddTraits(selected ? [.isSelected] : [])
+        }
+        .background(.bar)
     }
 }
 

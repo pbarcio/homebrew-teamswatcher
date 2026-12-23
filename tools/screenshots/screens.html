@@ -107,6 +107,9 @@
   .pop { margin-left: auto; border: 1px solid #cfcfd4; border-radius: 6px; padding: 2px 8px 2px 10px; background: #fff; font-size: 12.5px; }
   .pop::after { content: " ⌃"; display: inline-block; transform: rotate(180deg); color: var(--sub); margin-left: 4px; font-size: 10px; }
   .foot { color: var(--sub); font-size: 11.5px; margin: 6px 4px 0; }
+  .sidebar[data-sel] { display: flex; flex-direction: column; }
+  .sidebar .rows { flex: 1; min-height: 0; overflow: hidden; }
+  .setrow { flex: none; padding-top: 8px; border-top: 1px solid var(--line); }
   .stabs { display: flex; justify-content: center; gap: 2px; padding: 10px; background: #f5f5f7; }
   .stabs span { padding: 3px 12px; border-radius: 6px; font-size: 12.5px; }
   .stabs span.on { background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.12); font-weight: 500; }
@@ -485,39 +488,40 @@
 
 <!-- 7. Settings, Recording tab -->
 <div class="shot" id="settings">
- <div class="window" style="width:660px">
-  <div class="titlebar"><div class="lights"><i></i><i></i><i></i></div>TeamsWatcher Settings</div>
-  <div class="stabs"><span class="on">● Recording</span><span>People &amp; Language</span><span>Notes</span><span>About</span></div>
-  <div class="form">
-   <div class="sect"><div class="sh">For each call</div>
-    <div class="box">
-     <div class="fr">Create a summary<span class="sw on"></span></div>
-     <div class="fr">Summary style<span class="pop">Automatic, from the meeting's name</span></div>
-     <div class="fr">Action items (who, what, by when)<span class="sw on"></span></div>
-     <div class="fr">Chapters<span class="sw on"></span></div>
-     <div class="fr">Follow-up email draft<span class="sw on"></span></div>
-     <div class="fr">Keep the audio<span class="sw"></span></div>
+ <div class="window" style="width:1080px">
+  <div class="titlebar"><div class="lights"><i></i><i></i><i></i></div>TeamsWatcher</div>
+  <div class="body" style="display:flex">
+   <div class="sidebar" data-sel="settings"></div>
+   <div style="flex:1;min-width:0;display:flex;flex-direction:column;background:#f5f5f7">
+    <div class="stabs"><span class="on">● Recording</span><span>People &amp; Language</span><span>Notes</span><span>About</span></div>
+    <div class="form" style="flex:1">
+     <div class="sect"><div class="sh">For each call</div>
+      <div class="box">
+       <div class="fr">Create summary<span class="sw on"></span></div>
+       <div class="fr">Summary style<span class="pop">Automatic, from the meeting's name</span></div>
+       <div class="fr">List action items (who, what, by when)<span class="sw on"></span></div>
+       <div class="fr">Split the meeting into chapters<span class="sw on"></span></div>
+       <div class="fr">Draft a follow-up email<span class="sw on"></span></div>
+       <div class="fr">Keep audio<span class="sw"></span></div>
+      </div>
+      <div class="foot">Written by a local AI model. Nothing leaves the Mac.</div>
+     </div>
+     <div class="sect"><div class="sh">Email</div>
+      <div class="box">
+       <div class="fr">File new emails from Apple Mail under their projects<span class="sw on"></span></div>
+       <div class="fr"><span>Only emails from<span class="muted" style="display:block;font-size:11.5px">By when they were sent. Older ones in Mail are passed over.</span></span><span class="pop">The last 30 days</span></div>
+      </div>
+     </div>
+     <div class="sect"><div class="sh">Shortcuts in any app</div>
+      <div class="box">
+       <div class="fr">Search my meetings<span class="muted" style="margin-left:auto">⌃⇧Space</span><span class="sw on" style="margin-left:10px"></span></div>
+       <div class="fr">Draft a reply<span class="muted" style="margin-left:auto">⌃⇧W</span><span class="sw on" style="margin-left:10px"></span></div>
+      </div>
+     </div>
     </div>
-    <div class="foot">Written on this Mac by a local AI model. Nothing leaves the Mac.</div>
-   </div>
-   <div class="sect"><div class="sh">During a call</div>
-    <div class="box">
-     <div class="fr">Show Live Captions when a recording starts<span class="sw"></span></div>
-     <div class="fr">Bookmark shortcut<span class="muted" style="margin-left:auto">⌃⌥B</span><span class="sw on" style="margin-left:10px"></span></div>
-     <div class="fr">Show the call's time in the menu bar<span class="sw"></span></div>
-     <div class="fr">Show a notification when a call is done<span class="sw on"></span></div>
-    </div>
-   </div>
-   <div class="sect"><div class="sh">Shortcuts in any app</div>
-    <div class="box">
-     <div class="fr">Search my meetings<span class="muted" style="margin-left:auto">⌃⇧Space</span><span class="sw on" style="margin-left:10px"></span></div>
-     <div class="fr">Draft a reply<span class="muted" style="margin-left:auto">⌃⇧W</span><span class="sw on" style="margin-left:10px"></span></div>
-     <div class="fr">Dictation<span class="muted" style="margin-left:auto">hold ⌃⌥D · ⌃⌥⇧D to polish</span><span class="sw on" style="margin-left:10px"></span></div>
-    </div>
-    <div class="foot">Dictation uses macOS's on-device speech model; drafts use the local model.</div>
+    <div class="sbottom" style="align-items:center"><span style="color:#b45309;font-size:12.5px">Not saved yet</span><span class="btn">Undo Changes</span><span class="btn primary">Save</span></div>
    </div>
   </div>
-  <div class="sbottom"><span class="btn">Cancel</span><span class="btn primary">Save</span></div>
  </div>
 </div>
 
@@ -558,7 +562,7 @@ const meetings = [
 ];
 for (const el of document.querySelectorAll('.sidebar[data-sel]')) {
   const sel = el.dataset.sel, live = el.dataset.live;
-  let h = '<div class="search">⌕ Search meetings</div><div class="pbar">▢ All meetings ⌄<span style="margin-left:auto">⊜</span></div><div class="nav">';
+  let h = '<div class="rows"><div class="search">⌕ Search meetings</div><div class="pbar">▢ All meetings ⌄<span style="margin-left:auto">⊜</span></div><div class="nav">';
   if (live) h += '<div class="row sel" style="background:rgba(229,72,77,.12);color:var(--red)"><span class="ic" style="color:var(--red)">◉</span><span class="t">Live now · '+live+'</span><span class="mono">18:42</span></div>';
   const nav = [['⌂','Home','home'],['▭','Inbox','review','<span class="badge">3</span>'],['✧','Ask','ask'],['☑','I Owe','owe','<span class="count">7</span>'],
                ['⧗','Waiting On','waiting','<span class="count">4</span>'],null,['👥','People'],['▣','Project Status','project']];
@@ -572,6 +576,7 @@ for (const el of document.querySelectorAll('.sidebar[data-sel]')) {
     for (const [id,t,d,b] of rows) h += '<div class="row'+(id===sel?' sel':'')+'"><span class="ic">▭</span><span class="t">'+t+'<div class="d">'+d+'</div></span>'+b+'</div>';
   }
   h += '<div class="gh"><span class="chev">▶</span>November 2026<span class="n">41</span></div>';
+  h += '</div><div class="setrow"><div class="row'+(sel==='settings'?' sel':'')+'"><span class="ic">⚙</span><span class="t">Settings</span></div></div>';
   el.innerHTML = h;
 }
 </script>

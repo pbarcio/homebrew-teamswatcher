@@ -117,13 +117,28 @@ fi
 xcode-select -p >/dev/null 2>&1 || die "Xcode Command Line Tools are missing. Run: xcode-select --install"
 # Wait out TeamsWatcher's quick background jobs (the Mail check, "Looks done?"); a recording,
 # or anything still running after that, stops the update and is listed.
+# The Mail check can take long with many emails: it's stopped, and carries on from there after the
+# update. TeamsWatcher is quit first, or it would start the next one (unless it's running this
+# update itself: it starts nothing until that's done). It's opened again at the end.
+stop_mail_check() {
+  local pids
+  pids="$(ownscribe_jobs | awk '$3 == "ownscribe" && $4 == "email" && $5 == "sync" { print $1 }')"
+  if [[ -n "$pids" ]]; then kill "-$1" $pids 2>/dev/null || true; fi
+}
 jobs="$(ownscribe_jobs)"
+if grep -q "ownscribe email sync" <<< "$jobs" && ! grep -q "recording" <<< "$jobs"; then
+  echo "Stopping the Mail check; it carries on after the update."
+  if [[ -z "${TW_MODE:-}" ]]; then quit_app; fi
+  stop_mail_check INT
+  jobs="$(ownscribe_jobs)"
+fi
 if [[ -n "$jobs" ]] && ! grep -q "recording" <<< "$jobs"; then
   echo "Waiting for ownscribe to finish a background job..."
-  for _ in {1..20}; do
+  for waited in {1..20}; do
     sleep 1
     jobs="$(ownscribe_jobs)"
     if [[ -z "$jobs" ]] || grep -q "recording" <<< "$jobs"; then break; fi
+    if (( waited == 10 )); then stop_mail_check TERM; fi  # busy in the model, and didn't notice
   done
 fi
 if [[ -n "$jobs" ]]; then

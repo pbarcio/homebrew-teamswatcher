@@ -41,6 +41,20 @@ else
   fi
 fi
 
+# Why this isn't a Developer ID signature, to go after "Signed with …".
+why=""
+if [[ "$kind" != "devid" && -z "${TEAMSWATCHER_SIGN_ID:-}" ]]; then
+  line="$(security find-identity -p codesigning 2>/dev/null | grep '"Developer ID Application: ' | head -1)"
+  if [[ -n "$line" ]]; then
+    problem="$(printf '%s' "$line" | sed -n 's/.*(\(CSSMERR_[A-Z_]*\)).*/\1/p')"
+    why="this Mac has a Developer ID certificate, but macOS doesn't accept it${problem:+ ($problem)}"
+  elif security find-certificate -c "Developer ID Application: " >/dev/null 2>&1; then
+    why="this Mac has the Developer ID certificate but not its private key"
+  else
+    why="no Developer ID certificate in this Mac's keychain"
+  fi
+fi
+
 details="$(codesign -dvv "$app" 2>&1 || true)"
 current="$(printf '%s\n' "$details" | sed -n 's/^Authority=//p' | head -1)"
 signed_right() {
@@ -49,7 +63,7 @@ signed_right() {
   if [[ "$kind" == "devid" ]]; then printf '%s\n' "$details" | grep -q 'flags=.*runtime' || return 1; fi
 }
 if (( check )); then signed_right; exit $?; fi
-if signed_right; then echo "Already signed with $name"; exit 0; fi
+if signed_right; then echo "Already signed with $name${why:+ ($why)}"; exit 0; fi
 
 keychain_hint() {
   if [[ -n "${SSH_CONNECTION:-}" ]]; then
@@ -70,7 +84,7 @@ if [[ "$kind" == "devid" ]]; then
     echo "Signed with TeamsWatcher Local Signing instead"; exit 0
   fi
 elif [[ "$kind" == "other" ]]; then
-  if codesign --force --sign "$id" "$app" 2>/dev/null; then echo "Signed with $name"; exit 0; fi
+  if codesign --force --sign "$id" "$app" 2>/dev/null; then echo "Signed with $name${why:+ ($why)}"; exit 0; fi
   echo "Couldn't sign with $name." >&2
   keychain_hint
 fi

@@ -595,6 +595,7 @@ final class LibraryModel: ObservableObject {
     static let reviewID = "__review__"
     static let projectID = "__project__"
     static let prepID = "__prep__"
+    static let settingsID = "__settings__"
 
     @Published var meetings: [MeetingItem] = [] { didSet { meetingsVersion += 1 } }
     @Published var selection: String?
@@ -693,8 +694,11 @@ final class LibraryModel: ObservableObject {
     }
     var ownscribePath = ""
     var openNotes: ((String) -> Void)?
-    /// Opens the Settings window (on Notes, for Review Older Meetings).
+    /// Opens Settings on Notes, for Review Older Meetings.
     var openSettings: (() -> Void)?
+    /// The Settings page and what's on it, supplied by the app.
+    var settings: SettingsModel?
+    var settingsView: (() -> AnyView)?
     /// folder → lowercased transcript + summary, and the files' dates they were read at
     private var index: [String: (stamp: String, text: String)] = [:]
     private var indexing = false
@@ -2196,6 +2200,13 @@ struct LibraryView: View {
                 if let meeting = model.selectedMeeting { model.moveToTrash(meeting) }
             }
             .safeAreaInset(edge: .top) { projectBar }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if let settings = model.settings {
+                    SettingsRow(settings: settings, selected: model.selection == LibraryModel.settingsID) {
+                        model.selection = LibraryModel.settingsID
+                    }
+                }
+            }
             .navigationSplitViewColumnWidth(min: 240, ideal: 290, max: 420)
         } detail: {
             if model.selection == LibraryModel.liveID {
@@ -2238,6 +2249,8 @@ struct LibraryView: View {
                 PeopleView(model: model, insights: model.insights)
             } else if model.selection == LibraryModel.projectID {
                 ProjectStatusView(model: model, insights: model.insights)
+            } else if model.selection == LibraryModel.settingsID {
+                model.settingsView?()
             } else if let meeting = model.selectedMeeting {
                 MeetingDetailView(model: model, audio: audio, meeting: meeting)
                     .id(meeting.id)

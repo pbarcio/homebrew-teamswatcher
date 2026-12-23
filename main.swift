@@ -81,7 +81,7 @@ func tidyLogs() {
 // MARK: - Config (~/.config/teamswatcher/config.json, created on first run)
 
 /// A meeting app whose microphone use starts a recording.
-struct MeetingApp: Codable {
+struct MeetingApp: Codable, Equatable {
     var name: String
     var enabled: Bool = true
     /// Audio processes whose bundle ID starts with one of these belong to the app.
@@ -132,7 +132,7 @@ struct MeetingApp: Codable {
     ]
 }
 
-struct Config: Codable {
+struct Config: Codable, Equatable {
     /// Where `uv tool install ownscribe` puts the command.
     var ownscribePath = "~/.local/bin/ownscribe"
     /// Extra ownscribe flags, e.g. ["--template", "meeting"].
@@ -185,6 +185,8 @@ struct Config: Codable {
     var weeklyDigest = true
     /// Every 15 minutes, file new emails from Apple Mail under their projects (needs Full Disk Access).
     var mailSync = false
+    /// Only emails sent in the last this many days; 0 = every email Mail has (that can take days).
+    var mailDays = 30
     /// Read the Mac's Calendar app: meeting names, who's invited, the Today page. Off by default:
     /// it needs full calendar access, and Outlook calendars only show there via Internet Accounts.
     var useCalendar = false
@@ -242,6 +244,7 @@ struct Config: Codable {
         if let v = try c.decodeIfPresent(Bool.self, forKey: .briefAtCallStart) { briefAtCallStart = v }
         if let v = try c.decodeIfPresent(Bool.self, forKey: .weeklyDigest) { weeklyDigest = v }
         if let v = try c.decodeIfPresent(Bool.self, forKey: .mailSync) { mailSync = v }
+        if let v = try c.decodeIfPresent(Int.self, forKey: .mailDays) { mailDays = max(0, v) }
         if let v = try c.decodeIfPresent(Bool.self, forKey: .useCalendar) { useCalendar = v }
         // The calendar used to be on by default: turn it off once for configs from then.
         if try c.decodeIfPresent(Bool.self, forKey: .calendarOffByDefault) == nil { useCalendar = false }
@@ -834,6 +837,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     var lastDigestCheck = Date.distantPast
     var lastMailSync = Date.distantPast
     var mailSyncRunning = false
+    var mailRun: Process?
+    /// Filed so far while catching up over several runs, by project: one notification at the end.
+    var mailFiled: [String: Int] = [:]
     /// When to look for calls that were cut off (`ownscribe recover`): a minute after opening, and after a
     /// recording went wrong. Waits for a quiet moment.
     var recoverAt: Date? = Date().addingTimeInterval(60)
@@ -858,9 +864,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     var speakersModel: SpeakersModel?
     /// The latest recording whose speakers can be named.
     var latestSpeakersFolder: String?
-    var settingsWindow: NSWindow?
     var callNamesWindow: NSWindow?
-    var settingsModel: SettingsModel?
+    let settingsModel = SettingsModel()
+    private var settingsReads = 0
     var checkingForUpdates = false
     /// Catching up older meetings (Settings › Notes › Review Older Meetings).
     lazy var backfill: BackfillRunner = {
@@ -908,8 +914,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         NotificationCenter.default.addObserver(forName: .twVocabularyChanged, object: nil, queue: .main) { [weak self] _ in
             guard let self else { return }
             MyName.refresh(expand(self.config.ownscribePath))
-            // An open Settings window shows (and would save) the new list, not the old one.
-            if let model = self.settingsModel { self.loadTranscriptionSettings(into: model) }
+            // Settings shows (and would save) the new list, not the old one.
+            if self.settingsModel.transcriptionLoaded { self.loadTranscriptionSettings() }
         }
         NotificationCenter.default.addObserver(forName: .twShowWelcome, object: nil, queue: .main) { [weak self] _ in
             self?.welcome.show { self?.openLibrary() }
@@ -1825,6 +1831,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     func optionsChanged() {
         saveConfig(config)
         if let current { writeOptions(current) }
+        settingsModel.load(from: config)
         log("Save Recording \(config.saveRecording ? "on" : "off"), Create Summary \(config.createSummary ? "on" : "off")")
         updateUI()
     }
@@ -2066,6 +2073,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             UserDefaults.standard.set(SettingsPage.notes.rawValue, forKey: "settingsPage")
             self?.openSettings()
         }
+        settingsModel.load(from: config)
+        model.settings = settingsModel
+        if model.settingsView == nil {
+            model.settingsView = { [weak self] in self?.settingsPage() ?? AnyView(EmptyView()) }
+        }
         if #available(macOS 26, *), model.liveView == nil {
             model.liveView = { [weak self] in
                 guard let self else { return AnyView(EmptyView()) }
@@ -2126,9 +2138,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     func syncMail() {
         guard !mailSyncRunning else { return }
         mailSyncRunning = true
-        OwnscribeJSON.run(expand(config.ownscribePath), ["email", "sync", "--json"], timeout: 3600) { [weak self] data in
+        OwnscribeJSON.run(expand(config.ownscribePath), ["email", "sync", "--days", String(config.mailDays), "--json"],
+                          timeout: 3600, started: { [weak self] process in
+            self?.mailRun = process
+        }) { [weak self] data in
             guard let self else { return }
             self.mailSyncRunning = false
+            self.mailRun = nil
             guard let data, let result = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
                 log("Mail sync failed")
                 return
@@ -2144,17 +2160,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 return
             }
             let filed = result["filed"] as? [[String: Any]] ?? []
-            guard !filed.isEmpty else {
-                self.libraryModel?.reloadUnsorted()
+            for row in filed {
+                let project = (row["project"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "No project"
+                self.mailFiled[project, default: 0] += 1
+            }
+            let left = result["left"] as? Int ?? 0
+            if !filed.isEmpty || left > 0 { log("Mail sync filed \(filed.count), \(left) left to look at") }
+            if filed.isEmpty { self.libraryModel?.reloadUnsorted() } else { self.libraryModel?.reload() }
+            if left > 0 {  // more in a minute, or at once with a new limit
+                if self.lastMailSync != .distantPast { self.lastMailSync = Date().addingTimeInterval(-840) }
                 return
             }
-            var byProject: [String: Int] = [:]
-            for row in filed { byProject[(row["project"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "No project", default: 0] += 1 }
-            let parts = byProject.sorted { $0.value > $1.value }.map { "\($0.key) \($0.value)" }
-            log("Mail sync filed \(filed.count): \(parts)")
-            self.libraryModel?.reload()
-            self.notify(filed.count == 1 ? "Filed 1 email" : "Filed \(filed.count) emails", parts.joined(separator: " · "))
-            if (result["left"] as? Int ?? 0) > 0 { self.lastMailSync = Date().addingTimeInterval(-840) }  // more in a minute
+            let total = self.mailFiled.values.reduce(0, +)
+            guard total > 0 else { return }
+            let parts = self.mailFiled.sorted { $0.value > $1.value }.map { "\($0.key) \($0.value)" }
+            self.mailFiled = [:]
+            self.notify(total == 1 ? "Filed 1 email" : "Filed \(total) emails", parts.joined(separator: " · "))
         }
     }
 
@@ -2305,6 +2326,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             self.config.liveLanguage = language
             self.config.liveTranslateTo = translateTo
             saveConfig(self.config)
+            self.settingsModel.load(from: self.config)
         }
         controller.companion.ownscribePath = expand(config.ownscribePath)
         controller.keepDark = config.liveCaptionsDark
@@ -2621,69 +2643,74 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         NSWorkspace.shared.open(logFileURL)
     }
 
-    // MARK: Settings window
+    // MARK: Settings
 
+    /// Settings is a page of the TeamsWatcher window.
     @objc func openSettings() {
-        if let window = settingsWindow, window.isVisible {
-            NSApp.activate()
-            window.makeKeyAndOrderFront(nil)
-            return
-        }
-        let model = SettingsModel()
-        model.load(from: config)
-        model.forgetAllVoices = { [weak self] in self?.forgetAllVoices() }
-        settingsModel = model
-        loadTranscriptionSettings(into: model)
+        openLibrary()
+        libraryModel?.selection = LibraryModel.settingsID
+    }
 
-        let view = SettingsView(
+    /// The Settings page. What's changed there and not saved yet stays while you look at other pages.
+    func settingsPage() -> AnyView {
+        let model = settingsModel
+        model.forgetAllVoices = { [weak self] in self?.forgetAllVoices() }
+        configureBackfill()
+        return AnyView(SettingsView(
             model: model,
+            onShow: { [weak self] in
+                guard let self else { return }
+                model.justSaved = false
+                model.saveError = nil
+                model.load(from: self.config)
+                self.loadTranscriptionSettings()
+            },
             onSave: { [weak self] in self?.saveSettings() },
-            onCancel: { [weak self] in self?.settingsWindow?.close() },
+            onRevert: { [weak self] in
+                guard let self else { return }
+                model.revert(to: self.config)
+            },
             openTeamsWatcherFile: { [weak self] in self?.editConfig() },
             openTranscriptionFile: { openInTextEditor(ownscribeConfigPath) },
             reload: { [weak self] in
                 guard let self else { return }
                 self.reloadConfig()
                 model.load(from: self.config)
-                self.loadTranscriptionSettings(into: model)
+                self.loadTranscriptionSettings()
             },
             tidy: { [weak self] in self?.tidyTranscripts() },
             nameCalls: { [weak self] in self?.openCallNames() },
             checkForUpdates: { [weak self] in self?.checkForUpdatesNow() },
             openLogs: { [weak self] in self?.openLogs() },
             logAudioProcesses: { [weak self] in self?.dumpAudioProcesses() },
-            backfill: configuredBackfill(model)
-        )
-        let window = NSWindow(contentViewController: NSHostingController(rootView: view.themed()))
-        window.title = "Settings"
-        window.styleMask = [.titled, .closable]
-        window.isReleasedWhenClosed = false
-        window.center()
-        settingsWindow = window
-        NSApp.activate()
-        window.makeKeyAndOrderFront(nil)
+            backfill: backfill
+        ))
     }
 
     /// The backfill runner, set to do what Settings has turned on.
-    func configuredBackfill(_ model: SettingsModel) -> BackfillRunner {
+    func configureBackfill() {
         backfill.ownscribePath = expand(config.ownscribePath)
-        backfill.steps = (model.createSummary, model.actionItems, model.chapters)
-        return backfill
+        backfill.steps = (settingsModel.createSummary, settingsModel.actionItems, settingsModel.chapters)
     }
 
     /// Reads the transcription settings with `ownscribe settings show`.
-    func loadTranscriptionSettings(into model: SettingsModel) {
-        model.transcriptionLoaded = false
-        model.transcriptionError = nil
-        runShell("\"$TW_OWNSCRIBE\" settings show", env: ["TW_OWNSCRIBE": expand(config.ownscribePath)]) { status, output in
+    func loadTranscriptionSettings() {
+        let model = settingsModel
+        settingsReads += 1
+        let read = settingsReads
+        runShell("\"$TW_OWNSCRIBE\" settings show", env: ["TW_OWNSCRIBE": expand(config.ownscribePath)]) { [weak self] status, output in
+            // A later read or a save has started: this may be how it was before.
+            guard let self, read == self.settingsReads else { return }
             // Keep only the JSON object, in case anything else was printed.
             if status == 0,
                let open = output.firstIndex(of: "{"), let close = output.lastIndex(of: "}"),
                let data = String(output[open...close]).data(using: .utf8),
                let values = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
                 model.loadTranscription(values)
+                self.configureBackfill()
             } else {
                 let detail = output.trimmingCharacters(in: .whitespacesAndNewlines)
+                model.transcriptionLoaded = false
                 model.transcriptionError = detail.isEmpty ? "ownscribe exited with status \(status)." : detail
                 log("Couldn't read transcription settings: \(detail)")
             }
@@ -2691,7 +2718,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     }
 
     func saveSettings() {
-        guard let model = settingsModel else { return }
+        let model = settingsModel
         let changes: [String: Any]
         switch model.transcriptionChanges() {
         case .failure(let problem):
@@ -2701,61 +2728,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             changes = value
         }
         model.saveError = nil
+        model.justSaved = false
+        if !changes.isEmpty { settingsReads += 1 }  // a read under way has how it was before
 
         // TeamsWatcher's own settings take effect right away.
-        config.saveRecording = model.saveRecording
-        config.createSummary = model.createSummary
-        config.notifications = model.notifications
-        config.captureAppAudioOnly = model.captureAppAudioOnly
-        config.useWindowTitles = model.useWindowTitles
-        config.bookmarkShortcut = model.bookmarkShortcut
-        config.liveCaptions = model.liveCaptions
-        config.liveLanguage = model.liveLanguage
-        config.liveTranslateTo = model.liveTranslateTo
-        config.liveListenAllCall = model.liveListenAllCall
-        config.liveRecall = model.liveRecall
-        config.quickAskShortcut = model.quickAskShortcut
-        config.quickSearchShortcut = model.quickSearchShortcut
-        config.draftShortcut = model.draftShortcut
-        config.quickAddShortcut = model.quickAddShortcut
-        config.dictationShortcut = model.dictationShortcut
-        config.briefAtCallStart = model.briefAtCallStart
-        config.weeklyDigest = model.weeklyDigest
-        if model.mailSync && !config.mailSync { lastMailSync = .distantPast }
-        config.mailSync = model.mailSync
-        if model.useCalendar && !config.useCalendar { eventKit.requestCalendar() }
-        config.useCalendar = model.useCalendar
-        config.meetingReminders = model.meetingReminders
-        config.appearance = model.appearance
-        config.menuBarTimer = model.menuBarTimer
-        config.quietMenuIcon = model.quietMenuIcon
-        config.liveCaptionsDark = model.liveCaptionsDark
-        config.dockIcon = model.dockIcon
-        libraryModel?.calendarEnabled = model.useCalendar
-        ProjectsFile.save(model.projects)
-        libraryModel?.insights.refresh(expand(config.ownscribePath))
-        MyName.refresh(expand(config.ownscribePath)) { [weak self] in self?.libraryModel?.objectWillChange.send() }
-        if #available(macOS 26, *), let controller = liveCaptionsController as? LiveCaptionsController {
-            if controller.model.language != model.liveLanguage { controller.model.language = model.liveLanguage }
-            if controller.model.translateTo != model.liveTranslateTo { controller.model.translateTo = model.liveTranslateTo }
-            controller.listenAllCall = model.liveListenAllCall
-            controller.recallEnabled = model.liveRecall
+        let before = config
+        model.apply(to: &config)
+        if config.mailSync != before.mailSync || config.mailDays != before.mailDays {
+            // A check under way has the old limit. What it filed stays; the next one carries on from there.
+            if let mailRun, mailRun.isRunning { mailRun.interrupt() }
+            lastMailSync = .distantPast
         }
-        config.startDebounceSeconds = model.startDebounceSeconds
-        config.stopGraceSeconds = model.stopGraceSeconds
-        config.meetingApps = model.meetingApps.map { $0.app }
+        if config.useCalendar && !before.useCalendar { eventKit.requestCalendar() }
+        libraryModel?.calendarEnabled = config.useCalendar
+        model.saveProjects()
+        libraryModel?.insights.refresh(expand(config.ownscribePath))
+        if #available(macOS 26, *), let controller = liveCaptionsController as? LiveCaptionsController {
+            // Read first: setting one of them saves them both as they are in that window.
+            let language = config.liveLanguage, translateTo = config.liveTranslateTo
+            if controller.model.language != language { controller.model.language = language }
+            if controller.model.translateTo != translateTo { controller.model.translateTo = translateTo }
+            controller.listenAllCall = config.liveListenAllCall
+            controller.recallEnabled = config.liveRecall
+        }
         if model.transcriptionLoaded {
             config.transcriptsDir = model.outputDir
         }
         saveConfig(config)
+        model.load(from: config)
         applyConfig(config)
         registerHotKey()
         if let current { writeOptions(current) }
         log("Settings saved. Watching: \(config.meetingApps.filter { $0.enabled }.map { $0.name }.joined(separator: ", "))")
         updateUI()
 
+        configureBackfill()
+        if config.transcriptsDir != before.transcriptsDir {
+            libraryModel?.rootPath = expand(config.transcriptsDir)
+            libraryModel?.reload()
+        }
+
         guard !changes.isEmpty else {
-            settingsWindow?.close()
+            model.justSaved = true
             return
         }
         guard let data = try? JSONSerialization.data(withJSONObject: changes),
@@ -2769,7 +2783,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             model.saving = false
             if status == 0 {
                 log("Transcription settings saved: \(changes.keys.sorted().joined(separator: ", "))")
-                self.settingsWindow?.close()
+                model.savedTranscription(changes)
+                model.justSaved = true
+                MyName.refresh(expand(self.config.ownscribePath)) { [weak self] in
+                    self?.libraryModel?.objectWillChange.send()
+                }
             } else {
                 let detail = output.trimmingCharacters(in: .whitespacesAndNewlines)
                 model.saveError = detail.replacingOccurrences(of: "Error: ", with: "")
