@@ -842,6 +842,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     var draftHotKey: HotKey?
     var dictationHotKey: HotKey?
     let welcome = WelcomeController()
+    let setup = SetupController()
     var polishHotKey: HotKey?
     var quickAddHotKey: HotKey?
     lazy var quickAdd = QuickAddController()
@@ -921,6 +922,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         Theme.registerFonts()
+        BundledConfig.writeIfNeeded()
         applyConfig(loadConfig())
         watchWindowsForDock()
         buildMenu()
@@ -937,8 +939,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         NotificationCenter.default.addObserver(forName: .twShowWelcome, object: nil, queue: .main) { [weak self] _ in
             self?.welcome.show { self?.openLibrary() }
         }
+        NotificationCenter.default.addObserver(forName: .twShowSetup, object: nil, queue: .main) { [weak self] _ in
+            guard let self else { return }
+            self.setup.show(self.config.ownscribeCommand) {}
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
-            self?.welcome.showOnce { self?.openLibrary() }
+            guard let self else { return }
+            let tour = { self.welcome.showOnce { self.openLibrary() } }
+            if self.warnedAboutLocation() { return }
+            if SetupController.needed { self.setup.show(self.config.ownscribeCommand, done: tour) } else { tour() }
         }
         log("TeamsWatcher started. Config: \(configPath)")
         let watched = config.meetingApps.filter { $0.enabled }.map { $0.name }
@@ -2450,10 +2459,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     /// With *quietly* (the weekly check), says nothing unless an update is available.
     func checkForUpdates(quietly: Bool = false) {
         guard !checkingForUpdates else { return }
-        if InstallInfo.load().mode == "app" {  // to come: updates from GitHub Releases
-            if !quietly { showAlert("Updates aren't set up yet", "This is a test build of the self-contained app.") }
-            return
-        }
+        if InstallInfo.load().mode == "app" { return checkForRelease(quietly: quietly) }
         UserDefaults.standard.set(Date(), forKey: "lastUpdateCheck")
         checkingForUpdates = true
         updateUI()
@@ -2500,6 +2506,78 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 return
             }
             self.offerUpdate(details: available, install: install)
+        }
+    }
+
+    /// Opened from the disk image, or from where macOS runs a fresh download: says to move it first.
+    private func warnedAboutLocation() -> Bool {
+        let path = Bundle.main.bundlePath
+        guard bundledOwnscribe != nil, path.hasPrefix("/Volumes/") || path.contains("/AppTranslocation/") else { return false }
+        showAlert("Move TeamsWatcher to Applications", "Drag it to your Applications folder, then open it from there.")
+        NSApp.terminate(nil)
+        return true
+    }
+
+    /// The self-contained app: looks for a newer version on GitHub Releases.
+    private func checkForRelease(quietly: Bool) {
+        UserDefaults.standard.set(Date(), forKey: "lastUpdateCheck")
+        checkingForUpdates = true
+        updateUI()
+        AppUpdater.check { [weak self] result in
+            guard let self else { return }
+            self.checkingForUpdates = false
+            self.updateUI()
+            switch result {
+            case .failure(let error):
+                log("Update check failed: \(error.localizedDescription)")
+                if !quietly { self.showAlert("Couldn't check for updates", error.localizedDescription) }
+            case .success(nil):
+                if !quietly { self.showAlert("TeamsWatcher is up to date", "Installed version: \(AppUpdater.installed)") }
+            case .success(let release?):
+                self.offerRelease(release)
+            }
+        }
+    }
+
+    private func offerRelease(_ release: AppRelease) {
+        NSApp.activate()
+        let alert = NSAlert()
+        alert.messageText = "TeamsWatcher \(release.version) is available"
+        alert.informativeText = "You have \(AppUpdater.installed). "
+            + (release.size > 0 ? "The download is about \(SetupModel.size(release.size)). " : "")
+            + "TeamsWatcher restarts when it's done. Your recordings and settings stay as they are."
+        alert.addButton(withTitle: "Update Now")
+        alert.addButton(withTitle: "Later")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        guard current == nil, processing.isEmpty else {
+            showAlert("Finish the current call first", "TeamsWatcher can update once recording and processing are done.")
+            return
+        }
+        guard FileManager.default.isWritableFile(atPath: Bundle.main.bundleURL.deletingLastPathComponent().path) else {
+            NSWorkspace.shared.open(release.download)
+            showAlert("Install this one by hand", "TeamsWatcher can't change this folder. Drag the downloaded app to Applications.")
+            return
+        }
+        log("Updating to \(release.version)")
+        updating = true
+        updateUI()
+        AppUpdater.prepare(release) { [weak self] result in
+            guard let self else { return }
+            do {
+                let staged = try result.get()
+                // A call that started during the download comes first.
+                guard self.current == nil, self.processing.isEmpty else {
+                    try? FileManager.default.removeItem(at: staged)
+                    throw AppUpdater.Problem("A call started. Check for updates again after it.")
+                }
+                try AppUpdater.swap(staged)
+                NSApp.terminate(nil)
+            } catch {
+                log("Update failed: \(error.localizedDescription)")
+                self.updating = false
+                self.updateUI()
+                self.showAlert("Couldn't update", error.localizedDescription)
+            }
         }
     }
 

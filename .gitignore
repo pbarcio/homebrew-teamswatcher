@@ -2,3 +2,5 @@ build/
 build.noindex/
 .DS_Store
 dist/
+
+dist/

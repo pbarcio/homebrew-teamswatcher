@@ -24,6 +24,14 @@ def _no_local_model_titles(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_model_downloads(request, monkeypatch):
+    """Keep tests from asking Hugging Face about a model. Mark a test `real_downloads` to opt out."""
+    if "real_downloads" not in request.keywords:
+        monkeypatch.setattr("ownscribe.downloads.fetch", lambda *args, **kwargs: None)
+        monkeypatch.setattr("ownscribe.downloads.fetch_repo", lambda *args, **kwargs: None)
+
+
+@pytest.fixture(autouse=True)
 def _no_voice_splitting(request, monkeypatch):
     """Keep tests from downloading and running the speaker models. Mark a test
     `real_voices` to opt out."""

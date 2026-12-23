@@ -3,16 +3,49 @@
 # ownscribe, the audio helper and a small ffmpeg, so a Mac needs no Homebrew, uv or Xcode.
 #
 #   tools/bundle-runtime.sh [output folder]     default: build.noindex/runtime
+#   tools/bundle-runtime.sh --ownscribe-only [output folder]     only our own code, in one made earlier
 #
 # Needs uv and the Xcode Command Line Tools, on the Mac that builds the release only.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+only=""; if [[ "${1:-}" == "--ownscribe-only" ]]; then only=1; shift; fi
 OUT="${1:-build.noindex/runtime}"
 CACHE="build.noindex/cache"
 FFMPEG_VERSION="7.1.1"
 FFMPEG_SHA256="733984395e0dbbe5c046abda2dc49a5544e7e0e1e2366bba849222ae9e3a03b1"
 mkdir -p "$CACHE" "$(dirname "$OUT")"
 CACHE="$(cd "$CACHE" && pwd)"
+
+build_helper() {
+  swiftc -O -target arm64-apple-macos14.2 -framework ScreenCaptureKit -framework CoreMedia -framework AVFAudio \
+    -framework AppKit -framework CoreGraphics -framework CoreAudio -framework AudioToolbox \
+    -o "$OUT/bin/ownscribe-audio" ownscribe/swift/Sources/AudioCapture.swift
+}
+# The launcher finds everything next to itself, and never writes into the signed app.
+write_launcher() {
+rm -f "$OUT/bin/ownscribe"
+cat > "$OUT/bin/ownscribe" <<'L'
+#!/bin/bash
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+export PATH="$here:/usr/bin:/bin:/usr/sbin:/sbin" PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1
+export NUMBA_CACHE_DIR="${NUMBA_CACHE_DIR:-$HOME/Library/Caches/TeamsWatcher/numba}"
+unset PYTHONHOME PYTHONPATH
+exec "$here/python3.12" -c 'import sys; sys.argv[0] = "ownscribe"; from ownscribe.cli import cli; cli()' "$@"
+L
+chmod +x "$OUT/bin/ownscribe"
+}
+compile_python() { "$OUT/bin/python3.12" -m compileall -q --invalidation-mode unchecked-hash "$1" || true; }
+
+if [[ -n "$only" ]]; then
+  OUT="$(cd "$OUT" && pwd)"; ours="$OUT/lib/python3.12/site-packages/ownscribe"
+  uv pip install --quiet --python "$OUT/bin/python3.12" --link-mode copy --no-deps --refresh-package ownscribe \
+    --reinstall-package ownscribe "ownscribe @ file://${PWD// /%20}/ownscribe"
+  find "$ours" -type d -name __pycache__ -prune -exec rm -rf {} +  # compiled from the code before
+  build_helper
+  write_launcher
+  compile_python "$ours"
+  exit 0
+fi
 
 # ffmpeg: only its own decoders (LGPL), nothing from Homebrew linked in.
 build_ffmpeg() {
@@ -45,21 +78,9 @@ overrides="$(mktemp)"; trap 'rm -f "$overrides"' EXIT
 for p in whisperx pyannote-audio torch torchaudio; do echo "$p ; sys_platform == 'never'"; done > "$overrides"
 uv pip install --quiet --python "$OUT/bin/python3.12" --link-mode copy --overrides "$overrides" "ownscribe[mlx] @ file://${PWD// /%20}/ownscribe"
 
-swiftc -O -target arm64-apple-macos14.2 -framework ScreenCaptureKit -framework CoreMedia -framework AVFAudio \
-  -framework AppKit -framework CoreGraphics -framework CoreAudio -framework AudioToolbox \
-  -o "$OUT/bin/ownscribe-audio" ownscribe/swift/Sources/AudioCapture.swift
+build_helper
 
-# The launcher finds everything next to itself, and never writes into the signed app.
-rm -f "$OUT/bin/ownscribe"
-cat > "$OUT/bin/ownscribe" <<'L'
-#!/bin/bash
-here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-export PATH="$here:/usr/bin:/bin:/usr/sbin:/sbin" PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1
-export NUMBA_CACHE_DIR="${NUMBA_CACHE_DIR:-$HOME/Library/Caches/TeamsWatcher/numba}"
-unset PYTHONHOME PYTHONPATH
-exec "$here/python3.12" -c 'import sys; sys.argv[0] = "ownscribe"; from ownscribe.cli import cli; cli()' "$@"
-L
-chmod +x "$OUT/bin/ownscribe"
+write_launcher
 wait "$ffmpeg_job"
 cp "$CACHE/ffmpeg-$FFMPEG_VERSION/ffmpeg" "$OUT/bin/ffmpeg"
 strip -x "$OUT/bin/ffmpeg" 2>/dev/null || true
@@ -70,5 +91,5 @@ rm -rf "$OUT"/lib/python3.12/site-packages/{pip,pip-*,mlx/include,bin}
 rm -rf "$OUT"/{include,share} "$OUT"/lib/{tcl*,tk*,itcl*,thread*,pkgconfig} \
   "$OUT"/lib/python3.12/{test,idlelib,tkinter,ensurepip,lib2to3,turtledemo} "$OUT"/lib/python3.12/lib-dynload/_tkinter*
 find "$OUT/lib" -type d \( -name tests -o -name __pycache__ \) -prune -exec rm -rf {} +
-"$OUT/bin/python3.12" -m compileall -q --invalidation-mode unchecked-hash "$OUT/lib/python3.12" || true
+compile_python "$OUT/lib/python3.12"
 echo "Runtime: $OUT ($(du -sh "$OUT" | cut -f1 | tr -d ' '))"

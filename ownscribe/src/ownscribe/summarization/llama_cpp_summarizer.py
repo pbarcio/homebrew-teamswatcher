@@ -67,6 +67,13 @@ def _ensure_model(
         # Downloaded already: used as it is, without asking the internet about it first.
         if isinstance(cached := try_to_load_from_cache(repo_id, filename), str) and Path(cached).exists():
             return Path(cached)
+        from ownscribe import downloads
+
+        def on_bytes(done: int, total: int) -> None:
+            if on_progress is not None:
+                on_progress(DownloadProgressEvent(filename=filename, bytes_done=done, bytes_total=total))
+
+        downloads.fetch(repo_id, filename, on_bytes)
         if on_progress is not None:
             writer = DownloadProgressWriter(on_progress)
             with redirect_stdout(writer), redirect_stderr(writer):

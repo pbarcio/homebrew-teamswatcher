@@ -915,6 +915,13 @@ struct AboutTab: View {
                     Spacer()
                     Button("Show Again") { NotificationCenter.default.post(name: .twShowWelcome, object: nil) }
                 }
+                if bundledOwnscribe != nil {
+                    HStack {
+                        Text("Permissions and models")
+                        Spacer()
+                        Button("Open Setup") { NotificationCenter.default.post(name: .twShowSetup, object: nil) }
+                    }
+                }
             }
             Section("Troubleshooting") {
                 HStack {

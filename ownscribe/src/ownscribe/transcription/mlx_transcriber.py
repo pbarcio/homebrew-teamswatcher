@@ -78,8 +78,11 @@ class MlxWhisperTranscriber(Transcriber):
         try:
             from huggingface_hub import snapshot_download
 
+            from ownscribe import downloads
+
             self._set_detail("preparing_models", f"Downloading MLX Whisper model ({self._repo})")
             if not Path(self._repo).exists():
+                downloads.fetch_repo(self._repo)
                 with contextlib.redirect_stderr(io.StringIO()):
                     snapshot_download(self._repo)
             progress.complete("preparing_models")

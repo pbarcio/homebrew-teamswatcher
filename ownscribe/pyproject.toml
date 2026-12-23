@@ -81,4 +81,5 @@ markers = [
     "real_voices: don't stub out telling speakers apart",
     "real_translation: don't stub out translating other languages",
     "real_actions: don't stub out listing action items",
+    "real_downloads: don't stub out fetching model files",
 ]
