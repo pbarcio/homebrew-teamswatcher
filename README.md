@@ -37,6 +37,25 @@ Setup says which one it used, and why when it isn't the first. It re-signs an in
 
 **To hand someone a copy** that opens without a warning, notarize it: `tools/notarize.sh`. It sends the installed app to Apple, staples the ticket and leaves a zip in `dist/`. It reads the notarytool keychain profile `teamswatcher-notary` (made once with `xcrun notarytool store-credentials`; set `TEAMSWATCHER_NOTARY_PROFILE` for another). A copy built on a Mac doesn't need it.
 
+### Switching from the Homebrew version to the self-contained app
+
+The self-contained app is a disk image on the [Releases page](https://github.com/pbarcio/homebrew-teamswatcher/releases) and needs no Homebrew or Xcode. Your recordings, settings, remembered voices and downloaded models carry over.
+
+1. When no call is recording or processing, quit and remove the old app. Don't use `teamswatcher-uninstall` here: it also deletes your settings.
+
+   ```
+   osascript -e 'quit app "TeamsWatcher"'; sleep 2; rm -rf /Applications/TeamsWatcher.app ~/Applications/TeamsWatcher.app
+   ```
+
+2. Clear the old app's permissions, so macOS asks again for the new one:
+
+   ```
+   tccutil reset Microphone net.barcio.teamswatcher
+   tccutil reset ScreenCapture net.barcio.teamswatcher
+   ```
+
+3. Open the disk image, drag TeamsWatcher to Applications, eject it, and open TeamsWatcher from Applications. Allow the permissions in the setup window.
+
 ## What you get for each call
 
 - **A transcript that shows who's talking.** Your mic and the call audio are recorded separately, so your lines carry your name. Other voices are told apart (Speaker 1, Speaker 2…) and often named from the conversation ("Thanks, Sarah"). See [Who's talking](#whos-talking).
