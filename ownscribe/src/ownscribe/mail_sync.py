@@ -9,8 +9,10 @@ them in. An email goes to a project when, in order:
 3. its other company's domain has only ever been filed under one project ("telacanada.com");
 4. the people on it have only ever been filed under one project.
 
-Anything else sent to you is listed in ``.emails/unsorted.json`` for the Inbox: file it there in one
-click, and similar ones go the same way next time. It drops off by itself after two weeks.
+Only emails sent in the last *days* days are looked at, whenever Mail saved them: adding an
+account to Mail downloads years of them at once. Anything else sent to you is listed in
+``.emails/unsorted.json`` for the Inbox: file it there in one click, and similar ones go the same
+way next time. It drops off by itself after two weeks.
 Nothing is filed without a reason, and the reason is reported.
 Automatic replies, no-reply senders and mailing lists are skipped. Nothing is sent anywhere,
 and Mail's own files are never changed.
@@ -30,6 +32,10 @@ import time
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from email import policy
+from email.message import Message
+from email.parser import BytesHeaderParser
+from email.utils import getaddresses, parsedate_to_datetime
 from pathlib import Path
 
 from ownscribe.files import write_json
@@ -38,6 +44,10 @@ MAIL_ROOT = Path.home() / "Library" / "Mail"
 STATE_FILE = Path.home() / ".config" / "ownscribe" / "mail_sync.json"
 #: An email that can't be filed is tried again on this many runs.
 FILE_TRIES = 3
+#: A run stops here even with more to do, and the next one carries on: TeamsWatcher stops one after an hour.
+RUN_SECONDS = 40 * 60
+#: How many of your newest sent emails are read for your own addresses.
+SENT_READ = 300
 
 logger = logging.getLogger(__name__)
 
@@ -75,6 +85,35 @@ def read_emlx(path: Path) -> bytes:
     except ValueError:
         return data
     return data[newline + 1 : newline + 1 + length]
+
+
+def read_headers(path: Path) -> Message:
+    """An .emlx file's headers, without reading the rest: most emails are looked at only this far."""
+    with open(path, "rb") as f:
+        head = f.read(16 * 1024)
+        if not re.search(rb"\r?\n\r?\n", head):  # unusually long headers
+            head += f.read(256 * 1024)
+    first = head.find(b"\n")
+    end = re.search(rb"\r?\n\r?\n", head)
+    return BytesHeaderParser(policy=policy.compat32).parsebytes(head[first + 1 : end.end() if end else len(head)])
+
+
+def _sent(headers: Message) -> datetime | None:
+    try:
+        when = parsedate_to_datetime(str(headers["Date"]))
+    except (TypeError, ValueError):
+        return None
+    return when if when.tzinfo else when.astimezone()
+
+
+def _too_old(sent: datetime | None, cutoff: float) -> bool:
+    """Sent before *cutoff*. One without a readable date isn't: better one too many than one missed."""
+    if not cutoff or sent is None:
+        return False
+    try:
+        return sent.timestamp() < cutoff
+    except (OverflowError, OSError, ValueError):  # a date from the year 1, say
+        return True
 
 
 def _mailbox_names(path: Path, root: Path) -> list[str]:
@@ -345,19 +384,26 @@ def sync(output_dir: Path, *, state_path: Path | None = None, **options) -> dict
         return _sync(output_dir, state_path=state_path, **options)
 
 
-def _last(state: dict, days: int, now: float) -> float:
-    """Up to when Mail was looked at before; the first time, *days* ago."""
+def _since(state: dict, days: int, now: float) -> float:
+    """Files saved after this are looked at: since the last run, and never from before *days* ago (what
+    was saved then was sent earlier still). With more days than last time, back to the new limit."""
+    first = now - days * 86400 if days else 0.0
     try:
         last = float(state.get("last") or 0)
     except (TypeError, ValueError):
         last = 0.0
-    return min(last, now) if last > 0 else now - days * 86400
+    before = state.get("days")
+    if last <= 0 or (isinstance(before, int) and before and (not days or days > before)):
+        return first
+    return max(min(last, now), first)
 
 
-def _sync(output_dir: Path, *, state_path: Path, summarizer=None, me: str = "Me", days: int = 14, limit: int = 40,
+def _sync(output_dir: Path, *, state_path: Path, summarizer=None, me: str = "Me", days: int = 30, limit: int = 40,
           dry_run: bool = False, root: Path | None = None,
           rules: list[tuple[str, list[str]]] | None = None, my_addresses: set[str] | None = None) -> dict:
-    """Returns what happened: {"filed": [...], "skipped": {reason: n}, "unsorted": n, "left": n}
+    """Files emails sent in the last *days* days (0: all of them), *limit* at a time.
+
+    Returns what happened: {"filed": [...], "skipped": {reason: n}, "unsorted": n, "left": n}
     or {"error": ...}. An email that can't be filed (a full disk, say) is tried again next time."""
     from ownscribe.corrections import load as load_corrections
     from ownscribe.emails import ADDED, UPDATED, all_emails, list_missed, parse_email, read_info
@@ -366,7 +412,9 @@ def _sync(output_dir: Path, *, state_path: Path, summarizer=None, me: str = "Me"
     root = root or MAIL_ROOT
     state = _load_state(state_path)
     began = time.time()
-    since = _last(state, days, began)
+    days = max(0, days)
+    since = _since(state, days, began)
+    cutoff = began - days * 86400 if days else 0.0
     try:
         pending = new_messages(root, since)
     except PermissionError:
@@ -377,29 +425,27 @@ def _sync(output_dir: Path, *, state_path: Path, summarizer=None, me: str = "Me"
     # Your own addresses: the senders of what's in your Sent mailboxes (remembered between runs).
     mine = {a.lower() for a in (state.get("me") or [])} | {a.lower() for a in (my_addresses or set())}
     listed = read_unsorted(output_dir)
-    for _, path in pending:
-        if any(name.lower().startswith("sent") for name in _mailbox_names(path, root)):
-            try:
-                sender = parse_email(read_emlx(path)).sender_address.lower()
-            except Exception:
-                continue
-            if sender:
-                mine.add(sender)
+    sent = [path for _, path in reversed(pending)
+            if any(name.lower().startswith("sent") for name in _mailbox_names(path, root))]
+    for path in sent[:SENT_READ]:
+        try:
+            mine |= {a.lower() for _, a in getaddresses([str(read_headers(path)["From"] or "")]) if a}
+        except Exception:
+            continue
     my_addresses = mine
     if summarizer is not None and not dry_run:
         list_missed(output_dir, summarizer, me)
     known = all_emails(output_dir)
     sorter = Sorter(known, rules, my_addresses)
     learned = load_corrections(output_dir) if summarizer is not None and pending else None
-    # Couldn't be filed the last few times.
-    tries = {p: n for p, n in dict(state.get("retry") or {}).items() if n < FILE_TRIES}
+    # Couldn't be filed the last few times; each one tried again comes off.
+    retry = {p: n for p, n in dict(state.get("retry") or {}).items() if n < FILE_TRIES and os.path.exists(p)}
     # Emails left unsorted before may have a home now: a new project, or ones like it filed since.
     again = [Path(e["path"]) for e in listed["emails"] if e.get("path") and sorter.decide(
         _Known(e.get("subject") or "", e.get("addresses") or [], set(e.get("thread_ids") or [])))]
     new_paths = {path for _, path in pending}
-    again += [Path(p) for p in tries if Path(p) not in again]
+    again += [Path(p) for p in retry if Path(p) not in again]
     pending = [(since, path) for path in again if path.exists() and path not in new_paths] + pending
-    retry: dict[str, int] = {}
     unplaced: list[dict] = []
     placed: set[str] = set()
     filed: list[dict] = []
@@ -407,11 +453,25 @@ def _sync(output_dir: Path, *, state_path: Path, summarizer=None, me: str = "Me"
     unsorted = 0
     last = since
     done = 0
+
+    def save(upto: float) -> int:
+        state.update(me=sorted(mine), last=upto, retry=retry, days=days)
+        waiting = _merge_unsorted(output_dir, unplaced, placed)
+        _save_state(state_path, state)
+        return waiting
+
+    finished = since  # everything saved up to then is dealt with
     for mtime, path in pending:
-        if done >= limit and mtime > last:  # ones changed at the same moment go together: the next run
-            break                           # starts after that moment
+        if mtime > last:
+            if done >= limit or time.time() - began > RUN_SECONDS:  # ones saved at the same moment go
+                break                                               # together: the next run starts after it
+            finished = last
         last = max(last, mtime)
+        tries = retry.pop(str(path), 0)
         try:
+            if _too_old(_sent(read_headers(path)), cutoff):
+                skipped["old"] += 1
+                continue
             raw = read_emlx(path)
             email = parse_email(raw)
         except Exception:
@@ -437,7 +497,7 @@ def _sync(output_dir: Path, *, state_path: Path, summarizer=None, me: str = "Me"
             result = _import(output_dir, raw, decision.project, summarizer, me, learned, known)
         except Exception as exc:  # one that fails doesn't stop the rest
             logger.warning("Couldn't file %r: %s", email.subject, exc)
-            retry[str(path)] = tries.get(str(path), 0) + 1
+            retry[str(path)] = tries + 1
             skipped["failed"] += 1
             continue
         placed.add(_entry(path, email)["id"])
@@ -449,17 +509,14 @@ def _sync(output_dir: Path, *, state_path: Path, summarizer=None, me: str = "Me"
             folder = Path(result["folder"])
             known = [(folder, read_info(folder)), *(pair for pair in known if pair[0] != folder)]
             sorter = Sorter(known, rules, my_addresses)
+            save(finished)  # so a run that's stopped part-way isn't done over
         else:
             skipped[result["status"]] += 1
     left = sum(1 for mtime, _ in pending if mtime > last)
     waiting = len(listed["emails"])
     if not dry_run:
-        waiting = _merge_unsorted(output_dir, unplaced, placed)
-        state["me"] = sorted(mine)
         # From when this run looked, not when it ended: finding commitments can take minutes, and
         # what arrived meanwhile is for the next run.
-        state["last"] = last if left else max(last, began - 60)
-        state["retry"] = retry
-        _save_state(state_path, state)
+        waiting = save(last if left else max(last, began - 60))
     return {"filed": filed, "skipped": dict(skipped), "unsorted": unsorted, "left": left,
             "waiting": waiting}

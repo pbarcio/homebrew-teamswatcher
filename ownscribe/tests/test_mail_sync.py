@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import os
 import time
 from email.utils import formatdate
@@ -7,10 +8,12 @@ from email.utils import formatdate
 from ownscribe.emails import all_emails
 from ownscribe.mail_sync import file_unsorted, read_emlx, read_unsorted, skip_unsorted, sync
 
+SENT = formatdate(time.time() - 2 * 86400)
 
-def _eml(mid, subject, sender, to, body="Can you send the plan?", extra=""):
+
+def _eml(mid, subject, sender, to, body="Can you send the plan?", extra="", sent=SENT):
     return (f"Message-ID: <{mid}>\nSubject: {subject}\nFrom: {sender}\nTo: {to}\n"
-            f"Date: Mon, 21 Dec 2026 10:00:00 +0000\n{extra}Content-Type: text/plain\n\n{body}\n").encode()
+            f"Date: {sent}\n{extra}Content-Type: text/plain\n\n{body}\n").encode()
 
 
 def _put(root, mailbox, n, raw):
@@ -83,8 +86,7 @@ def test_dry_run_files_nothing(tmp_path):
     assert all_emails(tmp_path / "notes") == []
 
 def _now_eml(mid, subject, sender, to, body="Can you send the plan?", extra=""):
-    return _eml(mid, subject, sender, to, body, extra).replace(
-        b"Mon, 21 Dec 2026 10:00:00 +0000", formatdate().encode())
+    return _eml(mid, subject, sender, to, body, extra, sent=formatdate())
 
 
 def test_unsorted_emails_wait_in_the_inbox_and_teach_the_next(tmp_path):
@@ -182,3 +184,72 @@ def test_only_one_sync_at_a_time_and_odd_state_is_survived(tmp_path):
         state.write_text(odd)
         sync(out, root=mail, state_path=state, rules=[("Tela", ["tela"])])
     assert len(all_emails(out)) == 1
+
+
+def _ago(days):
+    return formatdate(time.time() - days * 86400)
+
+
+def test_only_emails_sent_in_the_last_days_however_new_the_files_are(tmp_path):
+    mail, out, state = tmp_path / "Mail", tmp_path / "notes", tmp_path / "state.json"
+    rules = [("Tela", ["tela"])]
+    for n, days in enumerate([1, 6, 20, 100, 2000]):  # Mail just downloaded them all
+        _put(mail, "Inbox", n, _eml(f"{n}@t", f"Tela {days}", "s@tela.example", "me@acme.test", sent=_ago(days)))
+    _put(mail, "Inbox", 9, _eml("9@t", "Tela undated", "s@tela.example", "me@acme.test", sent="sometime"))
+    result = sync(out, days=7, root=mail, state_path=state, rules=rules)
+    assert {r["subject"] for r in result["filed"]} == {"Tela 1", "Tela 6", "Tela undated"}
+    assert result["skipped"]["old"] == 3 and result["left"] == 0
+    assert sync(out, days=7, root=mail, state_path=state, rules=rules)["filed"] == []
+
+    # A longer limit goes back for the ones it now covers, a shorter one files nothing; 0 is no limit.
+    for path in mail.rglob("*.emlx"):
+        os.utime(path, (time.time() - 600, time.time() - 600))
+    assert [r["subject"] for r in sync(out, days=30, root=mail, state_path=state, rules=rules)["filed"]] == ["Tela 20"]
+    assert sync(out, days=2, root=mail, state_path=state, rules=rules)["filed"] == []
+    result = sync(out, days=0, root=mail, state_path=state, rules=rules)
+    assert {r["subject"] for r in result["filed"]} == {"Tela 100", "Tela 2000"}
+
+
+def test_old_emails_are_passed_over_without_using_up_the_run(tmp_path):
+    mail, out = tmp_path / "Mail", tmp_path / "notes"
+    now = time.time()
+    for n in range(60):
+        path = _put(mail, "Inbox", n, _eml(f"{n}@t", f"Tela old {n}", "s@tela.example", "me@acme.test", sent=_ago(400)))
+        os.utime(path, (now - 1000 + n, now - 1000 + n))
+    path = _put(mail, "Inbox", 99, _eml("99@t", "Tela new", "s@tela.example", "me@acme.test"))
+    os.utime(path, (now - 5, now - 5))
+    result = sync(out, days=30, limit=2, root=mail, state_path=tmp_path / "s.json", rules=[("Tela", [])])
+    assert [r["subject"] for r in result["filed"]] == ["Tela new"]
+
+
+def test_a_run_that_is_stopped_carries_on_where_it_was(tmp_path, monkeypatch):
+    from ownscribe import mail_sync
+
+    mail, out, state = tmp_path / "Mail", tmp_path / "notes", tmp_path / "state.json"
+    now = time.time()
+    for n in range(4):
+        path = _put(mail, "Inbox", n, _eml(f"{n}@t", f"Tela {n}", "s@tela.example", "me@acme.test"))
+        os.utime(path, (now - 100 + n, now - 100 + n))
+    real, seen = mail_sync._import, []
+
+    def stopped(out_dir, raw, *args):
+        seen.append(raw)
+        if len(seen) == 3:
+            raise KeyboardInterrupt
+        return real(out_dir, raw, *args)
+
+    monkeypatch.setattr(mail_sync, "_import", stopped)
+    with contextlib.suppress(KeyboardInterrupt):
+        sync(out, root=mail, state_path=state, rules=[("Tela", [])])
+    monkeypatch.setattr(mail_sync, "_import", real)
+    result = sync(out, root=mail, state_path=state, rules=[("Tela", [])])
+    assert [r["subject"] for r in result["filed"]] == ["Tela 2", "Tela 3"]
+    assert result["skipped"] == {"duplicate": 1}  # only the last one filed is looked at again
+
+
+def test_headers_longer_than_the_first_read(tmp_path):
+    from ownscribe.mail_sync import read_headers
+
+    extra = "".join(f"X-Filler-{n}: {'x' * 70}\n" for n in range(400))
+    raw = extra.encode() + _eml("a@x", "Hi", "a@x.com", "b@y.com")
+    assert read_headers(_put(tmp_path, "Inbox", 1, raw))["Date"] == SENT

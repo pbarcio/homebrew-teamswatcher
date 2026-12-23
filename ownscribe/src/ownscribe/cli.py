@@ -1484,7 +1484,8 @@ def email_import(ctx: click.Context, files: tuple[str, ...], project: str | None
 
 
 @email.command("sync")
-@click.option("--days", type=int, default=14, help="The first time: look back this many days.")
+@click.option("--days", type=click.IntRange(min=0), default=30, show_default=True,
+              help="Only emails sent in the last this many days. 0: every email Mail has on this Mac.")
 @click.option("--limit", type=int, default=40, help="File at most this many per run (the rest next time).")
 @click.option("--extract/--no-extract", default=True, help="Find commitments with the local model.")
 @click.option("--dry-run", is_flag=True, help="Only say what would be filed.")
