@@ -19,6 +19,7 @@ from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from ownscribe.files import write_json
 from ownscribe.speakers.assign import RECORD_FILE, read_record
 
 # Words that look like names at the start of a sentence or after "hey" but aren't.
@@ -200,7 +201,7 @@ def _known_names(folder: Path) -> set[str]:
     try:
         from ownscribe.speakers.library import VoiceLibrary
 
-        for n in VoiceLibrary().names():
+        for n in VoiceLibrary().names:
             names.update(n.split())
     except Exception:
         pass
@@ -237,7 +238,7 @@ def save_clues(folder: Path, record: dict, verdicts: list[Verdict]) -> None:
         s["suggestion_source"] = "conversation"
         s["clues"] = [{"at": round(c.at, 1), "said_by": c.said_by, "text": c.text, "kind": c.kind} for c in v.clues]
         s["clue_count"] = v.lines
-    (folder / RECORD_FILE).write_text(json.dumps(record, indent=2, ensure_ascii=False) + "\n")
+    write_json(folder / RECORD_FILE, record)
 
 
 def apply_clues(folder: Path, auto: bool = True, extra_notes: list[Path] | None = None) -> dict:
@@ -263,7 +264,7 @@ def apply_clues(folder: Path, auto: bool = True, extra_notes: list[Path] | None 
                 s["clues"] = [{"at": round(c.at, 1), "said_by": c.said_by, "text": c.text, "kind": c.kind}
                               for c in v.clues]
                 s["clue_count"] = v.lines
-        (folder / RECORD_FILE).write_text(json.dumps(record, indent=2, ensure_ascii=False) + "\n")
+        write_json(folder / RECORD_FILE, record)
     return {
         "named": named,
         "suggested": {v.speaker: v.name for v in verdicts if v.speaker not in named},
@@ -319,5 +320,5 @@ def undo_auto(folder: Path, name: str, extra_notes: list[Path] | None = None) ->
             if clues:
                 s["clues"] = clues
                 s["clue_count"] = count
-    (folder / RECORD_FILE).write_text(json.dumps(record, indent=2, ensure_ascii=False) + "\n")
+    write_json(folder / RECORD_FILE, record)
     return True

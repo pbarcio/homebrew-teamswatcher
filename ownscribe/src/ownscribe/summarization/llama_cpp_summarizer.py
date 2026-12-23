@@ -62,6 +62,11 @@ def _ensure_model(
         )
 
     try:
+        from huggingface_hub import try_to_load_from_cache
+
+        # Downloaded already: used as it is, without asking the internet about it first.
+        if isinstance(cached := try_to_load_from_cache(repo_id, filename), str) and Path(cached).exists():
+            return Path(cached)
         if on_progress is not None:
             writer = DownloadProgressWriter(on_progress)
             with redirect_stdout(writer), redirect_stderr(writer):

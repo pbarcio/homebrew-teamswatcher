@@ -18,6 +18,7 @@ from datetime import date
 from pathlib import Path
 
 from ownscribe.actions import ACTIONS_FILE, ActionItem, all_actions, read_actions
+from ownscribe.files import write_json
 
 TYPED_DIR = ".commitments"
 
@@ -48,9 +49,7 @@ def direction(owner: str | None, mine: set[str]) -> str:
 
 def _write(folder: Path, items: list[ActionItem]) -> None:
     folder.mkdir(parents=True, exist_ok=True)
-    (folder / ACTIONS_FILE).write_text(
-        json.dumps({"version": 1, "items": [asdict(i) for i in items]}, indent=2, ensure_ascii=False)
-    )
+    write_json(folder / ACTIONS_FILE, {"version": 1, "items": [asdict(i) for i in items]})
 
 
 def add(output_dir: Path, text: str, owner: str | None = None, project: str | None = None,
@@ -60,7 +59,7 @@ def add(output_dir: Path, text: str, owner: str | None = None, project: str | No
     if not text:
         raise ValueError("A commitment needs some text.")
     folder = typed_folder(output_dir)
-    items = read_actions(folder)
+    items = read_actions(folder, strict=True)
     item = ActionItem(text=text, owner=(owner or "").strip() or None, due_date=due_date or None,
                       project=(project or "").strip() or None, created=date.today().isoformat(),
                       id=uuid.uuid4().hex[:8])
@@ -78,7 +77,7 @@ def update(folder: Path, item_id: str, **fields) -> bool:
     if unknown:
         raise ValueError(f"Can't set {', '.join(sorted(unknown))}")
     folder = Path(folder)
-    items = read_actions(folder)
+    items = read_actions(folder, strict=True)
     for item in items:
         if item.id == item_id:
             # What the model had said, so later lists learn from the change (corrections.py).
@@ -189,12 +188,12 @@ def reject(output_dir: Path, folder: str, item_id: str, source: str) -> None:
     keys.add(f"{folder}|{item_id}|{source}")
     path = typed_folder(output_dir)
     path.mkdir(parents=True, exist_ok=True)
-    (path / SUGGESTIONS_FILE).write_text(json.dumps({"rejected": sorted(keys)}, indent=2, ensure_ascii=False))
+    write_json(path / SUGGESTIONS_FILE, {"rejected": sorted(keys)})
 
 
 def _sources(output_dir: Path, since: _datetime) -> list[dict]:
     """Recent meeting summaries and emails: {"kind", "ref", "title", "date", "text", "sender"}."""
-    from ownscribe.emails import MESSAGE_FILE, all_emails, parse_email
+    from ownscribe.emails import MESSAGE_FILE, all_emails, parse_email, sent_at
     from ownscribe.output.naming import find_summary, recording_folders
 
     found = []
@@ -211,11 +210,10 @@ def _sources(output_dir: Path, since: _datetime) -> list[dict]:
                           "date": started.isoformat(timespec="minutes"),
                           "text": summary.read_text(errors="replace"), "sender": None})
     for folder, info in all_emails(output_dir):
-        sent = info.get("sent") or info.get("imported") or ""
-        try:
-            when = _datetime.fromisoformat(sent).replace(tzinfo=None)
-        except ValueError:
+        when = sent_at(info)
+        if when is None:
             continue
+        when = when.astimezone().replace(tzinfo=None)  # meetings are in this Mac's time
         if when < since:
             continue
         try:

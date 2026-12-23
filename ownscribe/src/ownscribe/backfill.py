@@ -126,10 +126,8 @@ def run(config: Config, jobs: list[Job], on_event: Callable[[dict], None], summa
                                                     learned=load_corrections(config.output.resolved_dir))
                             write_actions(folder, items)
                         else:
-                            chapters = extract_chapters(summarizer, result)
-                            if not chapters:
-                                raise ValueError("no chapters found")
-                            write_chapters(folder, chapters)
+                            # A short call may have none: written down too, so it isn't asked again every time.
+                            write_chapters(folder, extract_chapters(summarizer, result))
                     done += 1
                     on_event({"event": "done", "step": step, "title": job.title, "folder": str(folder),
                               "position": position, "total": total})

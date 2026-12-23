@@ -134,3 +134,51 @@ def test_mail_arriving_during_a_sync_is_not_skipped(tmp_path, monkeypatch):
         m.setattr("ownscribe.mail_sync._import", slow)
         sync(out, root=mail, state_path=state, rules=rules)
     assert "Tela labels" in {r["subject"] for r in sync(out, root=mail, state_path=state, rules=rules)["filed"]}
+
+
+def test_one_email_that_fails_does_not_stop_the_rest(tmp_path, monkeypatch):
+    from ownscribe import mail_sync
+
+    mail, out, state = tmp_path / "Mail", tmp_path / "notes", tmp_path / "state.json"
+    rules = [("Tela", ["tela"])]
+    for n, subject in enumerate(("Tela plan", "Tela labels", "Tela go-live"), 1):
+        _put(mail, "Inbox", n, _eml(f"{n}@t", subject, "S <s@tela.example>", "me@acme.test"))
+    real, broken = mail_sync._import, [True]
+
+    def flaky(output_dir, raw, *args):
+        if broken[0] and b"Tela labels" in raw:
+            raise OSError("No space left on device")
+        return real(output_dir, raw, *args)
+
+    monkeypatch.setattr(mail_sync, "_import", flaky)
+    result = sync(out, days=30, root=mail, state_path=state, rules=rules)
+    assert {r["subject"] for r in result["filed"]} == {"Tela plan", "Tela go-live"} and result["skipped"]["failed"] == 1
+    broken[0] = False
+    assert [r["subject"] for r in sync(out, root=mail, state_path=state, rules=rules)["filed"]] == ["Tela labels"]
+    assert sync(out, root=mail, state_path=state, rules=rules)["filed"] == []
+
+
+def test_emails_saved_in_the_same_moment_all_get_filed(tmp_path):
+    mail, out, state = tmp_path / "Mail", tmp_path / "notes", tmp_path / "state.json"
+    when = time.time() - 100
+    for n in range(1, 6):
+        path = _put(mail, "Inbox", n, _eml(f"{n}@t", f"Tela item {n}", "S <s@tela.example>", "me@acme.test"))
+        os.utime(path, (when, when))
+    filed = 0
+    for _ in range(3):
+        filed += len(sync(out, root=mail, state_path=state, rules=[("Tela", ["tela"])], limit=2)["filed"])
+    assert filed == 5
+
+
+def test_only_one_sync_at_a_time_and_odd_state_is_survived(tmp_path):
+    from ownscribe.mail_sync import _only_one
+
+    mail, out, state = tmp_path / "Mail", tmp_path / "notes", tmp_path / "state.json"
+    _put(mail, "Inbox", 1, _eml("1@t", "Tela plan", "S <s@tela.example>", "me@acme.test"))
+    with _only_one(state) as mine:
+        assert mine
+        assert sync(out, root=mail, state_path=state, rules=[("Tela", ["tela"])])["busy"]
+    for odd in ('{"last": "soon"}', '{"last": 99999999999}'):
+        state.write_text(odd)
+        sync(out, root=mail, state_path=state, rules=[("Tela", ["tela"])])
+    assert len(all_emails(out)) == 1

@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import shutil
 import subprocess
+import sys
 from datetime import date
 from pathlib import Path
 
 import click
 
 from ownscribe.config import CONFIG_DIR, Config, ensure_config_file
+from ownscribe.files import write_text
 
 # Canonical paths for cleanup
 _CACHE_DIR = os.path.expanduser("~/.local/share/ownscribe")
@@ -707,7 +710,7 @@ def tidy_summaries_cmd(ctx: click.Context, apply_changes: bool) -> None:
         changed += 1
         if apply_changes:
             _replace_notes_summary(folder, text, fixed.replace("# Meeting Summary", "", 1).strip())
-            path.write_text(fixed)
+            write_text(path, fixed)
         else:
             click.echo(folder.name)
     click.echo(f"{changed} summar{'y' if changed == 1 else 'ies'} "
@@ -744,7 +747,7 @@ def digest_cmd(ctx: click.Context, week: str | None, highlights: bool, save: boo
     if save:
         path = digest_path(config.output.resolved_dir, d["week"])
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text)
+        write_text(path, text)
         d["path"] = str(path)
     if as_json:
         click.echo(json.dumps(d))
@@ -886,7 +889,7 @@ def merge_cmd(ctx: click.Context, first: str, second: str, then_summarize: bool)
     from ownscribe.merge import merge_recordings
 
     try:
-        folder = merge_recordings(Path(first), Path(second))
+        folder = merge_recordings(Path(first), Path(second), ctx.obj["config"].output.resolved_dir)
     except ValueError as exc:
         raise click.ClickException(str(exc)) from None
     click.echo(f"Merged into {folder}")
@@ -905,13 +908,17 @@ def merge_cmd(ctx: click.Context, first: str, second: str, then_summarize: bool)
 @click.argument("end")
 @click.option("--keep-audio", is_flag=True, help="Leave the audio as it is.")
 @click.option("--json", "as_json", is_flag=True, help="Print JSON (for apps).")
-def cut_cmd(folder: str, start: str, end: str, keep_audio: bool, as_json: bool) -> None:
+@click.pass_context
+def cut_cmd(ctx: click.Context, folder: str, start: str, end: str, keep_audio: bool, as_json: bool) -> None:
     """Remove what was said from START to END (seconds or m:ss) from a recording's transcript,
     and silence the audio there."""
+    from ownscribe.pipeline import audio_folder_of
     from ownscribe.transcript_edit import cut_range
 
+    config = ctx.obj["config"]
     try:
-        changed = cut_range(Path(folder), _seconds(start), _seconds(end), audio=not keep_audio)
+        changed = cut_range(Path(folder), _seconds(start), _seconds(end), audio=not keep_audio,
+                            audio_folder=audio_folder_of(config, Path(folder)))
     except ValueError as exc:
         raise click.ClickException(str(exc)) from None
     if as_json:
@@ -921,6 +928,9 @@ def cut_cmd(folder: str, start: str, end: str, keep_audio: bool, as_json: bool) 
     else:
         click.echo(f"Removed {changed['removed']} line(s)" + (" and silenced the audio." if changed["audio_silenced"]
                                                                 else "."))
+    if changed["audio_left"]:  # an error, so nobody thinks it can't be heard any more
+        raise click.ClickException("The words are gone, but they can still be heard. These files couldn't be "
+                                   f"changed: {', '.join(changed['audio_left'])}")
 
 
 @cli.command()
@@ -944,6 +954,34 @@ def resume(
 
     from ownscribe.pipeline import run_resume
     run_resume(config, directory)
+
+
+@cli.command()
+@click.option("--json", "as_json", is_flag=True, help="Print JSON (for apps).")
+@click.pass_context
+def recover(ctx: click.Context, as_json: bool) -> None:
+    """Write up recordings that were cut off: the Mac restarted, or something crashed during a call.
+
+    Ones being recorded or written up right now are left alone."""
+    import signal
+
+    from ownscribe.pipeline import run_recover
+
+    def stop(_signal, _frame):
+        raise KeyboardInterrupt
+
+    signal.signal(signal.SIGTERM, stop)  # as Ctrl+C: what it's on stays marked, for next time
+    if as_json:
+        with contextlib.redirect_stdout(sys.stderr):  # keeps stdout for the JSON
+            rows = run_recover(ctx.obj["config"])
+        click.echo(json.dumps({"recordings": rows}, ensure_ascii=False))
+        return
+    rows = run_recover(ctx.obj["config"])
+    if not rows:
+        click.echo("No recordings were cut off.")
+    for row in rows:
+        click.echo(f"{row['status'].replace('_', ' ').capitalize()}: {Path(row['folder']).name}"
+                   + (f" ({row['error']})" if row.get("error") else ""))
 
 
 @cli.command()
@@ -1395,7 +1433,7 @@ def email_import(ctx: click.Context, files: tuple[str, ...], project: str | None
     from pathlib import Path
 
     from ownscribe.corrections import load as load_corrections
-    from ownscribe.emails import import_email
+    from ownscribe.emails import import_email, list_missed
 
     config = ctx.obj["config"]
     summarizer = None
@@ -1409,6 +1447,8 @@ def email_import(ctx: click.Context, files: tuple[str, ...], project: str | None
             click.echo("The summary model isn't available: emails are filed without commitments.", err=True)
     learned = load_corrections(config.output.resolved_dir) if summarizer is not None else None
     try:
+        if summarizer is not None:
+            list_missed(config.output.resolved_dir, summarizer, config.speakers.me_label)
         for path in files:
             if not path.lower().endswith(".eml"):
                 result = {"status": "unsupported", "file": path, "subject": Path(path).name}
@@ -1718,7 +1758,10 @@ def voices_forget(names: tuple[str, ...], forget_all: bool) -> None:
         click.echo("Forgot all remembered voices.")
         return
     missing = [n for n in names if not library.forget(n)]
-    library.save()
+    try:
+        library.save()
+    except OSError as exc:
+        raise click.ClickException(str(exc)) from None
     for name in names:
         if name not in missing:
             click.echo(f"Forgot {name}.")

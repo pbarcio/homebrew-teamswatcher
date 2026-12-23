@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from datetime import date
 
+import pytest
 from click.testing import CliRunner
 
 from ownscribe.actions import (
@@ -64,7 +65,8 @@ def test_extract_actions_parses_and_cleans():
     assert (item.text, item.owner, item.due, item.due_date, item.at) == (
         "Send the runbook", "Robin", "Thursday", "2026-12-10", 71.0)
     assert "Friday 2026-12-04" in model.prompts[0]
-    assert extract_actions(FakeModel("nonsense"), _result(), "Robin") == []
+    with pytest.raises(RuntimeError):  # not "no action items": the meeting stays on the list to do
+        extract_actions(FakeModel("nonsense"), _result(), "Robin")
 
 
 def test_write_keeps_done_state_and_ids(tmp_path):

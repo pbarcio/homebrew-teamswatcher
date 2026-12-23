@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import copy
 import json
 import logging
 import os
@@ -18,8 +19,11 @@ from datetime import datetime
 from pathlib import Path
 
 import click
+import numpy as np
 
+from ownscribe import unfinished
 from ownscribe.config import Config
+from ownscribe.files import write_text
 from ownscribe.progress import (
     DownloadProgressEvent,
     PipelineProgress,
@@ -34,23 +38,9 @@ _WAV_HEADER_SIZE = 44
 
 
 def _check_audio_silence(audio_path: Path) -> None:
-    """Check if the recorded audio is silent and warn the user."""
-    try:
-        import numpy as np
-        import soundfile as sf
-    except ImportError:
-        return  # Skip check if deps not available
-
-    try:
-        # Read up to 5 seconds
-        info = sf.info(audio_path)
-        frames_to_read = min(int(info.samplerate * 5), info.frames)
-        data, _ = sf.read(audio_path, frames=frames_to_read, dtype="float32")
-        peak = float(np.max(np.abs(data)))
-    except Exception:
-        return  # Don't block pipeline on check failure
-
-    if peak < 1e-6:
+    """Stop with an explanation when nothing at all was recorded. A quiet start isn't enough: people
+    join early, or muted, and the call that follows still has to be written up."""
+    if _is_silent(audio_path, 1e-6):
         click.echo(
             "\nError: Recorded audio is completely silent (peak amplitude ~0).\n"
             "This usually means Screen Recording permission is missing.\n"
@@ -59,6 +49,23 @@ def _check_audio_silence(audio_path: Path) -> None:
             err=True,
         )
         raise SystemExit(1)
+
+
+def _is_silent(audio_path: Path, below: float) -> bool:
+    """Whether every sample of *audio_path* is quieter than *below*. Reads only up to the first that
+    isn't. False when it can't be read or holds nothing: that's for the caller to find out."""
+    try:
+        import soundfile as sf
+
+        with sf.SoundFile(str(audio_path)) as audio:
+            if not audio.frames:
+                return False
+            for block in audio.blocks(audio.samplerate * 5, dtype="float32"):
+                if float(np.max(np.abs(block))) >= below:
+                    return False
+        return True
+    except Exception:
+        return False
 
 
 def _get_output_dir(config: Config) -> Path:
@@ -77,6 +84,14 @@ def _audio_dir_for(config: Config, out_dir: Path) -> Path:
     from ownscribe.output.naming import relative_to_base
 
     return config.output.resolved_audio_dir / relative_to_base(out_dir, config.output.resolved_dir)
+
+
+def audio_folder_of(config: Config, folder: Path) -> Path:
+    """The folder with the audio of the recording in *folder* (its own, unless audio is kept elsewhere)."""
+    if config.output.uses_separate_audio_dir:
+        with contextlib.suppress(ValueError):
+            return _audio_dir_for(config, folder)
+    return folder
 
 
 def _get_output_audio_dir(config: Config, out_dir: Path) -> Path:
@@ -591,7 +606,7 @@ def _write_notes(
     filename = f"{out_dir.name}.md"  # the copy stands alone, so it carries the full name
     notes_path = out_dir / NOTES_FILE
     try:
-        notes_path.write_text(content)
+        write_text(notes_path, content)
     except OSError as exc:
         click.echo(f"Warning: could not write notes to {notes_path}: {exc}", err=True)
         return None
@@ -632,8 +647,21 @@ def with_invite(folder: Path, transcript_text: str) -> str:
             + invite[:3000] + "\n\nTranscript:\n" + transcript_text)
 
 
-def _apply_runtime_options(config: Config) -> RuntimeExtras:
-    """Apply choices a launcher may change while recording (OWNSCRIBE_OPTIONS_FILE).
+def _runtime_options() -> dict:
+    """What's in the launcher's options file (OWNSCRIBE_OPTIONS_FILE) now; {} without one."""
+    target = os.environ.get("OWNSCRIBE_OPTIONS_FILE")
+    if not target:
+        return {}
+    try:
+        data = json.loads(Path(target).expanduser().read_text())
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _apply_runtime_options(config: Config, data: dict | None = None) -> RuntimeExtras:
+    """Apply choices a launcher may change while recording (OWNSCRIBE_OPTIONS_FILE, or *data* that was
+    read from it).
 
     The file is JSON with optional booleans "summarize" and "keep_recording", plus an
     optional "title" (string), "bookmarks" (Unix timestamps), "notes" (a list of
@@ -642,15 +670,7 @@ def _apply_runtime_options(config: Config) -> RuntimeExtras:
     recording stops, so e.g. TeamsWatcher's menu toggles count for the call in progress.
     """
     extras = RuntimeExtras()
-    target = os.environ.get("OWNSCRIBE_OPTIONS_FILE")
-    if not target:
-        return extras
-    try:
-        data = json.loads(Path(target).expanduser().read_text())
-    except (OSError, ValueError):
-        return extras
-    if not isinstance(data, dict):
-        return extras
+    data = _runtime_options() if data is None else data
     if isinstance(data.get("summarize"), bool):
         config.summarization.enabled = data["summarize"]
     if isinstance(data.get("keep_recording"), bool):
@@ -677,6 +697,29 @@ def _apply_runtime_options(config: Config) -> RuntimeExtras:
     return extras
 
 
+def _bookmarks(extras: RuntimeExtras, start_time: float) -> list[float]:
+    """The bookmarks and typed notes, as offsets into the recording."""
+    from ownscribe.output.bookmarks import Mark
+
+    return [stamp - start_time for stamp in extras.bookmarks] \
+        + [Mark(stamp - start_time, text) for stamp, text in extras.notes]
+
+
+def _save_invite(out_dir: Path, extras: RuntimeExtras) -> None:
+    """Keeps who was invited and the invite's text in meeting.json."""
+    if not extras.attendees and not extras.invite:
+        return
+    from ownscribe.meeting_info import update_info
+
+    values = {}
+    if extras.attendees:
+        values["attendees"] = extras.attendees
+    if extras.invite:
+        values["invite"] = extras.invite
+    with contextlib.suppress(OSError):
+        update_info(out_dir, **values)
+
+
 def _discard_recording(out_dir: Path, audio_dir: Path) -> None:
     """Delete a recording the user threw away (Discard This Call), audio included."""
     import shutil
@@ -687,6 +730,8 @@ def _discard_recording(out_dir: Path, audio_dir: Path) -> None:
     _write_result_file(discarded="1")
 
 
+#: An audio helper that ends sooner than this didn't start, rather than stop.
+_STARTED_SECONDS = 15
 SHORT_CALL_SECONDS = 120
 SHORT_CALL_WORDS = 30
 
@@ -704,6 +749,8 @@ def _trash_recording(out_dir: Path, audio_dir: Path) -> None:
 
     from ownscribe.output.naming import unique_path
 
+    with contextlib.suppress(OSError):  # put back from the Trash, it's a call like any other
+        (out_dir / unfinished.MARK_FILE).unlink(missing_ok=True)
     trash = Path.home() / ".Trash"
     for directory in {out_dir, audio_dir}:
         if not directory.exists():
@@ -728,16 +775,7 @@ def _system_audio_was_silent(audio_path: Path) -> bool:
     from ownscribe.transcription.channels import split_track_paths
 
     _, them = split_track_paths(audio_path)
-    if not them.exists():
-        return False
-    try:
-        import numpy as np
-        import soundfile as sf
-
-        samples, _ = sf.read(them, dtype="float32", always_2d=False)
-    except Exception:
-        return False
-    return samples.size > 0 and float(np.max(np.abs(samples))) == 0.0
+    return them.exists() and _is_silent(them, float(np.finfo("float32").tiny))
 
 
 def _write_result_file(**paths: Path | str | None) -> None:
@@ -751,7 +789,7 @@ def _write_result_file(**paths: Path | str | None) -> None:
         return
     data = {key: str(path) for key, path in paths.items() if path is not None}
     try:
-        Path(target).expanduser().write_text(json.dumps(data, indent=2))
+        write_text(Path(target).expanduser(), json.dumps(data, indent=2))
     except OSError:
         logging.getLogger(__name__).warning("Could not write result file %s", target)
 
@@ -761,6 +799,7 @@ def run_pipeline(config: Config) -> None:
     out_dir = _get_output_dir(config)
     audio_dir = _get_output_audio_dir(config, out_dir)
     audio_path = audio_dir / "recording.wav"
+    claim = unfinished.start(out_dir, **_facts(config))
 
     # 1. Record
     recorder = _create_recorder(config)
@@ -787,12 +826,16 @@ def run_pipeline(config: Config) -> None:
     recorder.start(audio_path)
 
     start_time = time.time()
+    options = _runtime_options()
+    claim.update(started=start_time, options=options)
+    options_read = start_time
     stop_event = False
 
     def on_interrupt(sig, frame):
         nonlocal stop_event
         stop_event = True
 
+    watched = _watched_pid()
     original_handler = signal.getsignal(signal.SIGINT)
     signal.signal(signal.SIGINT, on_interrupt)
 
@@ -803,9 +846,14 @@ def run_pipeline(config: Config) -> None:
 
     warned_no_data = False
     try:
-        while not stop_event and recorder.is_recording:
+        while not stop_event and recorder.is_recording and _is_running(watched):
             elapsed = time.time() - start_time
             mins, secs = divmod(int(elapsed), 60)
+            if time.time() - options_read >= 5:  # so a crash doesn't lose the name, bookmarks or notes
+                options_read = time.time()
+                if (now := _runtime_options()) and now != options:
+                    options = now
+                    claim.update(options=options)
             mute_indicator = "  [MIC MUTED]" if recorder.is_muted else ""
             click.echo(
                 f"\r  Recording: {mins:02d}:{secs:02d}{mute_indicator}\033[K",
@@ -837,21 +885,37 @@ def run_pipeline(config: Config) -> None:
             termios.tcsetattr(sys.stdin, termios.TCSADRAIN, old_termios)
         signal.signal(signal.SIGINT, original_handler)
 
+    options = _runtime_options() or options
+    claim.update(options=options)
     recorder.stop()
-    extras = _apply_runtime_options(config)
+    options = _runtime_options() or options
+    claim.update(options=options)
+    extras = _apply_runtime_options(config, options)
     if extras.discard:
         _discard_recording(out_dir, audio_dir)
+        claim.release()
         return
-    from ownscribe.output.bookmarks import Mark
-
-    bookmarks = [stamp - start_time for stamp in extras.bookmarks]
-    bookmarks += [Mark(stamp - start_time, text) for stamp, text in extras.notes]
+    bookmarks = _bookmarks(extras, start_time)
+    _save_invite(out_dir, extras)
     if getattr(recorder, "silence_timed_out", False):
         click.echo("\n\nRecording auto-stopped after silence timeout.")
     else:
         click.echo("\n\nStopping recording...")
 
+    from ownscribe.audio.rescue import parts_of, rescue
+
+    if time.time() - start_time >= _STARTED_SECONDS:
+        try:
+            rescue(audio_path)  # the audio helper ended before it joined its files
+        except RuntimeError as exc:
+            claim.release()
+            raise click.ClickException(f"{exc}\nTry again with: ownscribe recover") from None
+    else:  # it never got going (no permission, say): the reason is above
+        for part in parts_of(audio_path):
+            part.unlink(missing_ok=True)
     if not audio_path.exists() or audio_path.stat().st_size <= _WAV_HEADER_SIZE:
+        claim.finish()
+        _drop_empty(out_dir, audio_path)
         message = (
             "Error: No audio was captured. Make sure audio is playing on your system, "
             "or use --device to capture mic-only."
@@ -868,21 +932,59 @@ def run_pipeline(config: Config) -> None:
     # Check for silent audio before spending time on transcription
     # Skip if the recorder already reported a silence warning (CoreAudio helper)
     if not getattr(recorder, "silence_warning", False):
-        _check_audio_silence(audio_path)
+        try:
+            _check_audio_silence(audio_path)
+        except SystemExit:
+            claim.finish()
+            raise
 
     # 2. Transcribe
-    if extras.attendees or extras.invite:
-        from ownscribe.meeting_info import update_info
+    try:
+        folder = _do_transcribe_and_summarize(config, audio_path, out_dir, meeting_title=extras.title,
+                                              bookmarks=bookmarks, skip_short=_skips_short(config))
+        claim.finish(*([folder] if folder else []))
+    finally:
+        claim.release()  # it failed: the call stays marked, for `ownscribe recover`
 
-        values = {}
-        if extras.attendees:
-            values["attendees"] = extras.attendees
-        if extras.invite:
-            values["invite"] = extras.invite
+
+def _skips_short(config: Config) -> bool:
+    return config.kind == "call" and config.output.skip_short_calls
+
+
+def _drop_empty(out_dir: Path, audio_path: Path) -> None:
+    """Removes a recording that has no audio in it, and its folder if nothing else is there."""
+    with contextlib.suppress(OSError):
+        if audio_path.exists() and audio_path.stat().st_size <= _WAV_HEADER_SIZE:
+            audio_path.unlink()
+    for directory in {out_dir, audio_path.parent}:
         with contextlib.suppress(OSError):
-            update_info(out_dir, **values)
-    _do_transcribe_and_summarize(config, audio_path, out_dir, meeting_title=extras.title, bookmarks=bookmarks,
-                                 skip_short=config.kind == "call" and config.output.skip_short_calls)
+            directory.rmdir()
+
+
+def _facts(config: Config) -> dict:
+    """What `ownscribe recover` needs to know about a recording, besides the launcher's options."""
+    return {"kind": config.kind, "source": os.environ.get("OWNSCRIBE_SOURCE_APP", "").strip(),
+            "summarize": config.summarization.enabled, "keep_recording": config.output.keep_recording}
+
+
+def _watched_pid() -> int:
+    """The app that started this recording (OWNSCRIBE_WATCH_PID), or 0."""
+    value = os.environ.get("OWNSCRIBE_WATCH_PID", "")
+    return int(value) if value.isdigit() else 0
+
+
+def _is_running(pid: int) -> bool:
+    """False once the app that would stop this recording is gone: then it stops by itself, and is
+    written up, instead of recording until someone notices."""
+    if not pid:
+        return True
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        pass
+    return True
 
 
 def run_import(config: Config, media: str, title: str = "", started: datetime | None = None) -> Path:
@@ -903,8 +1005,10 @@ def run_import(config: Config, media: str, title: str = "", started: datetime | 
     out_dir.mkdir(parents=True, exist_ok=True)
     audio_dir = _get_output_audio_dir(config, out_dir)
     audio_path = audio_dir / "recording.wav"
+    claim = unfinished.start(out_dir, options={"title": title}, **_facts(config))
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
+        claim.finish()
         raise click.ClickException("ffmpeg is needed to read the file. Install it with: brew install ffmpeg")
     click.echo(f"Reading {source.name}…")
     done = subprocess.run(
@@ -913,14 +1017,19 @@ def run_import(config: Config, media: str, title: str = "", started: datetime | 
         capture_output=True, text=True,
     )
     if done.returncode != 0 or not audio_path.exists():
+        claim.finish()
         with contextlib.suppress(OSError):
             out_dir.rmdir()
         raise click.ClickException(f"Couldn't read the audio in {source.name}: {done.stderr.strip()[:300]}")
     from ownscribe.meeting_info import update_info
 
     update_info(out_dir, kind=config.kind, imported_from=source.name)
-    _do_transcribe_and_summarize(config, audio_path, out_dir, meeting_title=title)
-    return out_dir
+    try:
+        folder = _do_transcribe_and_summarize(config, audio_path, out_dir, meeting_title=title) or out_dir
+        claim.finish(folder)
+    finally:
+        claim.release()
+    return folder
 
 
 def run_transcribe(config: Config, audio_file: str) -> None:
@@ -1137,10 +1246,12 @@ def _save_summary(config: Config, out_dir: Path, summary: str, template: str, ti
     from ownscribe.output.markdown import format_summary
     from ownscribe.output.naming import summary_name
 
+    if not summary.strip():  # keep the one there is
+        raise click.ClickException("The model returned no summary. Nothing was changed.")
     summary_md = format_summary(summary)
     summary_path = out_dir / summary_name("md")
     previous = summary_path.read_text() if summary_path.is_file() else ""
-    summary_path.write_text(summary_md)
+    write_text(summary_path, summary_md)
     _replace_notes_summary(out_dir, previous, summary)
     with contextlib.suppress(OSError):
         update_info(out_dir, template=template)
@@ -1176,7 +1287,7 @@ def _replace_notes_summary(out_dir: Path, previous_summary_md: str, summary: str
     try:
         text = notes.read_text()
         if old in text:
-            notes.write_text(text.replace(old, summary.strip(), 1))
+            write_text(notes, text.replace(old, summary.strip(), 1))
     except OSError:
         pass
 
@@ -1189,8 +1300,9 @@ def _do_transcribe_and_summarize(
     meeting_title: str = "",
     bookmarks: list[float] | None = None,
     skip_short: bool = False,
-) -> None:
-    """Shared logic for transcribe + optional summarize.
+) -> Path | None:
+    """Shared logic for transcribe + optional summarize. Returns the recording's folder, which may have
+    been renamed (None when the call was too short to keep).
 
     *meeting_title* (e.g. from the meeting app's window) names the folder and notes in
     place of a generated title. *bookmarks* are offsets in seconds into the recording.
@@ -1206,7 +1318,7 @@ def _do_transcribe_and_summarize(
     summary_str = None
     title = ""
     sum_unavailable = False
-    sum_failed = False
+    sum_failed = ""
 
     local_sum = sum_enabled and config.summarization.backend == "local"
 
@@ -1227,7 +1339,7 @@ def _do_transcribe_and_summarize(
         result = _transcribe(config, transcriber, audio_path)
         if skip_short and not bookmarks and is_too_short(result):
             _trash_recording(out_dir, audio_path.parent)
-            return
+            return None
         no_speech = not any(seg.text.strip() for seg in result.segments)
         speakers = [] if no_speech else _split_voices(config, result, audio_path, out_dir)
         if not no_speech:
@@ -1245,7 +1357,7 @@ def _do_transcribe_and_summarize(
 
         ext = "json" if config.output.format == "json" else "md"
         transcript_path = out_dir / transcript_name(ext)
-        transcript_path.write_text(transcript_str)
+        write_text(transcript_path, transcript_str)
 
         # Nothing to summarize: an LLM given an empty transcript just asks for one.
         if sum_enabled and no_speech:
@@ -1284,17 +1396,20 @@ def _do_transcribe_and_summarize(
 
                         template = "memo" if config.kind == "memo" else pick_template(
                             meeting_title, config.summarization.template, config.templates)
-                        summary = summarizer.summarize(summary_input, template=template)
+                        written = summarizer.summarize(summary_input, template=template)
+                        if not written.strip():
+                            raise RuntimeError("the model returned no summary")
+                        summary = written
                         update_info(out_dir, template=template)
                         _, summary_str = _format_output(config, result, summary)
                         summary_path = out_dir / summary_name(ext)
-                        summary_path.write_text(summary_str or summary)
+                        write_text(summary_path, summary_str or summary)
                         if not meeting_title:
                             title = _generate_title(summary, summarizer)
                         progress.complete("summarizing")
-                    except Exception:
+                    except Exception as exc:
                         progress.fail("summarizing")
-                        sum_failed = True
+                        sum_failed = str(exc) or type(exc).__name__
             finally:
                 summarizer.close()
 
@@ -1327,7 +1442,7 @@ def _do_transcribe_and_summarize(
             )
     elif sum_failed:
         click.echo(
-            f"\nWarning: Summarization failed. "
+            f"\nWarning: Summarization failed ({sum_failed}). "
             f"Transcript is saved at {transcript_path}\n"
             f"Resume with: ownscribe resume {out_dir}",
             err=True,
@@ -1416,6 +1531,7 @@ def _do_transcribe_and_summarize(
         if not any(audio_path.parent.iterdir()):
             audio_path.parent.rmdir()
         click.echo(f"Recording deleted (keep_recording=false): {audio_path}")
+    return out_dir
 
 
 _AUDIO_EXTENSIONS = {".wav", ".mp3", ".m4a", ".flac", ".ogg", ".webm"}
@@ -1430,7 +1546,9 @@ def _find_audio(directory: Path) -> Path | None:
     if recording.exists():
         return recording
     for f in directory.iterdir():
-        if f.is_file() and f.suffix.lower() in _MEDIA_EXTENSIONS:
+        # Not one side of the call, nor a file the audio helper was still writing.
+        if f.is_file() and f.suffix.lower() in _MEDIA_EXTENSIONS and not f.name.startswith(".") \
+                and not f.name.endswith((".me.wav", ".them.wav", ".tmp.wav")):
             return f
     return None
 
@@ -1456,6 +1574,19 @@ def run_resume(config: Config, directory: str) -> None:
         click.echo(f"Error: {dir_path} is not a directory.", err=True)
         raise SystemExit(1)
 
+    from ownscribe.audio.rescue import rescue, still_recording
+
+    recordings = [d / "recording.wav" for d in {dir_path, audio_folder_of(config, dir_path)}]
+    if unfinished.in_use(dir_path) or any(still_recording(r) for r in recordings):
+        click.echo("Error: this recording is being made or written up right now.", err=True)
+        raise SystemExit(1)
+    try:
+        for recording in recordings:
+            rescue(recording)
+    except RuntimeError as exc:
+        raise click.ClickException(str(exc)) from None
+    claim = unfinished.claim(dir_path)  # left by a recording that was cut off
+
     # First look for an audio file in the target directory, since the user is
     # explicitly resuming there. If none is found and a separate directory is
     # configured for audio, search that directory as well.
@@ -1466,6 +1597,15 @@ def run_resume(config: Config, directory: str) -> None:
             audio = _find_audio(candidate)
     transcript = _find_transcript(dir_path)
     summary = _find_summary(dir_path)
+
+    if claim is not None:
+        try:
+            if audio is not None and not _written_up(dir_path):
+                _finish_recording(config, claim, audio)
+                return
+            claim.finish()
+        finally:
+            claim.release()
 
     if transcript and summary:
         click.echo("Nothing to resume — transcript and summary already exist.")
@@ -1488,3 +1628,85 @@ def run_resume(config: Config, directory: str) -> None:
         click.echo(f"Found audio: {audio}")
         click.echo("Resuming: transcribe + summarize.\n")
         _do_transcribe_and_summarize(config, audio, dir_path)
+
+
+def _written_up(folder: Path) -> bool:
+    """The notes file comes last. With it there, only the mark was left behind: writing everything
+    again would undo names and other corrections made since."""
+    from ownscribe.output.naming import find_notes
+
+    return find_notes(folder) is not None
+
+
+def _finish_recording(config: Config, claim: unfinished.Claim, audio: Path, skip_short: bool = False) -> Path | None:
+    """Writes up a recording that was cut off, as it would have been: with its name, bookmarks and typed
+    notes, and what was asked for then. Raises if that fails; the call then stays marked."""
+    facts = claim.facts
+    config = copy.deepcopy(config)
+    if facts.get("kind") in ("call", "room", "memo"):
+        config.kind = facts["kind"]
+    if isinstance(facts.get("summarize"), bool):
+        config.summarization.enabled = facts["summarize"]
+    if isinstance(facts.get("keep_recording"), bool):
+        config.output.keep_recording = facts["keep_recording"]
+    if facts.get("source"):
+        os.environ["OWNSCRIBE_SOURCE_APP"] = str(facts["source"])
+    options = facts.get("options")
+    extras = _apply_runtime_options(config, options if isinstance(options, dict) else {})
+    if extras.discard:  # thrown away just before it was cut off
+        _discard_recording(claim.folder, audio.parent)
+        return None
+    started = facts.get("started")
+    bookmarks = _bookmarks(extras, started) if isinstance(started, int | float) else []
+    _save_invite(claim.folder, extras)
+    folder = _do_transcribe_and_summarize(config, audio, claim.folder, meeting_title=extras.title,
+                                          bookmarks=bookmarks, skip_short=skip_short and _skips_short(config))
+    claim.finish(*([folder] if folder else []))
+    return folder
+
+
+def run_recover(config: Config) -> list[dict]:
+    """Finishes the recordings that were cut off (see unfinished.py). Returns a row for each:
+    {"folder", "status", "error"}, where the status is "finished", "failed" (it's tried again next
+    time), "gave_up" (it failed too often), "discarded" (too short, as for any call) or "empty"
+    (nothing was recorded). One that's still being recorded or written up is left alone."""
+    from ownscribe.audio.rescue import parts_of, rescue, still_recording
+
+    rows = []
+    for folder in unfinished.find(config.output.resolved_dir):
+        audio_dir = audio_folder_of(config, folder)
+        recording = audio_dir / "recording.wav"
+        claim = None if still_recording(recording) else unfinished.claim(folder)
+        if claim is None:
+            continue
+        tries = claim.facts.get("tries")
+        tries = tries if isinstance(tries, int) else 0
+        try:
+            if _written_up(folder):
+                claim.finish()
+                continue
+            if tries >= unfinished.MAX_TRIES:
+                rows.append({"folder": str(folder), "status": "gave_up"})
+                continue
+            claim.update(tries=tries + 1)
+            rescue(recording)
+            audio = _find_audio(audio_dir) if audio_dir.is_dir() else None
+            if audio is None or audio.stat().st_size <= _WAV_HEADER_SIZE:
+                claim.finish()
+                for part in parts_of(recording):
+                    part.unlink(missing_ok=True)
+                _drop_empty(folder, recording)
+                rows.append({"folder": str(folder), "status": "empty"})
+                continue
+            click.echo(f"Finishing {folder.name}…", err=True)
+            done = _finish_recording(config, claim, audio, skip_short=True)
+            rows.append({"folder": str(done or folder), "status": "finished" if done else "discarded"})
+        except KeyboardInterrupt:  # stopped, for a call say: that wasn't a try
+            claim.update(tries=tries)
+            raise
+        except (Exception, SystemExit) as exc:  # the next one may still work
+            logging.getLogger(__name__).warning("Couldn't finish %s", folder.name, exc_info=True)
+            rows.append({"folder": str(folder), "status": "failed", "error": str(exc) or type(exc).__name__})
+        finally:
+            claim.release()
+    return rows

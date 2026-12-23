@@ -12,6 +12,7 @@ import json
 import re
 from pathlib import Path
 
+from ownscribe.files import write_json, write_text
 from ownscribe.output.naming import parse_folder_name
 
 _JSON_FILES = ("actions.json", "chapters.json", "speakers.json", "Summary.json", "summary.json", "meeting.json")
@@ -27,7 +28,7 @@ def pattern(wrong: str) -> re.Pattern:
 def _walk(value, pat: re.Pattern, right: str):
     """(new value, replacements) for every string inside *value*."""
     if isinstance(value, str):
-        new, n = pat.subn(right, value)
+        new, n = pat.subn(lambda _: right, value)
         return new, n
     if isinstance(value, list):
         total = 0
@@ -41,7 +42,7 @@ def _walk(value, pat: re.Pattern, right: str):
         total = 0
         out = {}
         for k, v in value.items():
-            if k == "id":  # ids stay as they are, so ticks and links keep working
+            if k in ("id", "blocked_by"):  # ids and links to other items stay as they are, so they keep working
                 out[k] = v
                 continue
             nv, n = _walk(v, pat, right)
@@ -57,11 +58,11 @@ def correct_folder(folder: Path, wrong: str, right: str, dry_run: bool = False) 
     total = 0
     for path in sorted(folder.glob("*.md")):
         text = path.read_text(errors="replace")
-        new, n = pat.subn(right, text)
+        new, n = pat.subn(lambda _: right, text)
         if n:
             total += n
             if not dry_run:
-                path.write_text(new)
+                write_text(path, new)
     for name in _JSON_FILES:
         path = folder / name
         if not path.is_file():
@@ -74,7 +75,7 @@ def correct_folder(folder: Path, wrong: str, right: str, dry_run: bool = False) 
         if n:
             total += n
             if not dry_run:
-                path.write_text(json.dumps(new, indent=2, ensure_ascii=False) + "\n")
+                write_json(path, new)
     return total
 
 

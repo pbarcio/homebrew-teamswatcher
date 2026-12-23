@@ -80,7 +80,8 @@ def test_extract_and_round_trip(tmp_path):
     write_chapters(tmp_path, chapters)
     assert read_chapters(tmp_path) == chapters
     assert read_chapters(tmp_path / "missing") == []
-    assert extract_chapters(FakeModel("not json"), _result()) == []
+    with pytest.raises(RuntimeError):
+        extract_chapters(FakeModel("not json"), _result())
     assert extract_chapters(FakeModel(reply), TranscriptResult(segments=[])) == []
 
 
@@ -190,7 +191,8 @@ def test_cut_range_updates_every_file(tmp_path):
     for name in ("Transcript.md", "Notes.md", "transcript.json"):
         assert "Off" not in (tmp_path / name).read_text()
     assert read_info(tmp_path)["cuts"] == [[21, 31]]
-    assert cut_range(tmp_path, 100, 200, audio=False) == {"removed": 0, "audio_silenced": False, "files": []}
+    assert cut_range(tmp_path, 100, 200, audio=False) == {
+        "removed": 0, "audio_silenced": False, "files": [], "audio_left": []}
     with pytest.raises(ValueError):
         cut_range(tmp_path, 10, 5)
 

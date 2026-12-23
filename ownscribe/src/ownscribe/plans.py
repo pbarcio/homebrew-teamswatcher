@@ -23,6 +23,8 @@ import json
 from datetime import date
 from pathlib import Path
 
+from ownscribe.files import write_json
+
 PLANS_DIR = ".projects"
 PLANS_FILE = "plans.json"
 
@@ -54,7 +56,7 @@ def save(output_dir: Path, project: str, plan: dict) -> None:
     projects[project] = plan
     path = plans_path(output_dir)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"projects": projects}, indent=2, ensure_ascii=False, sort_keys=True))
+    write_json(path, {"projects": projects}, sort_keys=True)
 
 
 def load_status(project: str) -> str:

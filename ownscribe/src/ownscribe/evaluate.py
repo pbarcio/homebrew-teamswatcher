@@ -21,6 +21,7 @@ from datetime import datetime
 from pathlib import Path
 
 from ownscribe.actions import ActionItem, extract_actions, read_actions, same_item
+from ownscribe.files import write_json
 
 CHECKED_DIR = ".checked"
 RESULTS_FILE = "results.json"
@@ -43,8 +44,7 @@ def check(output_dir: Path, folder: Path) -> int:
     items = [{"text": i.text, "owner": i.owner} for i in read_actions(folder) if not i.dismissed]
     path = _path(output_dir, folder)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"folder": str(folder), "checked": datetime.now().isoformat(timespec="minutes"),
-                                "items": items}, indent=2, ensure_ascii=False))
+    write_json(path, {"folder": str(folder), "checked": datetime.now().isoformat(timespec="minutes"), "items": items})
     return len(items)
 
 
@@ -195,6 +195,5 @@ def score(output_dir: Path, summarizer, me: str, model: str = "", on_progress=No
     history = results(output_dir)
     if save and good:
         checked_folder(output_dir).mkdir(parents=True, exist_ok=True)
-        (checked_folder(output_dir) / RESULTS_FILE).write_text(
-            json.dumps([*history, total][-KEEP_RESULTS:], indent=2, ensure_ascii=False))
+        write_json(checked_folder(output_dir) / RESULTS_FILE, [*history, total][-KEEP_RESULTS:])
     return {"total": total, "previous": history[-1] if history else None, "meetings": rows}

@@ -11,6 +11,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from ownscribe.files import write_json
+
 INFO_FILE = "meeting.json"
 
 
@@ -32,5 +34,4 @@ def update_info(folder: Path, **values) -> Path:
         else:
             data[key] = value
     path = Path(folder) / INFO_FILE
-    path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
-    return path
+    return write_json(path, data)

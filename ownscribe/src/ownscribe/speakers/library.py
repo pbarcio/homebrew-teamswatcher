@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import tempfile
 from dataclasses import dataclass
 from datetime import datetime
@@ -33,6 +34,8 @@ INVITED_BONUS = 0.08
 _MAX_PRINTS_PER_PERSON = 12
 #: A voice heard for less than this isn't remembered: a few seconds make a poor print.
 MIN_SECONDS_TO_REMEMBER = 15.0
+
+
 def library_path() -> Path:
     base = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
     return Path(base) / "ownscribe" / "voices.json"
@@ -49,12 +52,16 @@ class VoiceLibrary:
     def __init__(self, path: Path | None = None) -> None:
         self.path = path or library_path()
         self._people: dict[str, dict] = {}
-        if self.path.exists():
-            try:
-                data = json.loads(self.path.read_text())
-                self._people = {p["name"]: p for p in data.get("people", []) if p.get("name")}
-            except (OSError, ValueError, KeyError, TypeError):
-                self._people = {}
+        self._damaged = self._unopened = False
+        try:
+            data = json.loads(self.path.read_text())
+            self._people = {p["name"]: p for p in data.get("people", []) if p.get("name")}
+        except FileNotFoundError:
+            pass
+        except OSError:
+            self._unopened = True
+        except (ValueError, KeyError, TypeError, AttributeError):
+            self._damaged = True
 
     @property
     def names(self) -> list[str]:
@@ -161,9 +168,17 @@ class VoiceLibrary:
 
     def forget_all(self) -> None:
         self._people = {}
+        self._damaged = self._unopened = False
+        for copy in self.path.parent.glob("voices.damaged-*.json"):
+            copy.unlink(missing_ok=True)
 
     def save(self) -> None:
+        if self._unopened:  # saving now would replace everyone remembered with just the new ones
+            raise OSError(f"{self.path} couldn't be opened, so the voices in it weren't changed.")
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        if self._damaged:
+            shutil.copy2(self.path, self.path.with_name(f"voices.damaged-{datetime.now():%Y%m%d-%H%M%S}.json"))
+            self._damaged = False
         data = {"version": 1, "people": [self._people[n] for n in self.names]}
         fd, tmp = tempfile.mkstemp(dir=self.path.parent, prefix=".voices-")
         try:

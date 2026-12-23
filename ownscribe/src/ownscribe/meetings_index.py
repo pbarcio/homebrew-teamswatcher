@@ -9,12 +9,14 @@ meetings that changed are read again. `ownscribe index --json` prints it.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
 
+from ownscribe.files import write_text
 from ownscribe.summarization.tidy import is_attendance
 
 CACHE_VERSION = 4
@@ -172,6 +174,18 @@ def _cache_path() -> Path:
     return Path.home() / ".cache" / "ownscribe" / "meetings-index.json"
 
 
+def _cached_entry(cached, sig: list) -> MeetingEntry | None:
+    """The entry kept for a folder, if it's still the same as then (*sig*)."""
+    try:
+        if cached["sig"] != sig:
+            return None
+        data = cached["entry"]
+        return MeetingEntry(**{**data, "decisions": [Item(**d) for d in data["decisions"]],
+                               "questions": [Item(**q) for q in data["questions"]]})
+    except (KeyError, TypeError):  # none kept, or one that can't be used
+        return None
+
+
 def build_index(output_dir: Path, me: str = "Me", them: str = "Them", cache: Path | None = None) -> list[MeetingEntry]:
     """Every meeting under *output_dir*, newest first, reading only folders changed since last time."""
     from ownscribe.output.naming import recording_folders
@@ -181,9 +195,11 @@ def build_index(output_dir: Path, me: str = "Me", them: str = "Them", cache: Pat
         stored = json.loads(cache.read_text())
         if stored.get("version") != CACHE_VERSION or stored.get("me") != me:
             stored = {}
-    except (OSError, ValueError):
+    except (OSError, ValueError, AttributeError):
         stored = {}
-    old = stored.get("meetings", {}) if isinstance(stored, dict) else {}
+    old = stored.get("meetings") if isinstance(stored, dict) else None
+    old = old if isinstance(old, dict) else {}
+    changed = False
     fresh: dict[str, dict] = {}
     entries: list[MeetingEntry] = []
     for folder, parsed in recording_folders(Path(output_dir)):
@@ -195,23 +211,21 @@ def build_index(output_dir: Path, me: str = "Me", them: str = "Them", cache: Pat
         sig = _signature(folder)
         if not sig:
             continue
-        cached = old.get(key)
-        if cached and cached.get("sig") == sig:
-            data = cached["entry"]
-            entry = MeetingEntry(**{**data, "decisions": [Item(**d) for d in data["decisions"]],
-                                    "questions": [Item(**q) for q in data["questions"]]})
+        entry = _cached_entry(old.get(key), sig)
+        if entry is not None:
+            fresh[key] = old[key]
         else:
             try:
                 entry = read_meeting(folder, parsed.title or "Recording", started, me, them)
             except Exception:
                 continue
-        fresh[key] = {"sig": sig, "entry": asdict(entry)}
+            fresh[key] = {"sig": sig, "entry": asdict(entry)}
+            changed = True
         entries.append(entry)
-    try:
-        cache.parent.mkdir(parents=True, exist_ok=True)
-        cache.write_text(json.dumps({"version": CACHE_VERSION, "me": me, "meetings": fresh}))
-    except OSError:
-        pass
+    if changed or fresh.keys() != old.keys():
+        with contextlib.suppress(OSError):
+            cache.parent.mkdir(parents=True, exist_ok=True)
+            write_text(cache, json.dumps({"version": CACHE_VERSION, "me": me, "meetings": fresh}))
     entries.sort(key=lambda e: e.started, reverse=True)
     from ownscribe.projects import assign_projects
 

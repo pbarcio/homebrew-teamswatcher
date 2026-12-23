@@ -10,9 +10,9 @@ from __future__ import annotations
 
 import json
 import re
-import wave
 from pathlib import Path
 
+from ownscribe.files import write_json, write_text
 from ownscribe.output.markdown import _SPEAKER_LINE_RE, _STAMPED_LINE_RE, _TRANSLATION_PREFIX, _parse_time
 
 _TRANSLATION = _TRANSLATION_PREFIX.strip()
@@ -105,31 +105,32 @@ def cut_notes(text: str, start: float, end: float) -> tuple[str, int]:
 
 
 def silence_wav(path: Path, start: float, end: float) -> bool:
-    """Zeroes the audio between *start* and *end*, in place. False when it isn't a WAV."""
+    """Zeroes the audio between *start* and *end*, in place, keeping the file's own format.
+    False when it can't be read as audio."""
+    import soundfile as sf
+
+    temp = path.with_name(f".{path.name}.part")
     try:
-        source = wave.open(str(path), "rb")  # noqa: SIM115 - closed by the with below
-    except (wave.Error, EOFError, OSError):
+        with sf.SoundFile(str(path)) as source, sf.SoundFile(
+                str(temp), "w", samplerate=source.samplerate, channels=source.channels,
+                subtype=source.subtype, format=source.format, endian=source.endian) as dest:
+            first, last = int(max(0.0, start) * source.samplerate), int(end * source.samplerate)
+            # What's kept is copied as it was: 16-bit audio isn't turned into floats and back.
+            dtype = {"PCM_16": "int16", "PCM_U8": "int16", "PCM_24": "int32", "PCM_32": "int32",
+                     "DOUBLE": "float64"}.get(source.subtype, "float32")
+            position = 0
+            while len(frames := source.read(source.samplerate * 10, dtype=dtype, always_2d=True)):
+                lo, hi = max(first, position), min(last, position + len(frames))
+                if lo < hi:
+                    frames[lo - position : hi - position] = 0
+                dest.write(frames)
+                position += len(frames)
+        temp.replace(path)
+        return True
+    except (sf.LibsndfileError, OSError, ValueError):
         return False
-    temp = path.with_name(path.name + ".part")
-    with source, wave.open(str(temp), "wb") as dest:
-        dest.setparams(source.getparams())
-        rate, width = source.getframerate(), source.getsampwidth() * source.getnchannels()
-        first, last = int(max(0.0, start) * rate), int(end * rate)
-        position, chunk = 0, rate * 10
-        while True:
-            frames = source.readframes(chunk)
-            if not frames:
-                break
-            count = len(frames) // width
-            lo, hi = max(first, position), min(last, position + count)
-            if lo < hi:
-                buf = bytearray(frames)
-                buf[(lo - position) * width : (hi - position) * width] = bytes((hi - lo) * width)
-                frames = bytes(buf)
-            dest.writeframes(frames)
-            position += count
-    temp.replace(path)
-    return True
+    finally:
+        temp.unlink(missing_ok=True)
 
 
 def _cut_json(path: Path, start: float, end: float) -> int:
@@ -144,18 +145,28 @@ def _cut_json(path: Path, start: float, end: float) -> int:
     if len(kept) == len(segments):
         return 0
     data["segments"] = kept
-    path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+    write_json(path, data)
     return len(segments) - len(kept)
 
 
-def cut_range(folder: Path, start: float, end: float, audio: bool = True) -> dict:
-    """Takes *start*–*end* (seconds) out of the recording in *folder*. Returns what changed."""
+def _recordings(folder: Path) -> list[Path]:
+    """The audio in *folder*: the call, and each side's own track when they're kept."""
+    names = ("recording.wav", "recording.flac", "recording.m4a", "recording.me.wav", "recording.them.wav")
+    return [folder / name for name in names if (folder / name).is_file()]
+
+
+def cut_range(folder: Path, start: float, end: float, audio: bool = True, audio_folder: Path | None = None) -> dict:
+    """Takes *start*–*end* (seconds) out of the recording in *folder* (its audio may be in
+    *audio_folder*). Returns what changed; "audio_left" names audio that couldn't be silenced."""
     from ownscribe.meeting_info import read_info, update_info
     from ownscribe.output.naming import NOTES_FILE
 
     if end <= start:
         raise ValueError("The end must be after the start.")
     folder = Path(folder)
+    recordings = _recordings(folder)
+    if audio_folder is not None and audio_folder != folder:
+        recordings += _recordings(audio_folder)
     removed = 0
     files: list[str] = []
     for name in ("Transcript.md", "transcript.md"):
@@ -163,14 +174,14 @@ def cut_range(folder: Path, start: float, end: float, audio: bool = True) -> dic
         if path.exists():
             text, count = cut_markdown(path.read_text(), start, end)
             if count:
-                path.write_text(text)
+                write_text(path, text)
                 removed = max(removed, count)
                 files.append(name)
     notes = folder / NOTES_FILE
     if notes.exists():
         text, count = cut_notes(notes.read_text(), start, end)
         if count:
-            notes.write_text(text)
+            write_text(notes, text)
             files.append(NOTES_FILE)
     for name in ("transcript.json", "Transcript.json"):
         path = folder / name
@@ -178,13 +189,15 @@ def cut_range(folder: Path, start: float, end: float, audio: bool = True) -> dic
             removed = max(removed, count)
             files.append(name)
     silenced = False
-    recording = folder / "recording.wav"
-    if audio and recording.exists():
-        silenced = silence_wav(recording, start, end)
-        if silenced:
+    left = []
+    for recording in recordings if audio else []:
+        if silence_wav(recording, start, end):
+            silenced = True
             files.append(recording.name)
+        else:
+            left.append(recording.name)
     if removed or silenced:
         cuts = read_info(folder).get("cuts") or []
         cuts.append([round(start, 1), round(end, 1)])
         update_info(folder, cuts=cuts)
-    return {"removed": removed, "audio_silenced": silenced, "files": files}
+    return {"removed": removed, "audio_silenced": silenced, "files": files, "audio_left": left}

@@ -7,6 +7,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import urllib.request
 from pathlib import Path
 
@@ -17,7 +18,7 @@ from ownscribe.audio.base import AudioRecorder
 # Timeouts for graceful shutdown of the Swift helper.
 # SIGINT triggers track merging (system + mic) which can take a while for long recordings.
 # wait() returns immediately on exit, so generous values cost nothing in the normal case.
-_STOP_TIMEOUT = 30  # seconds to wait after SIGINT (allows track merging)
+_STOP_TIMEOUT = 300  # seconds to wait after SIGINT (allows track merging)
 _KILL_TIMEOUT = 10  # seconds to wait after SIGTERM before SIGKILL
 
 # Look for binary relative to package, then in PATH
@@ -106,6 +107,8 @@ class CoreAudioRecorder(AudioRecorder):
         self._silence_warning: bool = False
         self._silence_timed_out: bool = False
         self._muted: bool = False
+        self._messages: list[str] = []
+        self._reader: threading.Thread | None = None
 
     def is_available(self) -> bool:
         return self._binary is not None
@@ -132,10 +135,24 @@ class CoreAudioRecorder(AudioRecorder):
 
         self._process = subprocess.Popen(
             cmd,
-            stdout=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
             process_group=0,
         )
+        # Read as it comes: a helper whose messages fill the pipe waits for room, and stops recording.
+        self._messages = []
+        self._reader = threading.Thread(target=self._read_messages, args=(self._process.stderr,), daemon=True)
+        self._reader.start()
+
+    def _read_messages(self, stream) -> None:
+        try:
+            for raw in stream:
+                if len(self._messages) < 500:
+                    self._messages.append(raw.decode(errors="replace").rstrip("\n"))
+                elif raw.startswith(b"[SILENCE_"):  # always wanted, however much came before
+                    self._messages[-1] = raw.decode(errors="replace").rstrip("\n")
+        except (OSError, ValueError, TypeError):
+            pass
 
     @property
     def silence_warning(self) -> bool:
@@ -172,8 +189,9 @@ class CoreAudioRecorder(AudioRecorder):
                 except subprocess.TimeoutExpired:
                     self._process.kill()
                     self._process.wait()
-        if self._process and self._process.stderr:
-            stderr_output = self._process.stderr.read().decode(errors="replace")
+        if self._reader is not None:
+            self._reader.join(timeout=5)
+            stderr_output = "\n".join(self._messages)
             if stderr_output:
                 if "[SILENCE_WARNING]" in stderr_output:
                     self._silence_warning = True

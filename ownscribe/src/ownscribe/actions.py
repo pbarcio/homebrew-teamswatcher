@@ -14,12 +14,15 @@ them this time. What you corrected teaches the next lists (corrections.py).
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import uuid
 from dataclasses import asdict, dataclass
 from datetime import date
 from pathlib import Path
+
+from ownscribe.files import write_json
 
 ACTIONS_FILE = "actions.json"
 
@@ -59,14 +62,22 @@ class ActionItem:
             self.id = uuid.uuid4().hex[:8]
 
 
-def read_actions(folder: Path) -> list[ActionItem]:
+def read_actions(folder: Path, strict: bool = False) -> list[ActionItem]:
+    """The items in *folder*'s list, or none. With *strict* (to change the list and write it back),
+    a list that's there but can't be opened raises OSError, so it isn't taken for an empty one."""
     path = Path(folder) / ACTIONS_FILE
     try:
         data = json.loads(path.read_text())
-    except (OSError, ValueError):
+    except FileNotFoundError:
+        return []
+    except OSError:
+        if strict:
+            raise
+        return []
+    except ValueError:  # damaged: write_json keeps a copy before anything is written over it
         return []
     items = []
-    for raw in data.get("items", []) if isinstance(data, dict) else []:
+    for n, raw in enumerate(data.get("items") or [] if isinstance(data, dict) else []):
         if not isinstance(raw, dict) or not str(raw.get("text", "")).strip():
             continue
         items.append(
@@ -77,7 +88,8 @@ def read_actions(folder: Path) -> list[ActionItem]:
                 due_date=raw.get("due_date") or None,
                 at=float(raw["at"]) if isinstance(raw.get("at"), (int, float)) else None,
                 done=bool(raw.get("done", False)),
-                id=str(raw.get("id") or ""),
+                # The same one every time it's read, so a tick finds it again.
+                id=str(raw.get("id") or "") or hashlib.sha256(f"{n}|{raw['text']}".encode()).hexdigest()[:8],
                 project=raw.get("project") if isinstance(raw.get("project"), str) else None,
                 dismissed=bool(raw.get("dismissed", False)),
                 created=raw.get("created") or None,
@@ -99,7 +111,7 @@ def write_actions(folder: Path, items: list[ActionItem]) -> Path:
     """Writes actions.json, keeping what was set by hand from an existing item that says the same
     thing, and existing items you changed that aren't in the new list."""
     path = Path(folder) / ACTIONS_FILE
-    left = read_actions(folder)
+    left = read_actions(folder, strict=True)
     pairs: list[tuple[ActionItem, ActionItem]] = []
     waiting = []
     for item in items:  # the same words first, so a near match can't take another's place
@@ -123,7 +135,7 @@ def write_actions(folder: Path, items: list[ActionItem]) -> Path:
         if old.due_was is not None or old.added:
             item.due_date = old.due_date
     items = [*items, *(o for o in left if o.by_hand)]
-    path.write_text(json.dumps({"version": 1, "items": [asdict(i) for i in items]}, indent=2, ensure_ascii=False))
+    write_json(path, {"version": 1, "items": [asdict(i) for i in items]})
     return path
 
 
@@ -180,12 +192,23 @@ def timed_transcript(result) -> str:
     return "\n".join(lines)
 
 
+def transcript_parts(result, budget: int, count_tokens) -> list[str]:
+    """The timed transcript, whole if it fits in *budget* tokens; a longer call (about two hours up)
+    in parts, so what was agreed at the end isn't left out."""
+    from ownscribe.summarization.chunking import chunk_text
+
+    text = timed_transcript(result)
+    if not text.strip():
+        return []
+    return [text] if count_tokens(text) <= budget else chunk_text(text, budget, count_tokens)
+
+
 def extract_actions(summarizer, result, me: str, meeting_date: date | None = None,
                     learned=None) -> list[ActionItem]:
     """Action items in *result*, via the summary model. Empty when there are none. *learned* is
     what you corrected before (corrections.load)."""
-    from ownscribe.summarization.chunking import truncate_to_tokens
     from ownscribe.summarization.prompts import ACTIONS_PROMPT, ACTIONS_SYSTEM
+    from ownscribe.summarization.replies import json_items
 
     system = ACTIONS_SYSTEM.format(me=me)
     if learned is not None:
@@ -193,9 +216,7 @@ def extract_actions(summarizer, result, me: str, meeting_date: date | None = Non
     when = meeting_date.strftime("%A %Y-%m-%d") if meeting_date else "unknown"
     template = ACTIONS_PROMPT.replace("{date}", when)
     budget = summarizer._input_budget(system, template)
-    text = truncate_to_tokens(timed_transcript(result), budget, summarizer.count_tokens)
-    if not text.strip():
-        return []
+    parts = transcript_parts(result, budget, summarizer.count_tokens)
     schema = {
         "type": "object",
         "properties": {
@@ -216,26 +237,19 @@ def extract_actions(summarizer, result, me: str, meeting_date: date | None = Non
         },
         "required": ["items"],
     }
-    reply = summarizer.chat(system, template.format(transcript=text), json_mode=True, json_schema=schema)
-    if not reply.strip():
-        # A real "no action items" answer is {"items": []}; nothing at all means the model failed.
-        raise RuntimeError("The local model returned no answer.")
-    start, end = reply.find("{"), reply.rfind("}")
-    if start < 0 or end <= start:
-        return []
-    try:
-        data = json.loads(reply[start : end + 1])
-    except ValueError:
-        return []
+    rows: list[tuple[int, dict]] = []
+    for n, part in enumerate(parts):
+        reply = summarizer.chat(system, template.format(transcript=part), json_mode=True, json_schema=schema)
+        rows += [(n, raw) for raw in json_items(reply, "items")]
     items: list[ActionItem] = []
-    seen: set[str] = set()
-    for raw in data.get("items", []) if isinstance(data, dict) else []:
-        if not isinstance(raw, dict):
-            continue
+    part_of: list[int] = []
+    for n, raw in rows:
         task = str(raw.get("task") or "").strip()
-        if not task or _key(task) in seen:
+        # The same words, or nearly the same in another part of a long call: listed once.
+        if not task or any(_key(task) == _key(i.text) or (p != n and same_item(task, i.text) >= 0.8)
+                           for i, p in zip(items, part_of, strict=True)):
             continue
-        seen.add(_key(task))
+        part_of.append(n)
         due_date = raw.get("due_date")
         if not (isinstance(due_date, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", due_date)):
             due_date = None
@@ -281,12 +295,11 @@ def all_actions(output_dir: Path, open_only: bool = False) -> list[dict]:
 
 
 def set_done(folder: Path, item_id: str, done: bool = True) -> bool:
-    items = read_actions(folder)
+    items = read_actions(folder, strict=True)
     for item in items:
         if item.id == item_id:
             item.done = done
             path = Path(folder) / ACTIONS_FILE
-            path.write_text(json.dumps({"version": 1, "items": [asdict(i) for i in items]},
-                                       indent=2, ensure_ascii=False))
+            write_json(path, {"version": 1, "items": [asdict(i) for i in items]})
             return True
     return False

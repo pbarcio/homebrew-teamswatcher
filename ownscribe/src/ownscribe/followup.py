@@ -16,6 +16,8 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from ownscribe.files import write_text
+
 FOLLOWUP_FILE = "Follow-up.md"
 STYLES = ("", "shorter", "formal", "friendly", "detailed")
 
@@ -57,7 +59,7 @@ def read_followup(folder: Path) -> FollowUp | None:
 
 def write_followup(folder: Path, followup: FollowUp) -> Path:
     path = Path(folder) / FOLLOWUP_FILE
-    path.write_text(followup.to_markdown())
+    write_text(path, followup.to_markdown())
     return path
 
 

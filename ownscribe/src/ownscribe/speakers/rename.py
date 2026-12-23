@@ -13,6 +13,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ownscribe.files import write_json, write_text
 from ownscribe.output.naming import find_notes, find_summary, find_transcript
 from ownscribe.speakers.assign import RECORD_FILE, read_record
 from ownscribe.speakers.library import MIN_SECONDS_TO_REMEMBER, VoiceLibrary
@@ -92,7 +93,7 @@ def _rewrite(path: Path, transform, result: RenameResult) -> None:
         before = path.read_text()
         after = transform(before)
         if after != before:
-            path.write_text(after)
+            write_text(path, after)
             result.changed_files.append(path)
     except (OSError, ValueError) as exc:
         result.problems.append(f"Could not update {path.name}: {exc}")
@@ -171,13 +172,17 @@ def rename_speakers(
             for speaker in merged:
                 speaker.pop("extra_embeddings", None)
             if result.remembered:
-                library.save()
+                try:
+                    library.save()
+                except OSError as exc:  # the names in the meeting are what was asked for
+                    logging.getLogger(__name__).warning("Voices not remembered: %s", exc)
+                    result.remembered = []
         else:
             for speaker in merged:
                 speaker.pop("extra_embeddings", None)
 
         path = folder / RECORD_FILE
-        path.write_text(json.dumps(record, indent=2, ensure_ascii=False) + "\n")
+        write_json(path, record)
         result.changed_files.append(path)
 
     # Action items owned by a renamed speaker, and mentions of them in the task text.
@@ -199,7 +204,7 @@ def rename_speakers(
                             item["text"] = text
                             changed = True
             if changed:
-                actions_path.write_text(json.dumps(data, indent=2, ensure_ascii=False))
+                write_json(actions_path, data)
                 result.changed_files.append(actions_path)
         except (OSError, ValueError):
             result.problems.append(f"Couldn't update {actions_path.name}")

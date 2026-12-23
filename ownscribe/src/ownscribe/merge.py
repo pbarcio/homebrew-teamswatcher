@@ -16,6 +16,7 @@ import re
 import shutil
 from pathlib import Path
 
+from ownscribe.files import write_json, write_text
 from ownscribe.output.naming import find_transcript, parse_folder_name, unique_path
 
 _TIME = re.compile(r"\[(?:(\d{1,2}):)?(\d{1,2}):(\d{2})\]")
@@ -62,24 +63,44 @@ def _audio(folder: Path) -> Path | None:
     return next((folder / n for n in _AUDIO if (folder / n).is_file()), None)
 
 
-def _join_audio(first: Path, second: Path) -> float | None:
-    """Appends *second*'s audio to *first*'s (same format only). Returns the first's length."""
+def _join_audio(first: Path, second: Path, at: float | None = None) -> float | None:
+    """Appends *second*'s audio to *first*'s (same format only), from *at* seconds if given. Returns
+    where the second starts, in seconds."""
     try:
         import numpy as np
         import soundfile as sf
-
-        a, rate_a = sf.read(first, dtype="float32", always_2d=True)
-        b, rate_b = sf.read(second, dtype="float32", always_2d=True)
-        if rate_a != rate_b or a.shape[1] != b.shape[1]:
-            return None
-        sf.write(first, np.concatenate([a, b]), rate_a)
-        return len(a) / rate_a
+    except ImportError:
+        return None
+    # Written next to it first: the only copy of the first call isn't touched until that worked.
+    temp = first.with_name(f".{first.name}.part")
+    try:
+        with sf.SoundFile(str(first)) as a, sf.SoundFile(str(second)) as b:
+            if a.samplerate != b.samplerate or a.channels != b.channels:
+                return None
+            length = a.frames
+            wanted = length if at is None else round(at * a.samplerate)
+            with sf.SoundFile(str(temp), "w", samplerate=a.samplerate, channels=a.channels,
+                              subtype=a.subtype, format=a.format) as out:
+                left = min(length, wanted)
+                while left > 0 and len(block := a.read(min(left, a.samplerate * 10), dtype="float32", always_2d=True)):
+                    out.write(block)
+                    left -= len(block)
+                for start in range(length, wanted, a.samplerate * 10):
+                    out.write(np.zeros((min(wanted - start, a.samplerate * 10), a.channels), "float32"))
+                for block in b.blocks(b.samplerate * 10, dtype="float32", always_2d=True):
+                    out.write(block)
+            rate = a.samplerate
+        temp.replace(first)
+        return wanted / rate
     except Exception:
         return None
+    finally:
+        temp.unlink(missing_ok=True)
 
 
-def merge_recordings(first: Path, second: Path) -> Path:
-    """Merges *second* into *first* (the earlier one). Returns *first*."""
+def merge_recordings(first: Path, second: Path, output_dir: Path | None = None) -> Path:
+    """Merges *second* into *first* (the earlier one). Returns *first*. With *output_dir*, items that
+    wait for one of the second's items follow it."""
     first, second = first.resolve(), second.resolve()
     a, b = parse_folder_name(first.name), parse_folder_name(second.name)
     if a is None or b is None:
@@ -99,6 +120,9 @@ def merge_recordings(first: Path, second: Path) -> Path:
         joined = _join_audio(audio_a, audio_b)
         if joined is not None:
             offset = joined
+            for track in ("recording.me.wav", "recording.them.wav"):  # each side's own, when kept
+                if (first / track).is_file() and (second / track).is_file():
+                    _join_audio(first / track, second / track, at=joined)
     elif audio_b and not audio_a:
         shutil.move(str(audio_b), str(first / audio_b.name))  # better than losing it
 
@@ -125,7 +149,7 @@ def merge_recordings(first: Path, second: Path) -> Path:
         header.append(line)
     head = "\n".join(header) or "# Transcript"
     head = re.sub(r"\*\*Duration:\*\*\s*\S+", f"**Duration:** {_clock(total)[1:-1]}", head)
-    ta.write_text(head.rstrip() + "\n\n" + _body(text_a) + "\n\n" + body_b + "\n")
+    write_text(ta, head.rstrip() + "\n\n" + _body(text_a) + "\n\n" + body_b + "\n")
 
     if record_a is not None or record_b is not None:
         merged = record_a or {k: v for k, v in (record_b or {}).items() if k != "speakers"} | {"speakers": []}
@@ -136,7 +160,7 @@ def merge_recordings(first: Path, second: Path) -> Path:
                 same["seconds"] = round(same.get("seconds", 0) + s.get("seconds", 0), 1)
             else:
                 merged["speakers"].append(s)
-        (first / "speakers.json").write_text(json.dumps(merged, indent=2, ensure_ascii=False) + "\n")
+        write_json(first / "speakers.json", merged)
 
     actions_a = _read(first / "actions.json") or {}
     actions_b = _read(second / "actions.json") or {}
@@ -149,9 +173,12 @@ def merge_recordings(first: Path, second: Path) -> Path:
             if item.get("owner") in renames:
                 item["owner"] = renames[item["owner"]]
             items.append(item)
-        (first / "actions.json").write_text(json.dumps({**actions_a, "items": items}, indent=2,
-                                                       ensure_ascii=False) + "\n")
+        write_json(first / "actions.json", {**actions_a, "items": items})
 
+        if output_dir is not None:
+            from ownscribe.rename import follow_items
+
+            follow_items(output_dir, second.name, first.name, "b")
     for name in _STALE:
         (first / name).unlink(missing_ok=True)
     trash = Path.home() / ".Trash"

@@ -10,6 +10,7 @@ import re
 from pathlib import Path
 
 from ownscribe.config import Config
+from ownscribe.files import write_json, write_text
 from ownscribe.output.naming import NOTES_FILE, folder_name, parse_folder_name, safe_title, unique_path
 
 _TITLE_LINE = re.compile(r'^title: .*$', re.MULTILINE)
@@ -41,16 +42,18 @@ def rename_recordings(pairs: list[tuple[Path, str]], config: Config) -> list[dic
     return rows
 
 
-def follow_renames(output_dir: Path, names: dict[str, str]) -> None:
-    """Points what refers to a recording by its folder's name (*names*: old to new) at the new one."""
+def follow_items(output_dir: Path, old: str, new: str, prefix: str) -> None:
+    """Points items that wait for one in the folder named *old* at *new*, where its id has *prefix*."""
+    _follow_links(Path(output_dir), lambda name, item_id: f"{new}|{prefix}{item_id}" if name == old else None)
+
+
+def _follow_links(output_dir: Path, follow) -> None:
+    """Changes every "waiting on" link ("<folder name>|<item id>") to what *follow* gives for it."""
     from ownscribe.actions import ACTIONS_FILE
-    from ownscribe.commitments import SUGGESTIONS_FILE, typed_folder
+    from ownscribe.commitments import typed_folder
     from ownscribe.emails import all_emails
     from ownscribe.output.naming import recording_folders
 
-    if not names:
-        return
-    output_dir = Path(output_dir)
     folders = [folder for folder, _ in recording_folders(output_dir)]
     folders += [folder for folder, _ in all_emails(output_dir)]
     for path in (folder / ACTIONS_FILE for folder in [*folders, typed_folder(output_dir)]):
@@ -62,13 +65,23 @@ def follow_renames(output_dir: Path, names: dict[str, str]) -> None:
             changed = False
             for item in data.get("items", []):
                 name, bar, item_id = (item.get("blocked_by") or "").partition("|")
-                if bar and name in names:
-                    item["blocked_by"] = f"{names[name]}|{item_id}"
+                if bar and (link := follow(name, item_id)):
+                    item["blocked_by"] = link
                     changed = True
             if changed:
-                path.write_text(json.dumps(data, indent=2, ensure_ascii=False))
+                write_json(path, data)
         except (OSError, ValueError, AttributeError):
             continue
+
+
+def follow_renames(output_dir: Path, names: dict[str, str]) -> None:
+    """Points what refers to a recording by its folder's name (*names*: old to new) at the new one."""
+    from ownscribe.commitments import SUGGESTIONS_FILE, typed_folder
+
+    if not names:
+        return
+    output_dir = Path(output_dir)
+    _follow_links(output_dir, lambda name, item_id: f"{names[name]}|{item_id}" if name in names else None)
 
     def follow(part: str) -> str:
         new = names.get(Path(part).name) if "/" in part else None
@@ -80,7 +93,7 @@ def follow_renames(output_dir: Path, names: dict[str, str]) -> None:
         rejected = sorted({"|".join(follow(p) for p in key.split("|")) for key in data.get("rejected", [])})
         if rejected != data.get("rejected"):
             data["rejected"] = rejected
-            path.write_text(json.dumps(data, indent=2, ensure_ascii=False))
+            write_json(path, data)
     except (OSError, ValueError, AttributeError):
         pass
 
@@ -145,4 +158,4 @@ def _retitle_notes(notes: Path, title: str) -> None:
     line = f"title: {json.dumps(title, ensure_ascii=False)}"
     front, count = _TITLE_LINE.subn(lambda _: line, front, count=1)
     if count:
-        notes.write_text(front + rest)
+        write_text(notes, front + rest)

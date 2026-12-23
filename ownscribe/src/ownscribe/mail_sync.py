@@ -18,8 +18,11 @@ and Mail's own files are never changed.
 
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import hashlib
 import json
+import logging
 import os
 import re
 import tempfile
@@ -29,8 +32,14 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from ownscribe.files import write_json
+
 MAIL_ROOT = Path.home() / "Library" / "Mail"
 STATE_FILE = Path.home() / ".config" / "ownscribe" / "mail_sync.json"
+#: An email that can't be filed is tried again on this many runs.
+FILE_TRIES = 3
+
+logger = logging.getLogger(__name__)
 
 #: Mailboxes never read.
 _SKIP_MAILBOXES = re.compile(
@@ -207,9 +216,7 @@ def read_unsorted(output_dir: Path) -> dict:
 def _write_unsorted(output_dir: Path, data: dict) -> None:
     path = _unsorted_path(output_dir)
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False))
-    tmp.replace(path)
+    write_json(path, data)
 
 
 def _entry(path: Path, email) -> dict:
@@ -298,7 +305,7 @@ def _load_state(path: Path) -> dict:
 
 def _save_state(path: Path, state: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(state, indent=2))
+    write_json(path, state)
 
 
 def _import(output_dir: Path, raw: bytes, project: str | None, summarizer, me: str, learned, filed=None) -> dict:
@@ -313,20 +320,53 @@ def _import(output_dir: Path, raw: bytes, project: str | None, summarizer, me: s
         Path(tmp.name).unlink(missing_ok=True)
 
 
-def sync(output_dir: Path, *, summarizer=None, me: str = "Me", days: int = 14, limit: int = 40,
-         dry_run: bool = False, root: Path | None = None, state_path: Path | None = None,
-         rules: list[tuple[str, list[str]]] | None = None, my_addresses: set[str] | None = None) -> dict:
-    """Files new emails from Apple Mail under their projects. Returns what happened:
-    {"filed": [...], "skipped": {reason: n}, "unsorted": n, "left": n} or {"error": ...}."""
+@contextlib.contextmanager
+def _only_one(state_path: Path):
+    """Yields False when another sync is running (TeamsWatcher was restarted during one)."""
+    state_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(state_path.with_suffix(".lock"), "a") as handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+            return
+        except OSError:  # no locks on this disk
+            pass
+        yield True
+
+
+def sync(output_dir: Path, *, state_path: Path | None = None, **options) -> dict:
+    """Files new emails from Apple Mail under their projects (see _sync), one run at a time."""
+    state_path = state_path or STATE_FILE
+    with _only_one(state_path) as mine:
+        if not mine:
+            return {"filed": [], "skipped": {}, "unsorted": 0, "left": 0,
+                    "waiting": len(read_unsorted(output_dir)["emails"]), "busy": True}
+        return _sync(output_dir, state_path=state_path, **options)
+
+
+def _last(state: dict, days: int, now: float) -> float:
+    """Up to when Mail was looked at before; the first time, *days* ago."""
+    try:
+        last = float(state.get("last") or 0)
+    except (TypeError, ValueError):
+        last = 0.0
+    return min(last, now) if last > 0 else now - days * 86400
+
+
+def _sync(output_dir: Path, *, state_path: Path, summarizer=None, me: str = "Me", days: int = 14, limit: int = 40,
+          dry_run: bool = False, root: Path | None = None,
+          rules: list[tuple[str, list[str]]] | None = None, my_addresses: set[str] | None = None) -> dict:
+    """Returns what happened: {"filed": [...], "skipped": {reason: n}, "unsorted": n, "left": n}
+    or {"error": ...}. An email that can't be filed (a full disk, say) is tried again next time."""
     from ownscribe.corrections import load as load_corrections
-    from ownscribe.emails import ADDED, UPDATED, all_emails, parse_email, read_info
+    from ownscribe.emails import ADDED, UPDATED, all_emails, list_missed, parse_email, read_info
     from ownscribe.projects import load_rules
 
     root = root or MAIL_ROOT
-    state_path = state_path or STATE_FILE
     state = _load_state(state_path)
     began = time.time()
-    since = float(state.get("last") or (time.time() - days * 86400))
+    since = _last(state, days, began)
     try:
         pending = new_messages(root, since)
     except PermissionError:
@@ -346,14 +386,20 @@ def sync(output_dir: Path, *, summarizer=None, me: str = "Me", days: int = 14, l
             if sender:
                 mine.add(sender)
     my_addresses = mine
+    if summarizer is not None and not dry_run:
+        list_missed(output_dir, summarizer, me)
     known = all_emails(output_dir)
     sorter = Sorter(known, rules, my_addresses)
     learned = load_corrections(output_dir) if summarizer is not None and pending else None
+    # Couldn't be filed the last few times.
+    tries = {p: n for p, n in dict(state.get("retry") or {}).items() if n < FILE_TRIES}
     # Emails left unsorted before may have a home now: a new project, or ones like it filed since.
     again = [Path(e["path"]) for e in listed["emails"] if e.get("path") and sorter.decide(
         _Known(e.get("subject") or "", e.get("addresses") or [], set(e.get("thread_ids") or [])))]
     new_paths = {path for _, path in pending}
+    again += [Path(p) for p in tries if Path(p) not in again]
     pending = [(since, path) for path in again if path.exists() and path not in new_paths] + pending
+    retry: dict[str, int] = {}
     unplaced: list[dict] = []
     placed: set[str] = set()
     filed: list[dict] = []
@@ -362,8 +408,8 @@ def sync(output_dir: Path, *, summarizer=None, me: str = "Me", days: int = 14, l
     last = since
     done = 0
     for mtime, path in pending:
-        if done >= limit:
-            break
+        if done >= limit and mtime > last:  # ones changed at the same moment go together: the next run
+            break                           # starts after that moment
         last = max(last, mtime)
         try:
             raw = read_emlx(path)
@@ -387,7 +433,13 @@ def sync(output_dir: Path, *, summarizer=None, me: str = "Me", days: int = 14, l
             filed.append({"subject": email.subject, "project": decision.project, "reason": decision.reason,
                           "status": "would file"})
             continue
-        result = _import(output_dir, raw, decision.project, summarizer, me, learned, known)
+        try:
+            result = _import(output_dir, raw, decision.project, summarizer, me, learned, known)
+        except Exception as exc:  # one that fails doesn't stop the rest
+            logger.warning("Couldn't file %r: %s", email.subject, exc)
+            retry[str(path)] = tries.get(str(path), 0) + 1
+            skipped["failed"] += 1
+            continue
         placed.add(_entry(path, email)["id"])
         if result["status"] in (ADDED, UPDATED):
             done += 1
@@ -407,6 +459,7 @@ def sync(output_dir: Path, *, summarizer=None, me: str = "Me", days: int = 14, l
         # From when this run looked, not when it ended: finding commitments can take minutes, and
         # what arrived meanwhile is for the next run.
         state["last"] = last if left else max(last, began - 60)
+        state["retry"] = retry
         _save_state(state_path, state)
     return {"filed": filed, "skipped": dict(skipped), "unsorted": unsorted, "left": left,
             "waiting": waiting}

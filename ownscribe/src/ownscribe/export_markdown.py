@@ -17,6 +17,8 @@ import re
 from datetime import date, datetime
 from pathlib import Path
 
+from ownscribe.files import write_text
+
 NO_PROJECT = "No project"
 
 
@@ -177,13 +179,13 @@ def export_markdown(output_dir: Path, dest: Path, me: str = "Me", them: str = "T
         text = project_markdown(name, meetings=meetings, commitments=commitments, plan=plan,
                                 status=status_of(name) if name else "", dest=dest, today=today)
         path = dest / f"{safe_name(name)}.md"
-        path.write_text(text)
+        write_text(path, text)
         written.append(path)
         owe = sum(1 for r in commitments if not r.get("done") and r.get("direction") == "mine")
         wait = sum(1 for r in commitments if not r.get("done") and r.get("direction") == "theirs")
         index.append(f"- [{name or NO_PROJECT}]({path.name.replace(' ', '%20')}): {owe} you owe, "
                      f"{wait} waiting, {len(meetings)} meetings")
     if only is None:
-        (dest / "Index.md").write_text("\n".join(index) + "\n")
+        write_text(dest / "Index.md", "\n".join(index) + "\n")
         written.append(dest / "Index.md")
     return written

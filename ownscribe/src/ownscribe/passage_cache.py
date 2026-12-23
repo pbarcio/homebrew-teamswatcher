@@ -46,7 +46,12 @@ def _connect(path: Path) -> sqlite3.Connection:
     if fresh:
         with contextlib.suppress(OSError):
             os.chmod(path, 0o600)  # it holds what was said
-    if db.execute("PRAGMA user_version").fetchone()[0] != VERSION:
+    try:
+        current = db.execute("PRAGMA user_version").fetchone()[0]
+    except sqlite3.Error:
+        db.close()
+        raise
+    if current != VERSION:
         with db:
             for table in ("docs", "passages", "terms"):
                 db.execute(f"DROP TABLE IF EXISTS {table}")
@@ -69,13 +74,30 @@ def _drop(db: sqlite3.Connection, doc_id: int) -> None:
 def candidates(docs: list, words: Iterable[str], build: Callable, tokenize: Callable) -> tuple[list, int, int] | None:
     """(passages of *docs* sharing a word with *words*, tokens filled in; passages in all of *docs*;
     their words in total). None when the cache can't be used."""
+    words = list(words)
+    for attempt in (1, 2):
+        try:
+            return _candidates(docs, words, build, tokenize)
+        except (sqlite3.OperationalError, OSError):  # busy, or a full or read-only disk
+            return None
+        except sqlite3.DatabaseError:
+            if attempt == 2:
+                return None
+            # Damaged: it's only a copy, so start it again. Left as it is, every search would be slow.
+            path = cache_path()
+            for leftover in (path, path.with_name(path.name + "-journal")):
+                with contextlib.suppress(OSError):
+                    leftover.unlink()
+        except sqlite3.Error:
+            return None
+    return None
+
+
+def _candidates(docs: list, words: list[str], build: Callable, tokenize: Callable) -> tuple[list, int, int]:
     from ownscribe.meeting_qa import Passage
 
     wanted = sorted({w for w in words if w})
-    try:
-        db = _connect(cache_path())
-    except (sqlite3.Error, OSError):
-        return None
+    db = _connect(cache_path())
     try:
         known = {folder: (i, sig, count, total)
                  for i, folder, sig, count, total in db.execute("SELECT id, folder, sig, count, words FROM docs")}
@@ -133,8 +155,6 @@ def candidates(docs: list, words: Iterable[str], build: Callable, tokenize: Call
                 continue
             out.append(Passage(by_id[row[0]], row[3], row[1], kind=row[2], tokens=tokens.split(" ")))
         return out, passages_total, words_total
-    except sqlite3.Error:
-        return None
     finally:
         db.close()
 

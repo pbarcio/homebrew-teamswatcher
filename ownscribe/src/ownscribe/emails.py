@@ -20,10 +20,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 import shutil
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from email import policy
 from email.message import EmailMessage
 from email.parser import BytesParser
@@ -32,6 +33,8 @@ from html import unescape
 from pathlib import Path
 
 from ownscribe.actions import ActionItem, read_actions, write_actions
+from ownscribe.files import write_json
+from ownscribe.summarization.replies import json_items
 
 EMAILS_DIR = ".emails"
 INFO_FILE = "email.json"
@@ -40,6 +43,11 @@ MESSAGE_FILE = "message.eml"
 ADDED, DUPLICATE, COPY = "added", "duplicate", "copy"
 UPDATED, OLDER = "updated", "older"
 EARLIER_DIR = "earlier"
+
+#: In email.json: how many times listing its commitments failed.
+MISSED, MISSED_TRIES = "commitments_missed", 4
+
+logger = logging.getLogger(__name__)
 
 
 def emails_folder(output_dir: Path) -> Path:
@@ -171,8 +179,26 @@ def all_emails(output_dir: Path) -> list[tuple[Path, dict]]:
         return []
     found = [(f, read_info(f)) for f in base.iterdir() if f.is_dir()]
     found = [(f, info) for f, info in found if info]
-    found.sort(key=lambda pair: pair[1].get("sent") or "", reverse=True)
+    found.sort(key=lambda pair: when.timestamp() if (when := sent_at(pair[1])) else 0.0, reverse=True)
     return found
+
+
+def _aware(when: datetime) -> datetime:
+    """Emails that don't say their time zone ("-0000") are in UTC."""
+    return when if when.tzinfo else when.replace(tzinfo=UTC)
+
+
+def sent_at(info: dict) -> datetime | None:
+    """When an email was sent (else the day it was added). Senders write the time in their own
+    time zone, so these have to be compared as times, not as text."""
+    try:
+        if info.get("sent"):
+            return _aware(datetime.fromisoformat(info["sent"]))
+        if info.get("imported"):
+            return datetime.fromisoformat(info["imported"]).astimezone()
+    except (TypeError, ValueError):
+        pass
+    return None
 
 
 def _folder_name(email: ParsedEmail, digest: str) -> str:
@@ -193,17 +219,18 @@ def _same_thread(email: ParsedEmail, info: dict) -> bool:
 
 
 def _newer(email: ParsedEmail, info: dict) -> bool:
-    if not email.sent or not info.get("sent"):
+    before = sent_at(info) if info.get("sent") else None
+    if not email.sent or before is None:
         return True  # can't tell: the one being added now wins
-    try:
-        return email.sent.isoformat(timespec="minutes") >= info["sent"]
-    except (TypeError, ValueError):
-        return True
+    return _aware(email.sent).replace(second=0, microsecond=0) >= before
 
 
 def _update_thread(folder: Path, info: dict, email: ParsedEmail, source: Path, project: str | None,
                    summarizer, me: str, learned=None) -> dict:
     """Puts the newer email of a thread in its folder, keeping the earlier one and its commitments."""
+    # The new one is copied in before the old one moves, so a full disk leaves the thread as it was.
+    arriving = folder / f".{MESSAGE_FILE}.new"
+    shutil.copyfile(source, arriving)
     earlier = folder / EARLIER_DIR
     earlier.mkdir(exist_ok=True)
     stamp = (info.get("sent") or info.get("imported") or "earlier").replace(":", ".")
@@ -215,7 +242,7 @@ def _update_thread(folder: Path, info: dict, email: ParsedEmail, source: Path, p
             target = earlier / f"{stamp} ({n}).eml"
             n += 1
         old.replace(target)
-    shutil.copyfile(source, folder / MESSAGE_FILE)
+    arriving.replace(old)
     ids = sorted(set(info.get("thread_ids") or []) | email.thread_ids)
     info.update({
         "message_id": email.message_id,
@@ -236,17 +263,51 @@ def _update_thread(folder: Path, info: dict, email: ParsedEmail, source: Path, p
     })
     if project and not info.get("project"):
         info["project"] = project.strip()
-    (folder / INFO_FILE).write_text(json.dumps(info, indent=2, ensure_ascii=False))
+    write_json(folder / INFO_FILE, info)
     added = 0
     if summarizer is not None and email.body.strip():
-        existing = read_actions(folder)
-        known = {re.sub(r"\W+", " ", i.text.lower()).strip() for i in existing}
-        fresh = [i for i in extract_from_email(summarizer, email, me, learned)
-                 if re.sub(r"\W+", " ", i.text.lower()).strip() not in known]
-        added = len(fresh)
-        write_actions(folder, existing + fresh)
+        added = _list_commitments(folder, email, summarizer, me, learned)
     return {"status": UPDATED, "folder": str(folder), "existing": str(folder), "subject": email.subject,
             "items": added}
+
+
+def _list_commitments(folder: Path, email: ParsedEmail, summarizer, me: str, learned=None) -> int:
+    """Adds the commitments in *email* to its folder's list. The email is filed already, so when the
+    model fails this only leaves a note in email.json, for list_missed. Returns how many were added."""
+    try:
+        found = extract_from_email(summarizer, email, me, learned)
+        existing = read_actions(folder, strict=True)
+        known = {re.sub(r"\W+", " ", i.text.lower()).strip() for i in existing}
+        fresh = [i for i in found if re.sub(r"\W+", " ", i.text.lower()).strip() not in known]
+        write_actions(folder, existing + fresh)
+    except Exception as exc:
+        logger.warning("Couldn't list the commitments in %r: %s", email.subject, exc)
+        info = read_info(folder)
+        info[MISSED] = int(info.get(MISSED) or 0) + 1
+        write_json(folder / INFO_FILE, info)
+        return 0
+    info = read_info(folder)
+    if info.pop(MISSED, None):
+        write_json(folder / INFO_FILE, info)
+    return len(fresh)
+
+
+def list_missed(output_dir: Path, summarizer, me: str = "Me", limit: int = 20) -> int:
+    """Tries again for emails whose commitments couldn't be listed when they were filed, up to
+    MISSED_TRIES times each. Returns how many commitments that found."""
+    missed = [folder for folder, info in all_emails(output_dir) if 0 < int(info.get(MISSED) or 0) < MISSED_TRIES]
+    if not missed:
+        return 0
+    from ownscribe.corrections import load
+
+    learned, added = load(output_dir), 0
+    for folder in missed[:limit]:
+        try:
+            email = parse_email((folder / MESSAGE_FILE).read_bytes())
+        except OSError:
+            continue
+        added += _list_commitments(folder, email, summarizer, me, learned)
+    return added
 
 
 def import_email(output_dir: Path, source: Path, project: str | None = None, meeting: str | None = None,
@@ -295,13 +356,12 @@ def import_email(output_dir: Path, source: Path, project: str | None = None, mee
         "imported": date.today().isoformat(),
         "preview": email.body[:400],
     }
-    (folder / INFO_FILE).write_text(json.dumps(info, indent=2, ensure_ascii=False))
-    items: list[ActionItem] = []
+    write_json(folder / INFO_FILE, info)
+    items = 0
     if summarizer is not None and email.body.strip():
-        items = extract_from_email(summarizer, email, me, learned)
-        write_actions(folder, items)
+        items = _list_commitments(folder, email, summarizer, me, learned)
     return {"status": ADDED, "folder": str(folder), "existing": None, "subject": email.subject,
-            "items": len(items)}
+            "items": items}
 
 
 EMAIL_SYSTEM = (
@@ -339,16 +399,9 @@ def extract_from_email(summarizer, email: ParsedEmail, me: str, learned=None) ->
                                  subject=email.subject, body=email.body[:12000], me=me)
     system = EMAIL_SYSTEM.format(me=me) + (learned.prompt(email.body) if learned is not None else "")
     reply = summarizer.chat(system, prompt, json_mode=True, json_schema=schema)
-    start, end = reply.find("{"), reply.rfind("}")
-    if start < 0 or end <= start:
-        return []
-    try:
-        data = json.loads(reply[start : end + 1])
-    except ValueError:
-        return []
     items: list[ActionItem] = []
-    for raw in data.get("items", []) if isinstance(data, dict) else []:
-        if not isinstance(raw, dict) or not str(raw.get("task") or "").strip():
+    for raw in json_items(reply, "items"):
+        if not str(raw.get("task") or "").strip():
             continue
         due_date = raw.get("due_date")
         if not (isinstance(due_date, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", due_date)):
@@ -362,8 +415,10 @@ def extract_from_email(summarizer, email: ParsedEmail, me: str, learned=None) ->
 
 def set_project(folder: Path, project: str | None) -> None:
     info = read_info(folder)
+    if not info:  # without the rest, the email would no longer be in any list
+        raise OSError(f"Couldn't read {INFO_FILE} in {Path(folder).name}, so it wasn't changed.")
     info["project"] = (project or "").strip() or None
-    (Path(folder) / INFO_FILE).write_text(json.dumps(info, indent=2, ensure_ascii=False))
+    write_json(Path(folder) / INFO_FILE, info)
 
 
 def email_actions(output_dir: Path, open_only: bool = False) -> list[dict]:

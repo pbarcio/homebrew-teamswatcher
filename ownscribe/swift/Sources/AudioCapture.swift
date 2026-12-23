@@ -140,6 +140,27 @@ func computePeakLevel(in channelData: UnsafePointer<UnsafeMutablePointer<Float>>
     return peak
 }
 
+// MARK: - Gaps
+
+func secondsBetween(_ start: UInt64, _ end: UInt64) -> Double {
+    end > start ? AVAudioTime.seconds(forHostTime: end - start) : 0
+}
+
+/// Writes silence, so what's recorded after an input was gone stays at the time it was said.
+func writeSilence(frames: Int64, to file: AVAudioFile) throws {
+    var left = frames
+    while left > 0 {
+        let count = AVAudioFrameCount(min(left, 48_000))
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: count) else { return }
+        buffer.frameLength = count
+        for part in UnsafeMutableAudioBufferListPointer(buffer.mutableAudioBufferList) {
+            if let data = part.mData { memset(data, 0, Int(part.mDataByteSize)) }
+        }
+        try file.write(from: buffer)
+        left -= Int64(count)
+    }
+}
+
 // MARK: - Mic Capture via AVAudioEngine
 
 class MicCapture {
@@ -168,6 +189,13 @@ class MicCapture {
     // .main (the SIGINT/SIGTERM sources), so they serialise and the flag alone is enough.
     private var configObserver: NSObjectProtocol?
     private var isStopping = false
+    /// Goes up at every route change, so an older retry doesn't add a second tap (that would crash).
+    private var restarts = 0
+
+    // Frames written, and whether to fill up with silence first: set while the tap is out,
+    // otherwise only used on the tap thread.
+    private var framesWritten: Int64 = 0
+    private var fillGap = false
 
     // Mute support — guarded by os_unfair_lock (tap callback is on AVAudioEngine thread)
     private var _isMuted = false
@@ -259,7 +287,7 @@ class MicCapture {
     private func installMicTap() -> Bool {
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
-        guard format.sampleRate > 0 else { return false }
+        guard format.sampleRate > 0, format.channelCount > 0 else { return false }
 
         input.installTap(onBus: 0, bufferSize: 4096, format: format) { [weak self] buffer, time in
             guard let self else { return }
@@ -285,10 +313,28 @@ class MicCapture {
                     os_unfair_lock_unlock(&self._lastLoudTimeLock)
                 }
             }
+            if self.fillGap {
+                self.fillGap = false
+                self.writeGap(until: time.isHostTimeValid ? time.hostTime : mach_absolute_time())
+            }
             self.writeBuffer(buffer)
             LiveFeed.shared?.send(.mic, buffer)
         }
         return true
+    }
+
+    /// The input was gone for a moment (earbuds plugged in): silence up to now, so the
+    /// microphone's track stays in step with the call's.
+    private func writeGap(until now: UInt64) {
+        guard let audioFile, let fileFormat, startHostTime != 0 else { return }
+        let missing = Int64(secondsBetween(startHostTime, now) * fileFormat.sampleRate) - framesWritten
+        guard missing > Int64(fileFormat.sampleRate / 20) else { return }
+        do {
+            try writeSilence(frames: missing, to: audioFile)
+            framesWritten += missing
+        } catch {
+            logWriteErrorOnce("Mic write error: \(error)")
+        }
     }
 
     /// Write a tap buffer to the file, converting to the file's fixed format whenever
@@ -302,6 +348,7 @@ class MicCapture {
         do {
             if buffer.format == fileFormat {
                 try audioFile.write(from: buffer)
+                framesWritten += Int64(buffer.frameLength)
                 loggedWriteError = false
                 return
             }
@@ -333,6 +380,7 @@ class MicCapture {
             }
             if outBuffer.frameLength > 0 {
                 try audioFile.write(from: outBuffer)
+                framesWritten += Int64(outBuffer.frameLength)
                 loggedWriteError = false
             }
         } catch {
@@ -353,18 +401,16 @@ class MicCapture {
     /// .main, so it never overlaps stop(); removeTap quiesces the render thread before
     /// we touch the tap, and the file/converter stay valid across the swap.
     ///
-    /// Known limitation: the mic file is written continuously with no silence padding,
-    /// so if the input drops out for a moment during a device switch (e.g. plugging in
-    /// earbuds), the post-switch mic audio is appended immediately and the mic track
-    /// drifts slightly earlier relative to the system track. Acceptable for
-    /// transcription/diarization, and far better than the previous behaviour (losing
-    /// all post-switch mic audio). The common conferencing-app case reconfigures only
-    /// the *format*, not the device, so the converter absorbs it with no gap at all.
+    /// If the input drops out for a moment during a device switch (e.g. plugging in earbuds),
+    /// the gap is filled with silence when it's back. The common conferencing-app case
+    /// reconfigures only the *format*, not the device, so the converter absorbs it.
     private func handleConfigChange() {
         guard !isStopping else { return }
         fputs("Mic reconfigure: audio route changed; rebinding microphone input.\n", stderr)
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
+        fillGap = true
+        restarts += 1
         do {
             try applyInputDevice()  // re-pin a named device; no-op when following default
         } catch {
@@ -373,27 +419,29 @@ class MicCapture {
         reinstallAndStart()
     }
 
-    /// Reinstall the tap and restart the engine. If the input is not ready yet
-    /// (sampleRate 0 while a route is still settling), retry on .main a bounded number
-    /// of times rather than relying on another notification arriving — a single
-    /// transient zero-rate change must not kill the mic for the rest of the session.
+    /// Reinstall the tap and restart the engine. If the input isn't ready yet (sample rate 0
+    /// while a route is still settling) or the engine won't start, try again on .main for as
+    /// long as the recording runs, rather than relying on another notification arriving: one
+    /// bad moment must not lose your side of the rest of the call.
     private func reinstallAndStart(attempt: Int = 0) {
         guard !isStopping else { return }
-        guard installMicTap() else {
-            let maxAttempts = 20  // ~5s at 0.25s spacing
-            if attempt < maxAttempts {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
-                    self?.reinstallAndStart(attempt: attempt + 1)
-                }
-            } else {
-                fputs("Mic reconfigure: input did not return after \(maxAttempts) retries; mic stopped.\n", stderr)
+        if installMicTap() {
+            do {
+                try engine.start()
+                if attempt > 0 { fputs("Mic reconfigure: recording the microphone again.\n", stderr) }
+                return
+            } catch {
+                engine.inputNode.removeTap(onBus: 0)
+                if attempt == 0 { fputs("Mic reconfigure: failed to restart engine: \(error)\n", stderr) }
             }
-            return
         }
-        do {
-            try engine.start()
-        } catch {
-            fputs("Mic reconfigure: failed to restart engine: \(error)\n", stderr)
+        if attempt == 20 {
+            fputs("Mic reconfigure: input did not return after 5 seconds; still trying.\n", stderr)
+        }
+        let mine = restarts
+        DispatchQueue.main.asyncAfter(deadline: .now() + (attempt < 20 ? 0.25 : 5)) { [weak self] in
+            guard let self, self.restarts == mine else { return }
+            self.reinstallAndStart(attempt: attempt + 1)
         }
     }
 
@@ -483,6 +531,15 @@ class SystemAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate, SCContentS
     // Timestamp for sync alignment
     private(set) var startHostTime: UInt64 = 0
 
+    // The stream ends by itself when, say, the monitor it was started on is unplugged. It's
+    // started again then, into the same file.
+    private let stateLock = NSLock()
+    private var stopping = false
+    private var restarting = false
+    private var pickedFilter: SCContentFilter?
+    private var fillGap = false  // captureQueue
+    private var loggedWriteError = false  // captureQueue
+
     // Silence detection
     private var peakLevel: Float = 0.0
     private var totalFrames: Int64 = 0
@@ -515,23 +572,7 @@ class SystemAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate, SCContentS
 
     func start() async throws {
         if captureModeAll {
-            let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
-            guard let display = content.displays.first else {
-                throw CaptureError.noDisplay
-            }
-            var filter = SCContentFilter(display: display, excludingApplications: [], exceptingWindows: [])
-            if !appBundlePrefixes.isEmpty {
-                let matches = content.applications.filter { app in
-                    appBundlePrefixes.contains { app.bundleIdentifier.hasPrefix($0) }
-                }
-                if matches.isEmpty {
-                    fputs("Warning: no running app matches \(appBundlePrefixes.joined(separator: ", ")); capturing all system audio.\n", stderr)
-                } else {
-                    let ids = matches.map { $0.bundleIdentifier }.joined(separator: ", ")
-                    fputs("Capturing audio from: \(ids)\n", stderr)
-                    filter = SCContentFilter(display: display, including: matches, exceptingWindows: [])
-                }
-            }
+            let filter = try await allAudioFilter()
             try await self.beginCapture(with: filter)
         } else {
             let picker = SCContentSharingPicker.shared
@@ -546,6 +587,28 @@ class SystemAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate, SCContentS
                 self.startContinuation = continuation
             }
         }
+    }
+
+    /// Everything the apps to capture play (or the whole Mac), as things are now.
+    private func allAudioFilter() async throws -> SCContentFilter {
+        let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
+        guard let display = content.displays.first else {
+            throw CaptureError.noDisplay
+        }
+        var filter = SCContentFilter(display: display, excludingApplications: [], exceptingWindows: [])
+        if !appBundlePrefixes.isEmpty {
+            let matches = content.applications.filter { app in
+                appBundlePrefixes.contains { app.bundleIdentifier.hasPrefix($0) }
+            }
+            if matches.isEmpty {
+                fputs("Warning: no running app matches \(appBundlePrefixes.joined(separator: ", ")); capturing all system audio.\n", stderr)
+            } else {
+                let ids = matches.map { $0.bundleIdentifier }.joined(separator: ", ")
+                fputs("Capturing audio from: \(ids)\n", stderr)
+                filter = SCContentFilter(display: display, including: matches, exceptingWindows: [])
+            }
+        }
+        return filter
     }
 
     // MARK: - SCContentSharingPickerObserver
@@ -575,7 +638,7 @@ class SystemAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate, SCContentS
 
     // MARK: - Begin Capture
 
-    private func beginCapture(with filter: SCContentFilter) async throws {
+    private func openStream(with filter: SCContentFilter) async throws {
         // Configure stream (audio only, minimal video)
         let config = SCStreamConfiguration()
         config.capturesAudio = true
@@ -587,6 +650,34 @@ class SystemAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate, SCContentS
         config.minimumFrameInterval = CMTime(value: 1, timescale: 1)
         config.showsCursor = false
 
+        // Create and start stream
+        let stream = SCStream(filter: filter, configuration: config, delegate: self)
+        try stream.addStreamOutput(self, type: .audio, sampleHandlerQueue: captureQueue)
+        try await stream.startCapture()
+        if !adopt(stream) {  // stopped in the meantime
+            try? await stream.stopCapture()
+        }
+    }
+
+    /// Makes *stream* the one being recorded, unless the recording was stopped.
+    private func adopt(_ stream: SCStream) -> Bool {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        guard !stopping else { return false }
+        self.stream = stream
+        restarting = false
+        return true
+    }
+
+    private var isStopping: Bool {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return stopping
+    }
+
+    private func beginCapture(with filter: SCContentFilter) async throws {
+        pickedFilter = filter
+
         // Create AVAudioFile for WAV output (interleaved to avoid CoreAudio warning)
         let fileFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: kSystemAudioSampleRate, channels: 1, interleaved: true)!
         let audioFile = try AVAudioFile(forWriting: URL(fileURLWithPath: outputPath),
@@ -595,17 +686,12 @@ class SystemAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate, SCContentS
                                          interleaved: true)
         self.audioFile = audioFile
 
-        // Create and start stream
-        let stream = SCStream(filter: filter, configuration: config, delegate: self)
-        try stream.addStreamOutput(self, type: .audio, sampleHandlerQueue: captureQueue)
-
         // Initialize last-loud time before starting capture (no lock needed — callbacks haven't started)
         if silenceTimeout > 0 {
             lastLoudTime = DispatchTime.now().uptimeNanoseconds
         }
 
-        try await stream.startCapture()
-        self.stream = stream
+        try await openStream(with: filter)
 
         IOPMAssertionCreateWithName(
             kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString,
@@ -661,6 +747,20 @@ class SystemAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate, SCContentS
             startHostTime = mach_absolute_time()
         }
 
+        if fillGap {
+            fillGap = false
+            // Where the file should be by now; the rest of the call then stays at the right time.
+            let missing = Int64(secondsBetween(startHostTime, mach_absolute_time()) * kSystemAudioSampleRate) - totalFrames
+            if missing > Int64(kSystemAudioSampleRate / 20) {
+                do {
+                    try writeSilence(frames: missing, to: audioFile)
+                    totalFrames += missing
+                } catch {
+                    logWriteErrorOnce(error)
+                }
+            }
+        }
+
         // Get format from sample buffer
         guard let formatDesc = sampleBuffer.formatDescription,
               let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(formatDesc) else { return }
@@ -697,8 +797,9 @@ class SystemAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate, SCContentS
                     try audioFile.write(from: outBuffer)
                 }
             }
+            loggedWriteError = false
         } catch {
-            fputs("Write error: \(error)\n", stderr)
+            logWriteErrorOnce(error)
         }
 
         totalFrames += Int64(frameCount)
@@ -732,15 +833,58 @@ class SystemAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate, SCContentS
         }
     }
 
+    /// Once until a write works again: a full disk fails every buffer, many times a second.
+    private func logWriteErrorOnce(_ error: Error) {
+        guard !loggedWriteError else { return }
+        loggedWriteError = true
+        fputs("Write error: \(error)\n", stderr)
+    }
+
     // MARK: - SCStreamDelegate
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {
         fputs("Stream error: \(error)\n", stderr)
+        // Stopped by you, from the menu bar: leave it stopped.
+        if (error as? SCStreamError)?.code == .userStopped { return }
+        stateLock.lock()
+        let again = !stopping && !restarting && self.stream === stream
+        if again { restarting = true }
+        stateLock.unlock()
+        if again { restartStream() }
+    }
+
+    /// Starts the stream again, trying for as long as the recording runs: the display may take a
+    /// moment to come back, or be off while the Mac's lid is closed.
+    private func restartStream(attempt: Int = 0) {
+        let delay = attempt == 0 ? 0.5 : min(Double(attempt) * 2, 20)
+        DispatchQueue.global().asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self, !self.isStopping else { return }
+            self.captureQueue.sync { self.fillGap = true }
+            Task {
+                do {
+                    let filter: SCContentFilter
+                    if !self.captureModeAll, let picked = self.pickedFilter {
+                        filter = picked
+                    } else {
+                        filter = try await self.allAudioFilter()
+                    }
+                    try await self.openStream(with: filter)
+                    fputs("Recording system audio again.\n", stderr)
+                } catch {
+                    if attempt == 0 { fputs("System audio didn't come back yet: \(error)\n", stderr) }
+                    self.restartStream(attempt: attempt + 1)
+                }
+            }
+        }
     }
 
     // MARK: - Stop
 
     func stop() {
+        stateLock.lock()
+        stopping = true
+        let stream = self.stream
+        stateLock.unlock()
         silenceTimer?.cancel()
         silenceTimer = nil
 
@@ -757,7 +901,7 @@ class SystemAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate, SCContentS
         _ = sem.wait(timeout: .now() + 2)
 
         // AVAudioFile finalizes on close
-        audioFile = nil
+        captureQueue.sync { audioFile = nil }
 
         let seconds = Double(totalFrames) / kSystemAudioSampleRate
         fputs("Saved \(outputPath) (\(String(format: "%.1f", seconds)) seconds, peak=\(String(format: "%.6f", peakLevel)))\n", stderr)
@@ -1255,6 +1399,19 @@ func main() {
             _sigusr1Source = src
         }
         _ = _sigusr1Source
+
+        // ownscribe is gone (it crashed or was killed): nobody will stop this recording, so stop,
+        // and leave a whole file for `ownscribe recover`. Its end of stderr is closed by then.
+        signal(SIGPIPE, SIG_IGN)
+        let parent = getppid()
+        let parentTimer = DispatchSource.makeTimerSource(queue: .main)
+        parentTimer.schedule(deadline: .now() + 2, repeating: 2)
+        parentTimer.setEventHandler {
+            guard getppid() != parent else { return }
+            parentTimer.cancel()  // (also keeps the timer alive until then)
+            shutdown()
+        }
+        parentTimer.resume()
 
         // Handle Ctrl+C gracefully
         let sigintSource = DispatchSource.makeSignalSource(signal: SIGINT, queue: .main)

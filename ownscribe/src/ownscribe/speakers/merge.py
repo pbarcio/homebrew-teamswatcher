@@ -10,6 +10,8 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ownscribe.files import write_json
+
 
 @dataclass
 class MergeResult:
@@ -31,7 +33,7 @@ def _rename_owners(folder: Path, old: str, new: str) -> int:
             item["owner"] = new
             count += 1
     if count:
-        path.write_text(json.dumps(data, indent=2, ensure_ascii=False))
+        write_json(path, data)
     return count
 
 
@@ -53,7 +55,7 @@ def _move_details(output_dir: Path, old: str, new: str) -> None:
     target = next((k for k in people if k.lower() == new.lower()), new)
     kept = people.get(target) or {}
     people[target] = {**moved, **{k: v for k, v in kept.items() if v}}
-    path.write_text(json.dumps({"people": people}, indent=2, ensure_ascii=False, sort_keys=True))
+    write_json(path, {"people": people}, sort_keys=True)
 
 
 def merge_people(output_dir: Path, old: str, new: str, *, me: str = "Me", them: str = "Them",

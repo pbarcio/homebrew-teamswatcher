@@ -10,6 +10,7 @@ import json
 from datetime import datetime
 from pathlib import Path
 
+from ownscribe.files import write_text
 from ownscribe.output.markdown import _format_time, format_transcript
 from ownscribe.output.naming import folder_name, parse_folder_name, safe_title, stamp_for, unique_path
 from ownscribe.transcription.models import TranscriptResult
@@ -102,5 +103,5 @@ def write_export(export_dir: Path, filename: str, content: str) -> Path:
     """Write *content* to export_dir/filename, never overwriting an existing file."""
     export_dir.mkdir(parents=True, exist_ok=True)
     path = unique_path(export_dir / filename, ".md")
-    path.write_text(content)
+    write_text(path, content)
     return path

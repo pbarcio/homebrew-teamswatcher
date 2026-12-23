@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
+
+import pytest
 
 from ownscribe.actions import read_actions
 from ownscribe.commitments import all_commitments
@@ -217,3 +220,59 @@ cutover notes
     assert shown["attachments"] == [{"name": "notes.txt", "size": 13, "type": "text/plain"}]
     saved = save_attachment(folder, "notes.txt", tmp_path)
     assert saved.read_text() == "cutover notes"
+
+
+# -- When things go wrong --------------------------------------------------------------------
+
+
+class BrokenModel(FakeModel):
+    def chat(self, *args, **kwargs):
+        raise RuntimeError("out of memory")
+
+
+def test_commitments_missed_are_listed_later(tmp_path):
+    from ownscribe.emails import MISSED_TRIES, list_missed, read_info
+
+    notes = tmp_path / "notes"
+    result = import_email(notes, _write(tmp_path, "a.eml"), project="Northwind", summarizer=BrokenModel(""), me="Me")
+    folder = result["folder"]
+    assert result["status"] == ADDED and result["items"] == 0  # filed all the same
+    assert read_info(folder)["commitments_missed"] == 1 and read_info(folder)["project"] == "Northwind"
+    good = FakeModel(json.dumps({"items": [{"task": "Send the template", "owner": "Priya"}]}))
+    assert list_missed(notes, good) == 1
+    assert [i.text for i in read_actions(folder)] == ["Send the template"]
+    assert "commitments_missed" not in read_info(folder) and list_missed(notes, good) == 0
+    # One the model never manages isn't tried for ever.
+    other = import_email(tmp_path / "more", _write(tmp_path, "z.eml"), summarizer=BrokenModel(""), me="Me")["folder"]
+    for _ in range(MISSED_TRIES + 2):
+        list_missed(tmp_path / "more", BrokenModel(""))
+    assert read_info(other)["commitments_missed"] == MISSED_TRIES
+
+
+def test_times_are_compared_across_time_zones(tmp_path):
+    notes, late = tmp_path / "notes", "Mon, 21 Dec 2026 09:00:00 -0800"  # 17:00 UTC
+    early = "Mon, 21 Dec 2026 15:00:00 +0000"
+    raw = EML.format(mid="m1")
+    old_date = next(line for line in raw.splitlines() if line.startswith("Date:"))
+    (tmp_path / "a.eml").write_text(raw.replace(old_date, f"Date: {early}"))
+    folder = import_email(notes, tmp_path / "a.eml")["folder"]
+    (tmp_path / "b.eml").write_text(EML.format(mid="m2").replace(old_date, f"Date: {late}")
+                                    .replace("Thanks,", "One more thing.\n\nThanks,"))
+    result = import_email(notes, tmp_path / "b.eml")
+    assert result["status"] == UPDATED and result["folder"] == folder
+    # As text, "09:00-08:00" sorts before "15:00+00:00".
+    assert "09:00" in json.loads((Path(folder) / "email.json").read_text())["sent"]
+
+
+def test_a_full_disk_leaves_the_thread_as_it_was(tmp_path, monkeypatch):
+    notes = tmp_path / "notes"
+    folder = Path(import_email(notes, _write(tmp_path, "a.eml"))["folder"])
+    before = (folder / "message.eml").read_bytes()
+
+    def full(*args, **kwargs):
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr("ownscribe.emails.shutil.copyfile", full)
+    with pytest.raises(OSError):
+        import_email(notes, _write(tmp_path, "b.eml", mid="m2", body_extra="More.\n\n"))
+    assert (folder / "message.eml").read_bytes() == before

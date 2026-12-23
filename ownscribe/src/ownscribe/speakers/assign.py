@@ -7,6 +7,7 @@ import logging
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from ownscribe.files import write_json
 from ownscribe.speakers.diarize import Voice
 from ownscribe.speakers.library import VoiceLibrary
 from ownscribe.transcription.models import Segment, TranscriptResult
@@ -147,8 +148,7 @@ def write_record(folder: Path, infos: list[SpeakerInfo], me_label: str, them_lab
         "them": them_label,
         "speakers": [{k: v for k, v in asdict(i).items() if v is not None} for i in infos],
     }
-    path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
-    return path
+    return write_json(path, data)
 
 
 def read_record(folder: Path) -> dict | None:
@@ -185,7 +185,7 @@ def set_ignored(folder: Path, labels: list[str], ignored: bool = True) -> list[s
             s.pop("ignored", None)
         changed.append(s["label"])
     if changed:
-        (folder / RECORD_FILE).write_text(json.dumps(record, indent=2, ensure_ascii=False) + "\n")
+        write_json(folder / RECORD_FILE, record)
     return changed
 
 
@@ -225,5 +225,5 @@ def rematch_folders(folders: list[Path], library, threshold: float | None = None
             found.append({"folder": str(folder), "speaker": s.get("label"), "name": match.name,
                           "score": round(match.score, 3)})
         if changed:
-            (folder / RECORD_FILE).write_text(json.dumps(record, indent=2, ensure_ascii=False) + "\n")
+            write_json(folder / RECORD_FILE, record)
     return found

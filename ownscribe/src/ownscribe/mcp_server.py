@@ -516,8 +516,8 @@ def handle(tools: MeetingTools, message: dict) -> dict | None:
             result = fn(**args)
             return ok({"content": [{"type": "text", "text": json.dumps(result, ensure_ascii=False, indent=1)}],
                        "structuredContent": result, "isError": False})
-        except (TypeError, ValueError) as e:
-            return ok({"content": [{"type": "text", "text": f"Error: {e}"}], "isError": True})
+        except Exception as e:  # one meeting that can't be read doesn't end the connection
+            return ok({"content": [{"type": "text", "text": f"Error: {e or type(e).__name__}"}], "isError": True})
     return {"jsonrpc": "2.0", "id": msg_id, "error": {"code": -32601, "message": f"Method not found: {method}"}}
 
 
