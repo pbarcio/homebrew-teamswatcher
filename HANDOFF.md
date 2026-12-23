@@ -125,7 +125,7 @@ Built and pushed. "Finished" here means written, with tests on the Python side; 
 
 1. **Go through the checks above** that are still open.
 2. **Get the Developer ID certificate onto this Mac** if `security find-identity -v -p codesigning` doesn't list it. The README (Updating) says how to move it. Notarizing also needs the `teamswatcher-notary` keychain profile, made once with `xcrun notarytool store-credentials`. The user does both of these; don't ask for the files or passwords.
-3. **The self-contained app is the way forward** (the user's choice: for them and a couple of coworkers, from GitHub Releases, no App Store). Released as 0.10.0. Next: a real Teams call and the first in-app update on the work Mac, then whether to merge `bundled-app` into `main` and what to do with the Homebrew version.
+3. **The self-contained app is the way forward** (the user's choice: for them and a couple of coworkers, from GitHub Releases, no App Store). Released as 0.10.0; the work Mac updated to it from inside the app. 0.10.1 adds a progress window to updates. Next: a real Teams call, then whether to merge `bundled-app` into `main` and what to do with the Homebrew version.
 4. **Release when the user says so.** `main` has only a merge commit that this branch lacks, so merging should be clean. Homebrew users are still on 0.9.0.
 5. **Improve voice matching and action items from real numbers.** Both wait on the user: the output of `ownscribe voices check`, and 10–15 meetings marked **Checked: this list is right** followed by **Score Now** in Settings › Notes › Quality.
 

@@ -955,6 +955,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             if SetupController.needed { self.setup.show(self.config.ownscribeCommand, isBusy: busy, done: tour) } else { tour() }
         }
         log("TeamsWatcher started. Config: \(configPath)")
+        if let version = UserDefaults.standard.string(forKey: "updatedTo") {
+            UserDefaults.standard.removeObject(forKey: "updatedTo")
+            if version == AppUpdater.installed { notify("TeamsWatcher is up to date", "Version \(version) is installed and running.") }
+        }
         let watched = config.meetingApps.filter { $0.enabled }.map { $0.name }
         log("Watching: \(watched.joined(separator: ", "))")
         tidyLogs()
@@ -2566,7 +2570,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         log("Updating to \(release.version)")
         updating = true
         updateUI()
-        AppUpdater.prepare(release) { [weak self] result in
+        var download: URLSessionDownloadTask?
+        let window = UpdateWindow()
+        window.show(release) { download?.cancel() }
+        let task = AppUpdater.prepare(release, checking: { window.progress.phase = .checking }) { [weak self] result in
             guard let self else { return }
             do {
                 let staged = try result.get()
@@ -2575,15 +2582,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                     try? FileManager.default.removeItem(at: staged)
                     throw AppUpdater.Problem("A call started. Check for updates again after it.")
                 }
+                window.progress.phase = .restarting
                 try AppUpdater.swap(staged)
-                NSApp.terminate(nil)
+                UserDefaults.standard.set(release.version, forKey: "updatedTo")  // said once it's back
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {  // long enough to read
+                    NSApp.terminate(nil)
+                    window.close()  // still here: a call started just now, and quitting asks first
+                    self.updating = false
+                    self.updateUI()
+                }
             } catch {
+                window.close()
+                if (error as? URLError)?.code == .cancelled {
+                    log("Update cancelled")
+                    self.updating = false
+                    self.updateUI()
+                    return
+                }
                 log("Update failed: \(error.localizedDescription)")
                 self.updating = false
                 self.updateUI()
                 self.showAlert("Couldn't update", error.localizedDescription)
             }
         }
+        download = task
+        window.follow(task)
     }
 
     func offerUpdate(details: String, install: InstallInfo) {

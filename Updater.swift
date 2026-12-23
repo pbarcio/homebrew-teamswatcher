@@ -4,6 +4,7 @@
 
 import AppKit
 import Security
+import SwiftUI
 
 struct AppRelease {
     let version: String
@@ -65,16 +66,21 @@ enum AppUpdater {
     }
 
     /// Downloads and checks *release*, and puts it next to the installed app. Nothing is replaced yet.
-    static func prepare(_ release: AppRelease, done: @escaping (Result<URL, Error>) -> Void) {
-        URLSession.shared.downloadTask(with: release.download) { file, response, error in
+    /// *checking* is called on the main thread once it's downloaded. Cancel the task to stop the download.
+    static func prepare(_ release: AppRelease, checking: @escaping () -> Void,
+                        done: @escaping (Result<URL, Error>) -> Void) -> URLSessionDownloadTask {
+        let task = URLSession.shared.downloadTask(with: release.download) { file, response, error in
             let result = Result<URL, Error> {
                 if let error { throw error }
                 let status = (response as? HTTPURLResponse)?.statusCode ?? 200
                 guard let file, status == 200 else { throw Problem("The download failed (\(status)).") }
+                DispatchQueue.main.async(execute: checking)
                 return try stage(file, release)
             }
             DispatchQueue.main.async { done(result) }
-        }.resume()
+        }
+        task.resume()
+        return task
     }
 
     private static func stage(_ file: URL, _ release: AppRelease) throws -> URL {
@@ -151,5 +157,98 @@ enum AppUpdater {
         do { try process.run() } catch { return false }
         process.waitUntilExit()
         return process.terminationStatus == 0
+    }
+}
+
+// MARK: - Progress window
+
+final class UpdateProgress: ObservableObject {
+    enum Phase { case downloading, checking, restarting }
+    @Published var phase = Phase.downloading
+    @Published var received: Int64 = 0
+    @Published var total: Int64 = 0
+}
+
+private struct UpdateProgressView: View {
+    @ObservedObject var progress: UpdateProgress
+    let version: String
+    let cancel: () -> Void
+
+    private var detail: String {
+        switch progress.phase {
+        case .downloading:
+            guard progress.total > 0 else { return "Downloading…" }
+            return "Downloading: \(SetupModel.size(progress.received)) of \(SetupModel.size(progress.total))"
+        case .checking: return "Unpacking and checking it. This can take half a minute."
+        case .restarting: return "Restarting TeamsWatcher…"
+        }
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 16) {
+            Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 56, height: 56)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Updating to TeamsWatcher \(version)").font(.ui(.headline))
+                if progress.phase == .downloading, progress.total > 0 {
+                    ProgressView(value: min(1, Double(progress.received) / Double(progress.total)))
+                } else {
+                    ProgressView().progressViewStyle(.linear)
+                }
+                Text(detail).font(.callout).monospacedDigit().foregroundColor(.secondary)
+                HStack(alignment: .bottom) {
+                    Text("TeamsWatcher closes and reopens by itself when it's ready.")
+                        .font(.callout).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 12)
+                    Button("Cancel", action: cancel).keyboardShortcut(.cancelAction)
+                        .disabled(progress.phase != .downloading)
+                }
+                .padding(.top, 4)
+            }
+        }
+        .padding(.horizontal, 22)
+        .padding(.top, 34)
+        .padding(.bottom, 20)
+        .frame(width: 460)
+    }
+}
+
+/// Shows an update being downloaded, checked and installed.
+final class UpdateWindow {
+    let progress = UpdateProgress()
+    private var window: NSWindow?
+    private var watch: NSKeyValueObservation?
+
+    func show(_ release: AppRelease, cancel: @escaping () -> Void) {
+        progress.total = release.size
+        let window = NSWindow(contentRect: .zero, styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
+        window.title = "Updating TeamsWatcher"
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.isReleasedWhenClosed = false
+        let content = NSHostingView(rootView: UpdateProgressView(progress: progress, version: release.version, cancel: cancel).themed())
+        window.contentView = content
+        window.setContentSize(content.fittingSize)
+        window.center()
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        self.window = window
+    }
+
+    func follow(_ task: URLSessionDownloadTask) {
+        watch = task.observe(\.countOfBytesReceived) { [weak self] task, _ in
+            let received = task.countOfBytesReceived, expected = task.countOfBytesExpectedToReceive
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.progress.received = received
+                if expected > 0 { self.progress.total = expected }
+            }
+        }
+    }
+
+    func close() {
+        watch = nil
+        window?.close()
+        window = nil
     }
 }
