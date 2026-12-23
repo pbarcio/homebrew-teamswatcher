@@ -750,6 +750,7 @@ final class ProjectStatusStore: ObservableObject {
 
     /// Sets (or, with nil, clears) a project's status.
     func set(_ project: String, _ health: ProjectHealth?) {
+        guard var file = SafeFile.object(Self.url) else { return }  // can't be opened: leave it as it is
         var all = Self.load()
         if let health { all[project] = StatusRecord(health: health, setOn: DigestModel.dayString(Date())) }
         else { all.removeValue(forKey: project) }
@@ -757,9 +758,9 @@ final class ProjectStatusStore: ObservableObject {
         for (name, record) in all { projects[name] = ["status": record.health.rawValue, "set_on": record.setOn] }
         let folder = Self.url.deletingLastPathComponent()
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        if let data = try? JSONSerialization.data(withJSONObject: ["projects": projects],
-                                                  options: [.prettyPrinted, .sortedKeys]) {
-            try? data.write(to: Self.url)
+        file["projects"] = projects
+        if let data = try? JSONSerialization.data(withJSONObject: file, options: [.prettyPrinted, .sortedKeys]) {
+            SafeFile.write(data, to: Self.url)
         }
         statuses = all
     }
@@ -955,13 +956,19 @@ final class PlanStore: ObservableObject {
 
     func update(_ project: String, _ change: (inout ProjectPlan) -> Void) {
         guard !root.isEmpty, !project.isEmpty else { return }
-        reload()  // someone (or ownscribe) may have written it since
+        // Read again: someone (or ownscribe) may have written it since.
+        guard var file = SafeFile.object(url) else {
+            log("\(url.path) can't be opened, so \(project) wasn't changed")
+            return
+        }
+        raw = file["projects"] as? [String: Any] ?? [:]
         var plan = self.plan(project)
         change(&plan)
         raw[project] = plan.merged(into: raw[project] as? [String: Any] ?? [:])
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if let data = try? JSONSerialization.data(withJSONObject: ["projects": raw], options: [.prettyPrinted, .sortedKeys]) {
-            try? data.write(to: url)
+        file["projects"] = raw
+        if let data = try? JSONSerialization.data(withJSONObject: file, options: [.prettyPrinted, .sortedKeys]) {
+            SafeFile.write(data, to: url)
         }
         revision += 1
     }

@@ -262,8 +262,7 @@ final class SpeakersModel: ObservableObject {
             var errText = ""
             do {
                 try process.run()
-                let outData = output.fileHandleForReading.readDataToEndOfFile()
-                let errData = errors.fileHandleForReading.readDataToEndOfFile()
+                let (outData, errData) = readBoth(output, errors)
                 process.waitUntilExit()
                 status = process.terminationStatus
                 outText = String(data: outData, encoding: .utf8) ?? ""

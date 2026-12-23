@@ -8,6 +8,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tomllib
 from datetime import date
 from pathlib import Path
 
@@ -96,7 +97,14 @@ def cli(
     Run without a subcommand to record, transcribe, and summarize a meeting.
     """
     ctx.ensure_object(dict)
-    config = Config.load()
+    try:
+        config = Config.load()
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError) as exc:
+        problem = f"{CONFIG_DIR / 'config.toml'} has a mistake in it, so it can't be read: {exc}"
+        if ctx.invoked_subcommand is not None:
+            raise click.ClickException(problem) from None
+        click.echo(f"Warning: {problem}\nRecording with the standard settings.", err=True)
+        config = Config()  # a call with the wrong settings is better than no call
 
     # Apply CLI overrides
     if device is not None:

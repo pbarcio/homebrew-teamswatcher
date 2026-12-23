@@ -1007,28 +1007,36 @@ final class BackfillRunner: ObservableObject {
         process.environment = env
         let out = Pipe()
         process.standardOutput = out
-        let err = Pipe()
-        process.standardError = err
+        // To a file: a pipe nobody reads fills up, and ownscribe would wait on it for ever.
+        let errorURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("teamswatcher-backfill-\(UUID().uuidString).log")
+        FileManager.default.createFile(atPath: errorURL.path, contents: nil)
+        process.standardError = (try? FileHandle(forWritingTo: errorURL)) ?? FileHandle.nullDevice
         process.standardInput = FileHandle.nullDevice
         buffer = Data()
-        out.fileHandleForReading.readabilityHandler = { [weak self] handle in
-            let data = handle.availableData
-            guard !data.isEmpty else { return }
-            DispatchQueue.main.async { self?.consume(data) }
-        }
-        process.terminationHandler = { [weak self] proc in
-            let errorText = String(data: err.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-            DispatchQueue.main.async { self?.ended(status: proc.terminationStatus, errorText: errorText) }
-        }
         do {
             try process.run()
         } catch {
+            try? FileManager.default.removeItem(at: errorURL)
             message = "Couldn't start ownscribe: \(error.localizedDescription)"
             return
         }
         self.process = process
         running = true
         log("Catching up older meetings")
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let handle = out.fileHandleForReading
+            while true {
+                let data = handle.availableData
+                if data.isEmpty { break }  // end of output
+                DispatchQueue.main.async { self?.consume(data) }
+            }
+            process.waitUntilExit()
+            let errorText = (try? String(contentsOf: errorURL, encoding: .utf8)) ?? ""
+            try? FileManager.default.removeItem(at: errorURL)
+            let status = process.terminationStatus
+            DispatchQueue.main.async { self?.ended(status: status, errorText: errorText) }
+        }
     }
 
     /// Stops after asking ownscribe to; what's finished so far is kept.
@@ -1086,13 +1094,13 @@ final class BackfillRunner: ObservableObject {
     }
 
     private func ended(status: Int32, errorText: String) {
-        process?.standardOutput.flatMap { $0 as? Pipe }?.fileHandleForReading.readabilityHandler = nil
         process = nil
         running = false
         current = ""
         onProgress?()
         if waitingForCall {
             message = "Paused for your call. It carries on once the call is processed."
+            if !callBusy() { start() }  // the call was over before this had stopped
         } else if stoppedByUser {
             message = "Stopped. \(done) done; Review Older Meetings carries on from here."
         } else if status == 0 || failed > 0 {
@@ -1101,6 +1109,7 @@ final class BackfillRunner: ObservableObject {
             onFinished?(done, failed)
         } else {
             let detail = errorText.trimmingCharacters(in: .whitespacesAndNewlines)
+                .split(separator: "\n").suffix(4).joined(separator: "\n")
             message = detail.isEmpty ? "ownscribe stopped (status \(status))." : detail.replacingOccurrences(of: "Error: ", with: "")
             log("Catching up stopped: \(detail)")
         }

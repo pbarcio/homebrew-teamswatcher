@@ -54,6 +54,30 @@ func log(_ message: String) {
     }
 }
 
+/// Keeps the log folder from growing for ever: the main log starts again at 5 MB (the last one is kept),
+/// and a call's own log goes after 90 days.
+func tidyLogs() {
+    let fm = FileManager.default
+    if let size = (try? fm.attributesOfItem(atPath: logFileURL.path))?[.size] as? Int, size > 5_000_000 {
+        let last = logFileURL.deletingLastPathComponent().appendingPathComponent("teamswatcher.old.log")
+        try? fm.removeItem(at: last)
+        try? fm.moveItem(at: logFileURL, to: last)
+    }
+    let folder = URL(fileURLWithPath: logDirectory)
+    let cutoff = Date().addingTimeInterval(-90 * 86400)
+    DispatchQueue.global(qos: .utility).async {
+        let files = (try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        for file in files {
+            // Only names TeamsWatcher gives them.
+            guard file.lastPathComponent.range(of: #"^(ownscribe|update|result|options)-\d{8}-\d{6}\.(log|json)$"#,
+                                               options: .regularExpression) != nil,
+                  let changed = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,
+                  changed < cutoff else { continue }
+            try? fm.removeItem(at: file)
+        }
+    }
+}
+
 // MARK: - Config (~/.config/teamswatcher/config.json, created on first run)
 
 /// A meeting app whose microphone use starts a recording.
@@ -254,12 +278,21 @@ func saveConfig(_ cfg: Config) {
     guard let data = encodeConfig(cfg) else { return }
     try? FileManager.default.createDirectory(atPath: (configPath as NSString).deletingLastPathComponent,
                                              withIntermediateDirectories: true)
-    try? data.write(to: URL(fileURLWithPath: configPath))
+    SafeFile.write(data, to: URL(fileURLWithPath: configPath))
 }
+
+/// What was wrong with the settings file when it was last read, to tell you.
+var configProblem: String?
 
 func loadConfig() -> Config {
     let url = URL(fileURLWithPath: configPath)
-    if let data = try? Data(contentsOf: url) {
+    configProblem = nil
+    if FileManager.default.fileExists(atPath: url.path) {
+        guard let data = try? Data(contentsOf: url) else {
+            log("Can't open \(url.path), using defaults")
+            configProblem = "config.json can't be opened."
+            return Config()
+        }
         do {
             let cfg = try JSONDecoder().decode(Config.self, from: data)
             // Rewrite configs from older versions so new settings (like meetingApps) appear in the file.
@@ -267,18 +300,21 @@ func loadConfig() -> Config {
             if let encoded = encodeConfig(cfg),
                let currentKeys = (try? JSONSerialization.jsonObject(with: encoded)) as? [String: Any],
                Set(currentKeys.keys) != existingKeys {
-                try? data.write(to: url.appendingPathExtension("bak"))
-                try? encoded.write(to: url)
+                SafeFile.write(data, to: url.appendingPathExtension("bak"))
+                SafeFile.write(encoded, to: url)
             }
             return cfg
         } catch {
+            // The next change in Settings writes the file again: what you had is kept beside it.
             log("Config parse error, using defaults: \(error)")
+            let copy = SafeFile.keepDamaged(url)
+            configProblem = "config.json has a mistake in it." + (copy.map { " It's kept as \($0.lastPathComponent)." } ?? "")
             return Config()
         }
     }
     let cfg = Config()
     try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-    if let data = encodeConfig(cfg) { try? data.write(to: url) }
+    if let data = encodeConfig(cfg) { SafeFile.write(data, to: url) }
     return cfg
 }
 
@@ -694,7 +730,7 @@ final class Session {
             options["notes"] = notes.map { ["at": $0.0.timeIntervalSince1970, "text": $0.1] as [String: Any] }
         }
         if let data = try? JSONSerialization.data(withJSONObject: options) {
-            try? data.write(to: optionsURL)
+            SafeFile.write(data, to: optionsURL)  // ownscribe reads it during the call too
         }
     }
 
@@ -798,6 +834,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     var lastDigestCheck = Date.distantPast
     var lastMailSync = Date.distantPast
     var mailSyncRunning = false
+    /// When to look for calls that were cut off (`ownscribe recover`): a minute after opening, and after a
+    /// recording went wrong. Waits for a quiet moment.
+    var recoverAt: Date? = Date().addingTimeInterval(60)
+    var recoverStarted: Date?
+    var recovery: Process?
     var lastCalendarCheck = Date.distantPast
     /// Calendar meetings already announced ("starts in 2 minutes").
     var announcedMeetings: Set<String> = []
@@ -844,6 +885,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     var confirmedQuit = false
     var processing: [Session] = []
     var paused = false
+    /// Recordings in a row that stopped as soon as they started: each one makes auto-start wait longer.
+    var failuresInARow = 0
+    /// An update is being installed: no background jobs until it's done.
+    var updating = false
     var skipCurrentCall = false
     /// The meeting app currently holding the mic, and since when.
     var activeApp: MeetingApp?
@@ -875,6 +920,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         log("TeamsWatcher started. Config: \(configPath)")
         let watched = config.meetingApps.filter { $0.enabled }.map { $0.name }
         log("Watching: \(watched.joined(separator: ", "))")
+        tidyLogs()
+        if let configProblem {
+            notify("TeamsWatcher is using its standard settings", configProblem, open: configPath, reveal: true)
+        }
         let exe = expand(config.ownscribePath)
         if !FileManager.default.isExecutableFile(atPath: exe) {
             notify("TeamsWatcher", "ownscribe not found at \(exe). Edit the config.")
@@ -1179,7 +1228,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         } else {
             menuHeader.dot = .green
             menuHeader.title = "Watching \(watchedAppsList())"
-            if backfill.running {
+            if let since = recoverStarted, Date().timeIntervalSince(since) > 10 {
+                menuHeader.detail = "Writing up a call that was cut off"
+            } else if backfill.running {
                 menuHeader.detail = "Reviewing older meetings · \(backfill.position) of \(backfill.total)"
             } else if let last = lastCall {
                 let time = String(format: "%02d.%02d", Calendar.current.component(.hour, from: last.started),
@@ -1331,7 +1382,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             lastDigestCheck = now
             checkWeeklyDigest()
         }
-        if config.mailSync, now.timeIntervalSince(lastMailSync) >= 900, current == nil, processing.isEmpty {
+        if let at = recoverAt, now >= at, current == nil, processing.isEmpty, !backfill.running, !mailSyncRunning,
+           !updating {
+            recoverAt = nil
+            recoverUnfinished()
+        }
+        if config.mailSync, recoverStarted == nil, !updating, now.timeIntervalSince(lastMailSync) >= 900, current == nil, processing.isEmpty {
             lastMailSync = now
             syncMail()
         }
@@ -1385,9 +1441,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         guard current == nil else { return }
         let exe = expand(config.ownscribePath)
         guard FileManager.default.isExecutableFile(atPath: exe) else {
-            log("ownscribe not found at \(exe); pausing auto-start")
-            notify("TeamsWatcher", "ownscribe not found at \(exe). Auto-start paused.")
-            paused = true
+            log("ownscribe not found at \(exe)")
+            notify("TeamsWatcher", "ownscribe not found at \(exe). \(pauseAfterFailure())")
+            updateUI()
             return
         }
 
@@ -1418,6 +1474,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         env["OWNSCRIBE_RESULT_FILE"] = resultURL.path
         env["OWNSCRIBE_SOURCE_APP"] = appName
         env["OWNSCRIBE_OPTIONS_FILE"] = optionsURL.path
+        // If TeamsWatcher goes away, the recording stops and is written up instead of running on.
+        env["OWNSCRIBE_WATCH_PID"] = String(ProcessInfo.processInfo.processIdentifier)
         var liveServer: LiveAudioServer?
         if #available(macOS 26, *), let server = LiveAudioServer() {
             let controller = live
@@ -1460,6 +1518,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
         current = session
         backfill.pauseForCall()
+        makeWayForCall()
         if #available(macOS 26, *) {
             live.recordingStarted(at: session.started)
             if config.liveCaptions { live.show() }
@@ -1523,10 +1582,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             endLiveCaptions(session)
             if runtime < 60 {
                 try? FileManager.default.removeItem(at: session.optionsURL)
-                paused = true
-                log("ownscribe exited after \(Int(runtime))s with status \(status); pausing auto-start")
+                try? FileManager.default.removeItem(at: session.resultURL)
+                recoverSoon()
+                resumeBackfillSoon()
+                log("ownscribe exited after \(Int(runtime))s with status \(status)")
                 notify("ownscribe stopped unexpectedly",
-                       "Auto-start paused. Click to see the log.", open: session.logURL.path)
+                       "\(pauseAfterFailure()) Click to see the log.", open: session.logURL.path)
                 updateUI()
                 return
             }
@@ -1534,15 +1595,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         }
 
         processing.removeAll { $0 === session }
+        if runtime >= 60 { failuresInARow = 0 }
         let results = session.results()
         try? FileManager.default.removeItem(at: session.resultURL)
         try? FileManager.default.removeItem(at: session.optionsURL)
         log("ownscribe finished with status \(status); results=\(results); log=\(session.logURL.lastPathComponent)")
         reloadLibraryIfOpen()
         refreshReviewCounts()
-        if current == nil && processing.isEmpty {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in self?.backfill.resumeAfterCall() }
-        }
+        if status != 0 { recoverSoon() }  // whatever was recorded is still there
+        if current == nil && processing.isEmpty { resumeBackfillSoon() }
         if session.discard || results["discarded"] == "1" {
             updateUI()
             return
@@ -1586,6 +1647,93 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             notify("ownscribe exited with an error", "Click to see the log.", open: session.logURL.path)
         }
         updateUI()
+    }
+
+    /// Holds auto-start for 2, then 10, then 30 minutes, so a recorder that won't start isn't tried over and
+    /// over, and one bad start doesn't cost you every later call. Returns what to say about it.
+    private func pauseAfterFailure() -> String {
+        failuresInARow += 1
+        if paused && pausedUntil == nil { return "Auto-start is paused." }  // you paused it: that stays
+        let until = Date().addingTimeInterval([120, 600, 1800][min(failuresInARow, 3) - 1])
+        paused = true
+        pausedUntil = max(until, pausedUntil ?? until)
+        let back = clockFormatter.string(from: pausedUntil ?? until)
+        log("Auto-start waits until \(back)")
+        return "Auto-start tries again at \(back)."
+    }
+
+    private func resumeBackfillSoon() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in self?.backfill.resumeAfterCall() }
+    }
+
+    // MARK: Calls that were cut off
+
+    private func recoverSoon() {
+        recoverAt = Date().addingTimeInterval(60)
+    }
+
+    /// A call started: finishing an earlier one waits until it's processed.
+    private func makeWayForCall() {
+        guard recoverStarted != nil else { return }
+        recoverSoon()
+        if let recovery, recovery.isRunning { recovery.terminate() }
+    }
+
+    /// Writes up recordings that were cut off (the Mac restarted, something crashed): `ownscribe recover`.
+    /// Done in a second when there are none.
+    func recoverUnfinished() {
+        let exe = expand(config.ownscribePath)
+        guard recoverStarted == nil, FileManager.default.isExecutableFile(atPath: exe) else { return }
+        recoverStarted = Date()
+        OwnscribeJSON.run(exe, ["recover", "--json"], started: { [weak self] process in
+            guard let self else { return }
+            self.recovery = process
+            if self.current != nil { self.makeWayForCall() }  // it started in the meantime
+        }) { [weak self] data in
+            guard let self else { return }
+            self.recoverStarted = nil
+            self.recovery = nil
+            let object = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+            let rows = object?["recordings"] as? [[String: Any]] ?? []
+            if data == nil { log("Looking for calls that were cut off: stopped before it was done") }
+            guard data == nil || !rows.isEmpty else { return }
+            self.reloadLibraryIfOpen()
+            self.refreshReviewCounts()
+            self.tellRecovered(rows)
+        }
+    }
+
+    /// One notification for what was finished and one for what couldn't be; the rest only goes in the log.
+    private func tellRecovered(_ rows: [[String: Any]]) {
+        for row in rows {
+            log("Cut-off call \(row["status"] as? String ?? "?"): \(row["folder"] as? String ?? "") \(row["error"] as? String ?? "")")
+        }
+        func folders(_ status: String) -> [String] {
+            rows.filter { $0["status"] as? String == status }.compactMap { $0["folder"] as? String }
+        }
+        func title(_ folder: String) -> String {
+            let name = (folder as NSString).lastPathComponent
+            return FolderNames.parse(name)?.1 ?? name
+        }
+        let finished = folders("finished"), failed = folders("failed")
+        if let first = finished.first {
+            notify(finished.count == 1 ? "A call that was cut off is written up"
+                                       : "\(finished.count) calls that were cut off are written up",
+                   finished.map(title).joined(separator: ", "), open: first, reveal: true,
+                   meeting: finished.count == 1 ? first : nil)
+        }
+        if let first = failed.first {
+            notify(failed.count == 1 ? "A call that was cut off couldn't be written up"
+                                     : "\(failed.count) calls that were cut off couldn't be written up",
+                   failed.map(title).joined(separator: ", ")
+                       + ". The recording is kept, and it's tried again when TeamsWatcher next opens.",
+                   open: first, reveal: true)
+        }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        // What it was on is picked up again next time.
+        if let recovery, recovery.isRunning { recovery.terminate() }
     }
 
     // MARK: Menu actions
@@ -1978,7 +2126,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     func syncMail() {
         guard !mailSyncRunning else { return }
         mailSyncRunning = true
-        OwnscribeJSON.run(expand(config.ownscribePath), ["email", "sync", "--json"]) { [weak self] data in
+        OwnscribeJSON.run(expand(config.ownscribePath), ["email", "sync", "--json"], timeout: 3600) { [weak self] data in
             guard let self else { return }
             self.mailSyncRunning = false
             guard let data, let result = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
@@ -2311,12 +2459,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         let logURL = URL(fileURLWithPath: logDirectory)
             .appendingPathComponent("update-\(stampFormatter.string(from: Date())).log")
         log("Updating (\(install.mode)); log=\(logURL.lastPathComponent)")
+        let before = (paused: paused, until: pausedUntil)
         paused = true  // no new recordings while files are being replaced
+        pausedUntil = nil
+        updating = true
+        if let recovery, recovery.isRunning {  // carries on afterwards
+            recovery.terminate()
+            recoverSoon()
+        }
         updateUI()
         runShell(updateScript, env: ["TW_MODE": install.mode, "TW_DIR": install.dir ?? "", "TW_LOG": logURL.path]) { status, _ in
             // Only reached if setup didn't restart the app (e.g. only ownscribe changed).
             log("Update finished with status \(status)")
-            self.paused = false
+            self.updating = false
+            self.paused = before.paused
+            self.pausedUntil = before.until
             self.updateUI()
         }
     }
@@ -2626,7 +2783,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     }
 
     @objc func reloadConfig() {
-        applyConfig(loadConfig())
+        let read = loadConfig()
+        if let configProblem {
+            notify("Your settings weren't changed", configProblem, open: configPath, reveal: true)
+            return
+        }
+        applyConfig(read)
         registerHotKey()
         log("Config reloaded. Watching: \(config.meetingApps.filter { $0.enabled }.map { $0.name }.joined(separator: ", "))")
         updateUI()

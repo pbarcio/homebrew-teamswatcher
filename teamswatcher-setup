@@ -90,7 +90,7 @@ ownscribe_jobs() {
       if (rest != "" && substr(rest, 1, 1) != " ") next
       sub(/^ +/, "", rest)
       if (rest ~ /^mcp( |$)/) next
-      if (rest == "" || rest ~ /^-/ || rest ~ /^(transcribe|resume|import)( |$)/) what = "recording or transcribing a call"
+      if (rest == "" || rest ~ /^-/ || rest ~ /^(transcribe|resume|recover|import)( |$)/) what = "recording or transcribing a call"
       else what = "ownscribe " substr(rest, 1, 80)
       printf "  %s  %s  %s\n", $1, $2, what
     }'

@@ -137,7 +137,7 @@ final class CalendarLink {
     @discardableResult
     func addReminders(_ items: [ActionEntry]) -> Int {
         guard let list = store.defaultCalendarForNewReminders() else { return 0 }
-        var added = 0
+        var added: [ActionEntry] = []
         for item in items {
             let reminder = EKReminder(eventStore: store)
             reminder.calendar = list
@@ -151,13 +151,17 @@ final class CalendarLink {
             if let dueDate = item.dueDate, let date = Self.isoDay.date(from: dueDate) {
                 reminder.dueDateComponents = Calendar.current.dateComponents([.year, .month, .day], from: date)
             }
-            if (try? store.save(reminder, commit: false)) != nil {
-                added += 1
-                RemindersAdded.mark(item)
-            }
+            if (try? store.save(reminder, commit: false)) != nil { added.append(item) }
         }
-        try? store.commit()
-        return added
+        do {
+            try store.commit()
+        } catch {
+            log("Couldn't add to Reminders: \(error.localizedDescription)")
+            store.reset()
+            return 0
+        }
+        added.forEach(RemindersAdded.mark)  // only once they're really there, so they can be tried again
+        return added.count
     }
 
     private static let day: DateFormatter = {
@@ -296,7 +300,7 @@ enum MeetingExport {
         guard let data = try? doc.data(from: NSRange(location: 0, length: doc.length),
                                        documentAttributes: [.documentType: NSAttributedString.DocumentType.officeOpenXML])
         else { return false }
-        return (try? data.write(to: url)) != nil
+        return SafeFile.write(data, to: url)
     }
 
     /// A4 or Letter (from the Mac's settings), with margins, paginated.
@@ -397,10 +401,12 @@ enum ProjectsFile {
                 .filter { !$0.isEmpty }
             return ["name": name, "keywords": words]
         }
-        guard let data = try? JSONSerialization.data(withJSONObject: ["projects": list],
-                                                     options: [.prettyPrinted, .sortedKeys]) else { return }
+        guard var file = SafeFile.object(url) else { return }  // can't be opened: leave it as it is
+        file["projects"] = list
+        guard let data = try? JSONSerialization.data(withJSONObject: file, options: [.prettyPrinted, .sortedKeys])
+        else { return }
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? data.write(to: url)
+        SafeFile.write(data, to: url)
     }
 
     static var names: [String] { load().map(\.name) }

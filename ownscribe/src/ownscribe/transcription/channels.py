@@ -61,24 +61,24 @@ def drop_quiet_segments(
     segments: list[Segment], track_path: Path, threshold_dbfs: float = QUIET_SEGMENT_DBFS
 ) -> list[Segment]:
     """Remove segments whose audio in *track_path* is too quiet to be real speech."""
+    kept = []
     try:
-        import numpy as np
         import soundfile as sf
 
-        samples, sample_rate = sf.read(track_path, dtype="float32", always_2d=False)
-        if getattr(samples, "ndim", 1) > 1:
-            samples = np.mean(samples, axis=1)
+        with sf.SoundFile(str(track_path)) as track:  # a long call's track doesn't fit in memory lightly
+            for seg in segments:
+                first = min(max(0, int(seg.start * track.samplerate)), track.frames)
+                track.seek(first)
+                samples = track.read(max(0, int(seg.end * track.samplerate) - first), dtype="float32", always_2d=True)
+                level = segment_dbfs(samples.mean(axis=1) if len(samples) else samples, track.samplerate,
+                                     0, len(samples) / track.samplerate)
+                if level >= threshold_dbfs:
+                    kept.append(seg)
+                else:
+                    logger.debug("Dropping quiet segment (%.1f dBFS): %r", level, seg.text)
     except Exception:  # never lose a transcript over the filter
         logger.debug("Could not read %s for the quiet-segment filter", track_path, exc_info=True)
         return segments
-
-    kept = []
-    for seg in segments:
-        level = segment_dbfs(samples, sample_rate, seg.start, seg.end)
-        if level >= threshold_dbfs:
-            kept.append(seg)
-        else:
-            logger.debug("Dropping quiet segment (%.1f dBFS): %r", level, seg.text)
     return kept
 
 

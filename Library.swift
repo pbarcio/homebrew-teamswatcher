@@ -86,6 +86,45 @@ struct ActionEntry: Identifiable, Hashable {
     var isMeeting: Bool { source == "meeting" }
 }
 
+/// Writes the small files that TeamsWatcher and ownscribe keep. The new one takes the old one's place in
+/// one step, so a crash or a full disk never leaves half a file.
+enum SafeFile {
+    @discardableResult
+    static func write(_ data: Data, to url: URL) -> Bool {
+        do {
+            try data.write(to: url.resolvingSymlinksInPath(), options: .atomic)
+            return true
+        } catch {
+            let problem = "Couldn't save \(url.path): \(error.localizedDescription)"
+            DispatchQueue.main.async { log(problem) }
+            return false
+        }
+    }
+
+    /// What's in *url*, to change and write back: empty when there's no file yet, and nil when it can't be
+    /// opened, so it isn't written over. A damaged one is kept under another name first.
+    static func object(_ url: URL) -> [String: Any]? {
+        guard FileManager.default.fileExists(atPath: url.path) else { return [:] }
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] { return object }
+        return data.isEmpty || keepDamaged(url) != nil ? [:] : nil
+    }
+
+    /// Copies a file that can't be read to "<name>.damaged-<when it was last changed>.<ext>", once.
+    static func keepDamaged(_ url: URL) -> URL? {
+        let fm = FileManager.default
+        let changed = (try? fm.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date ?? Date()
+        let copy = url.deletingPathExtension()
+            .appendingPathExtension("damaged-\(stampFormatter.string(from: changed))")
+            .appendingPathExtension(url.pathExtension)
+        if fm.fileExists(atPath: copy.path) { return copy }
+        guard (try? fm.copyItem(at: url, to: copy)) != nil else { return nil }
+        let note = "\(url.path) was damaged: kept as \(copy.lastPathComponent)"
+        DispatchQueue.main.async { log(note) }
+        return copy
+    }
+}
+
 /// The small JSON files in the recording folders, kept parsed until they change (by date and size),
 /// so reloading the lists only reads what's new.
 enum JSONCache {
@@ -190,7 +229,7 @@ enum EmailsFile {
         info["project"] = project.isEmpty ? NSNull() : project
         guard let data = try? JSONSerialization.data(withJSONObject: info, options: [.prettyPrinted, .sortedKeys])
         else { return false }
-        return (try? data.write(to: email.folder.appendingPathComponent("email.json"))) != nil
+        return SafeFile.write(data, to: email.folder.appendingPathComponent("email.json"))
     }
 }
 
@@ -441,6 +480,17 @@ enum ActionsFile {
         JSONCache.object(url(folder))?["items"] as? [[String: Any]] ?? []
     }
 
+    /// Counts your changes, so a reload that was reading the files meanwhile knows to read them again.
+    /// Main thread only.
+    private(set) static var edits = 0
+
+    private static func save(_ object: [String: Any], _ folder: URL) -> Bool {
+        guard let out = try? JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys]),
+              SafeFile.write(out, to: url(folder)) else { return false }
+        edits += 1
+        return true
+    }
+
     /// Sets (or, with nil, removes) one field of one item, keeping everything else in the file.
     static func setField(_ folder: URL, id: String, _ key: String, _ value: Any?) -> Bool {
         guard let data = try? Data(contentsOf: url(folder)),
@@ -455,9 +505,7 @@ enum ActionsFile {
         if let value { items[index][key] = value } else { items[index].removeValue(forKey: key) }
         if key != "touched" { items[index]["touched"] = DigestModel.dayString(Date()) }  // keeps it from going stale
         object["items"] = items
-        guard let out = try? JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys])
-        else { return false }
-        return (try? out.write(to: url(folder))) != nil
+        return save(object, folder)
     }
 
     /// Puts back several fields at once (nil removes one), for Undo.
@@ -470,9 +518,7 @@ enum ActionsFile {
             if let value { items[index][key] = value } else { items[index].removeValue(forKey: key) }
         }
         object["items"] = items
-        guard let out = try? JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys])
-        else { return false }
-        return (try? out.write(to: url(folder))) != nil
+        return save(object, folder)
     }
 
     /// Adds an item to a folder's list and returns its id (nil if it couldn't be saved).
@@ -492,9 +538,7 @@ enum ActionsFile {
         item.merge(fields) { _, new in new }
         items.append(item)
         object["items"] = items
-        guard let out = try? JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys]),
-              (try? out.write(to: url)) != nil else { return nil }
-        return id
+        return save(object, folder) ? id : nil
     }
 
     /// Puts the items in the order of *ids*; items not named keep their places.
@@ -511,9 +555,7 @@ enum ActionsFile {
             return next
         }
         object["items"] = reordered
-        guard let out = try? JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys])
-        else { return false }
-        return (try? out.write(to: url(folder))) != nil
+        return save(object, folder)
     }
 
     /// Sets "done" on one item in place, keeping everything else in the file.
@@ -530,9 +572,7 @@ enum ActionsFile {
             items[index].removeValue(forKey: "done_at")
         }
         object["items"] = items
-        guard let out = try? JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys])
-        else { return false }
-        return (try? out.write(to: url(folder))) != nil
+        return save(object, folder)
     }
 }
 
@@ -665,9 +705,13 @@ final class LibraryModel: ObservableObject {
 
     var selectedMeeting: MeetingItem? { meetings.first { $0.id == selection } }
 
+    /// One reload at a time, so an earlier one never ends up on top of a later one.
+    private let loader = DispatchQueue(label: "TeamsWatcher library", qos: .userInitiated)
+
     func reload(then done: (() -> Void)? = nil) {
         let root = URL(fileURLWithPath: rootPath)
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+        let edits = ActionsFile.edits
+        loader.async { [weak self] in
             let found = Self.scan(root)
             let emails = EmailsFile.scan(root)
             let actions = Self.loadActions(found, root: root, emails: emails)
@@ -675,6 +719,11 @@ final class LibraryModel: ObservableObject {
             let checked = Self.readChecked(root)
             DispatchQueue.main.async {
                 guard let self else { return }
+                if ActionsFile.edits != edits {
+                    // You ticked something off while this was reading: it may hold how it was before.
+                    self.reload(then: done)
+                    return
+                }
                 // Only what changed, so an open page isn't redrawn for nothing.
                 if self.meetings != found { self.meetings = found }
                 if self.actions != actions { self.actions = actions }
@@ -855,12 +904,13 @@ final class LibraryModel: ObservableObject {
     func dismissReview(_ items: [MeetingItem]) {
         for item in items {
             let url = item.folder.appendingPathComponent("meeting.json")
-            var info = (try? Data(contentsOf: url)).flatMap {
-                try? JSONSerialization.jsonObject(with: $0) as? [String: Any]
-            } ?? [:]
+            guard var info = SafeFile.object(url) else {
+                lastError = "“\(item.title)” couldn't be changed: its meeting.json can't be opened."
+                continue
+            }
             info["review_dismissed"] = true
             if let data = try? JSONSerialization.data(withJSONObject: info, options: [.prettyPrinted, .sortedKeys]) {
-                try? data.write(to: url)
+                SafeFile.write(data, to: url)
             }
             if let i = meetings.firstIndex(where: { $0.id == item.id }) { meetings[i].dismissed = true }
         }

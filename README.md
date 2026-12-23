@@ -55,6 +55,8 @@ Two menu options are remembered between calls:
 
 Calls under two minutes with almost nothing said (test calls, dropped joins) go to the Trash; turn that off in **Settings › Notes**.
 
+**If a call is cut off** (the Mac restarts, the battery dies, something crashes), what was recorded is kept, with the call's name, bookmarks and notes. TeamsWatcher writes it up a minute after it next opens, once no call is on, and tells you when it's done.
+
 ### Where things are saved
 
 ```
@@ -310,6 +312,7 @@ Everything is in the app, but `ownscribe` (in `~/.local/bin`) can do much of it 
 | `ownscribe update --project Northwind` | Draft the weekly update |
 | `ownscribe export-markdown ~/Documents/Projects [--project Northwind]` | Markdown export |
 | `ownscribe backfill --plan`, then `ownscribe backfill` | Review Older Meetings |
+| `ownscribe recover` | Write up recordings that were cut off (TeamsWatcher does this by itself) |
 
 ## Claude and other AI agents (MCP)
 
@@ -344,7 +347,9 @@ Settings are stored in `~/.config/teamswatcher/config.json` and `~/.config/ownsc
 - **Testing it.** In Teams, Settings › Devices › Make a test call records like a real meeting.
 - **A call wasn't detected, or got the wrong name.** During a call, choose **Settings › About › Log Audio Processes**. The meeting app should be listed with `in=true`, along with its window titles.
 - **A shortcut does nothing.** Another app may use it (the log says so at startup). The menu items still work.
-- **Logs** are in `~/Library/Logs/TeamsWatcher/`: `teamswatcher.log`, one `ownscribe-*.log` per recording and one `update-*.log` per update.
+- **"ownscribe stopped unexpectedly."** The recorder didn't start. Auto-start tries again after 2 minutes, then 10, then 30; the notification opens the log.
+- **A file called `something.damaged-….json`.** That file couldn't be read, so TeamsWatcher kept a copy of it and started a new one. Nothing in it was deleted.
+- **Logs** are in `~/Library/Logs/TeamsWatcher/`: `teamswatcher.log`, one `ownscribe-*.log` per recording and one `update-*.log` per update. Those older than 90 days are deleted.
 
 ## Uninstall
 

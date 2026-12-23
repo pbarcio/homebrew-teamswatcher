@@ -197,3 +197,19 @@ def test_a_failed_join_leaves_the_first_recording(tmp_path):
     before = a.read_bytes()
     assert _join_audio(a, b) is None
     assert a.read_bytes() == before and len(os.listdir(tmp_path)) == 2
+
+
+def test_a_mistake_in_the_settings_does_not_stop_a_recording(tmp_path, monkeypatch):
+    from click.testing import CliRunner
+
+    from ownscribe.cli import cli
+
+    path = tmp_path / "config.toml"
+    path.write_text("[output]\ndir = \"~/x\ny\n")
+    monkeypatch.setattr("ownscribe.config.CONFIG_PATH", path)
+    result = CliRunner().invoke(cli, ["actions", "list"])
+    assert result.exit_code == 1 and "has a mistake in it" in result.output
+    with mock.patch("ownscribe.pipeline.run_pipeline") as run:
+        result = CliRunner().invoke(cli, [])
+    run.assert_called_once()
+    assert result.exit_code == 0 and "standard settings" in result.output

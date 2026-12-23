@@ -147,7 +147,8 @@ final class LiveTranscriber: @unchecked Sendable {
     /// Prepares the model (downloading it the first time) and starts listening.
     func start(locale: Locale,
                onDownload: @escaping @Sendable () -> Void,
-               onResult: @escaping @Sendable (String, Bool) -> Void) async throws {
+               onResult: @escaping @Sendable (String, Bool) -> Void,
+               onFailure: @escaping @Sendable (String) -> Void = { _ in }) async throws {
         let transcriber = SpeechTranscriber(locale: locale, transcriptionOptions: [],
                                             reportingOptions: [.volatileResults, .fastResults],
                                             attributeOptions: [])
@@ -172,7 +173,9 @@ final class LiveTranscriber: @unchecked Sendable {
                 for try await result in transcriber.results {
                     onResult(String(result.text.characters), result.isFinal)
                 }
-            } catch {}
+            } catch {
+                if !Task.isCancelled { onFailure(error.localizedDescription) }
+            }
         }
         try await analyzer.start(inputSequence: stream)
         let converter = format == inputFormat ? nil : AVAudioConverter(from: inputFormat, to: format)
@@ -757,6 +760,9 @@ final class LiveCaptionsController: NSObject, NSWindowDelegate {
                         onDownload: { Task { @MainActor in self.model.status = "Downloading the \(name) speech model (once)…" } },
                         onResult: { text, final in
                             Task { @MainActor in self.model.update(source: source, text: text, final: final) }
+                        },
+                        onFailure: { problem in
+                            Task { @MainActor in self.captionsFailed(transcriber, problem) }
                         })
                 }
                 self.model.status = ""
@@ -764,6 +770,22 @@ final class LiveCaptionsController: NSObject, NSWindowDelegate {
                 self.model.status = "Live captions couldn't start: \(error.localizedDescription)"
                 self.stopTranscribers()
             }
+        }
+    }
+
+    /// The speech recognizer gave up during a call: start it again, instead of captions stopping without
+    /// a word. The recording isn't affected.
+    private func captionsFailed(_ transcriber: LiveTranscriber, _ problem: String) {
+        lock.lock()
+        let inUse = transcribers.values.contains { $0 === transcriber }
+        lock.unlock()
+        guard inUse else { return }  // already stopped, or replaced
+        log("Live captions stopped: \(problem)")
+        stopTranscribers()
+        model.status = "Live captions stopped. Starting again…"
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
+            guard let self, self.isOpen || self.pageVisible || self.listenAllCall else { return }
+            self.startIfNeeded()
         }
     }
 
@@ -900,38 +922,43 @@ final class CallCompanion: ObservableObject {
         process.standardOutput = out
         process.standardError = FileHandle.nullDevice
         process.standardInput = FileHandle.nullDevice
-        var buffer = Data()
-        out.fileHandleForReading.readabilityHandler = { [weak self] handle in
-            let chunk = handle.availableData
-            guard !chunk.isEmpty else { return }
-            buffer.append(chunk)
-            while let newline = buffer.firstIndex(of: 0x0A) {
-                let line = buffer.subdata(in: buffer.startIndex..<newline)
-                buffer.removeSubrange(buffer.startIndex...newline)
-                guard let event = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { continue }
-                DispatchQueue.main.async { self?.handle(event) }
-            }
-        }
-        process.terminationHandler = { [weak self] proc in
-            out.fileHandleForReading.readabilityHandler = nil
+        do {
+            try process.run()
+        } catch {
             try? FileManager.default.removeItem(at: file)
+            busy = false
+            askStatus = ""
+            answer = "Couldn't start ownscribe: \(error.localizedDescription)"
+            return
+        }
+        self.process = process
+        // Read to the end before finishing, so the last lines (the whole answer) are never missed.
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let handle = out.fileHandleForReading
+            var buffer = Data()
+            while true {
+                let chunk = handle.availableData
+                if chunk.isEmpty { break }  // end of output
+                buffer.append(chunk)
+                while let newline = buffer.firstIndex(of: 0x0A) {
+                    let line = buffer.subdata(in: buffer.startIndex..<newline)
+                    buffer.removeSubrange(buffer.startIndex...newline)
+                    guard let event = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { continue }
+                    DispatchQueue.main.async { self?.handle(event) }
+                }
+            }
+            process.waitUntilExit()
+            try? FileManager.default.removeItem(at: file)
+            let status = process.terminationStatus
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.busy = false
                 self.askStatus = ""
                 self.process = nil
-                if self.answer.isEmpty && proc.terminationStatus != 0 {
-                    self.answer = "The local model couldn't answer (status \(proc.terminationStatus))."
+                if self.answer.isEmpty && status != 0 {
+                    self.answer = "The local model couldn't answer (status \(status))."
                 }
             }
-        }
-        do {
-            try process.run()
-            self.process = process
-        } catch {
-            busy = false
-            askStatus = ""
-            answer = "Couldn't start ownscribe: \(error.localizedDescription)"
         }
     }
 

@@ -10,8 +10,10 @@ import SwiftUI
 
 enum OwnscribeJSON {
     /// Runs ownscribe with *args* in the background; *done* gets its output on the main
-    /// queue, or nil when it failed.
-    static func run(_ path: String, _ args: [String], done: @escaping (Data?) -> Void) {
+    /// queue, or nil when it failed. It's stopped after *timeout* seconds, for a job that would
+    /// otherwise hold up the next one. *started* gets the process, for one that may have to make way.
+    static func run(_ path: String, _ args: [String], timeout: TimeInterval? = nil,
+                    started: ((Process) -> Void)? = nil, done: @escaping (Data?) -> Void) {
         guard FileManager.default.isExecutableFile(atPath: path) else {
             done(nil)
             return
@@ -30,6 +32,14 @@ enum OwnscribeJSON {
             var data: Data?
             do {
                 try process.run()
+                if let started { DispatchQueue.main.async { started(process) } }
+                if let timeout {
+                    DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout) {
+                        guard process.isRunning else { return }
+                        process.terminate()
+                        DispatchQueue.main.async { log("Stopped ownscribe \(args.first ?? ""): it took too long") }
+                    }
+                }
                 let read = out.fileHandleForReading.readDataToEndOfFile()
                 process.waitUntilExit()
                 if process.terminationStatus == 0 { data = read }
@@ -44,6 +54,20 @@ enum OwnscribeJSON {
         guard let data else { return nil }
         return try? JSONDecoder().decode(type, from: data)
     }
+}
+
+/// Everything written to two pipes, read side by side: a program that fills one while only the other is
+/// being read would wait for ever.
+func readBoth(_ first: Pipe, _ second: Pipe) -> (Data, Data) {
+    final class Box { var data = Data() }
+    let box = Box()
+    let group = DispatchGroup()
+    DispatchQueue.global(qos: .userInitiated).async(group: group) {
+        box.data = first.fileHandleForReading.readDataToEndOfFile()
+    }
+    let other = second.fileHandleForReading.readDataToEndOfFile()
+    group.wait()
+    return (box.data, other)
 }
 
 private let isoMinutes: DateFormatter = {
@@ -459,15 +483,20 @@ final class PeopleStore: ObservableObject {
 
     func set(_ name: String, _ info: PersonInfo) {
         guard !root.isEmpty else { return }
-        reload()
+        guard var file = SafeFile.object(url) else {
+            log("\(url.path) can't be opened, so \(name) wasn't changed")
+            return
+        }
+        raw = file["people"] as? [String: Any] ?? [:]
         let key = raw.keys.first { $0.lowercased() == name.lowercased() } ?? name
         var entry = raw[key] as? [String: Any] ?? [:]  // keeps keys this version doesn't know
         entry["company"] = info.company.trimmingCharacters(in: .whitespaces)
         entry["project"] = info.project
         raw[key] = entry
+        file["people"] = raw
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if let data = try? JSONSerialization.data(withJSONObject: ["people": raw], options: [.prettyPrinted, .sortedKeys]) {
-            try? data.write(to: url)
+        if let data = try? JSONSerialization.data(withJSONObject: file, options: [.prettyPrinted, .sortedKeys]) {
+            SafeFile.write(data, to: url)
         }
         reload()
     }

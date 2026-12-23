@@ -6,8 +6,28 @@ set -euo pipefail
 APP_NAME="TeamsWatcher"
 export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 
-if pgrep -f "$HOME/.local/bin/ownscribe" >/dev/null 2>&1; then
-  echo "ownscribe is recording or processing right now. Re-run when it has finished." >&2
+# What ownscribe is doing now, as in teamswatcher-setup: "ownscribe mcp" (the read-only server that
+# Claude Code keeps running) doesn't count.
+ownscribe_jobs() {
+  ps -axww -o pid=,etime=,args= | OWNSCRIBE_EXE="$HOME/.local/bin/ownscribe" awk '
+    {
+      exe = ENVIRON["OWNSCRIBE_EXE"]
+      at = index($0, exe)
+      if (!at || $3 ~ /(^|\/)script$/) next
+      rest = substr($0, at + length(exe))
+      if (rest != "" && substr(rest, 1, 1) != " ") next
+      sub(/^ +/, "", rest)
+      if (rest ~ /^mcp( |$)/) next
+      if (rest == "" || rest ~ /^-/ || rest ~ /^(transcribe|resume|recover|import)( |$)/) what = "recording or transcribing a call"
+      else what = "ownscribe " substr(rest, 1, 80)
+      printf "  %s  %s  %s\n", $1, $2, what
+    }'
+}
+
+jobs="$(ownscribe_jobs)"
+if [[ -n "$jobs" ]]; then
+  printf '%s\n' "ownscribe is still running (process, running for, what):" "$jobs" >&2
+  echo "Re-run when it has finished." >&2
   exit 1
 fi
 
@@ -30,6 +50,9 @@ if [[ "$answer" =~ ^[Yy] ]]; then
 fi
 
 echo "Transcripts in ~/ownscribe were left in place."
+if [[ -d "$HOME/.local/share/ownscribe" ]]; then
+  echo "The voices you named are still in ~/.local/share/ownscribe; delete that folder to forget them."
+fi
 if command -v brew >/dev/null 2>&1 && brew list --formula teamswatcher >/dev/null 2>&1; then
   echo "To finish, run: brew uninstall teamswatcher"
 fi
