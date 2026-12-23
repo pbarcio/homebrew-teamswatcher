@@ -95,6 +95,8 @@ final class SetupModel: ObservableObject {
 
     let files = SetupModelFile.forThisMac
     var ownscribePath = ""
+    /// Whether a call is being recorded or processed, so the app shouldn't restart now.
+    var isBusy: () -> Bool = { false }
     private var timer: Timer?
     private var process: Process?
     private var cancelled = false
@@ -155,6 +157,47 @@ final class SetupModel: ObservableObject {
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { [weak self] _, _ in
             DispatchQueue.main.async { self?.refresh() }
         }
+    }
+
+    /// A permission left by an older copy of the app, signed differently, looks turned on in System Settings
+    /// but doesn't count, and macOS doesn't ask again. This clears the ones that are refused and reopens the
+    /// app, so it does. (The same as `tccutil reset` in Terminal; only for TeamsWatcher.)
+    func askAgain() {
+        guard !isBusy() else {
+            problem = "A call is being recorded or processed. Try again when it's done."
+            return
+        }
+        guard let id = Bundle.main.bundleIdentifier else { return }
+        let refused = (microphone == .denied ? ["Microphone"] : []) + (screen == .denied ? ["ScreenCapture"] : [])
+        guard !refused.isEmpty else { return }
+        cancel()
+        let script = """
+            for i in $(seq 1 50); do kill -0 "$PID" 2>/dev/null || break; sleep 0.2; done
+            kill -0 "$PID" 2>/dev/null && exit 1
+            # tccutil only knows apps that macOS has registered; a copy just dragged in may not be yet.
+            /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP"
+            for service in $SERVICES; do
+              for try in 1 2 3; do tccutil reset "$service" "$ID" >> "$LOG" 2>&1 && break; sleep 1; done
+            done
+            open "$APP"
+            """
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/bash")
+        process.arguments = ["-c", script]
+        process.environment = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": NSHomeDirectory(), "ID": id,
+                               "PID": String(ProcessInfo.processInfo.processIdentifier),
+                               "SERVICES": refused.joined(separator: " "), "APP": Bundle.main.bundlePath,
+                               "LOG": logDirectory + "/teamswatcher.log"]
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        do { try process.run() } catch {
+            problem = "Couldn't clear the old permissions: \(error.localizedDescription)"
+            return
+        }
+        log("Setup: asking again for \(refused.joined(separator: ", "))")
+        UserDefaults.standard.set(false, forKey: SetupController.doneKey)  // setup opens again
+        NSApp.terminate(nil)
     }
 
     private func open(_ pane: String) {
@@ -299,6 +342,16 @@ struct SetupView: View {
                     Button(model.fraction > 0.02 ? "Continue" : "Download") { model.download() }
                 }
             }
+            if model.microphone == .denied || model.screen == .denied {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Text("Already turned on in System Settings? That's from an older copy of TeamsWatcher.")
+                        .font(.callout).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    Button("Ask Again") { model.askAgain() }
+                        .help("Clears the old permission and reopens TeamsWatcher, so macOS asks again")
+                }
+                .padding(.horizontal, 4)
+            }
             if let problem = model.problem {
                 Text(problem).font(.callout).foregroundColor(Theme.badText).fixedSize(horizontal: false, vertical: true)
             }
@@ -328,8 +381,9 @@ final class SetupController: NSObject, NSWindowDelegate {
     /// Whether to show it at launch: the self-contained app, until everything needed is in place.
     static var needed: Bool { bundledOwnscribe != nil && !UserDefaults.standard.bool(forKey: doneKey) }
 
-    func show(_ ownscribePath: String, done: @escaping () -> Void) {
+    func show(_ ownscribePath: String, isBusy: @escaping () -> Bool, done: @escaping () -> Void) {
         self.done = done
+        model.isBusy = isBusy
         model.ownscribePath = ownscribePath
         if window == nil {
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 560),

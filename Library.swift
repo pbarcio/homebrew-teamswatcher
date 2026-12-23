@@ -2588,6 +2588,8 @@ struct MeetingDetailView: View {
     @State private var chapters: [ChapterItem] = []
     /// The model has listed this meeting's action items (maybe none).
     @State private var hasActionsFile = false
+    /// No action items were found in the transcript: the list holds nothing, or only what you added.
+    @State private var noneFound = false
     /// "Add one it missed": the item being typed, and who it's for.
     @State private var missed = ""
     @State private var missedOwner = ""
@@ -2882,13 +2884,22 @@ struct MeetingDetailView: View {
     /// This meeting's action items, shown beside the summary.
     private var meetingActions: [ActionEntry] { model.actions(of: meeting.id) }
 
+    /// The summary is written separately and can name tasks the list doesn't have. When the list came
+    /// out empty they're offered here, to add or leave: they're often not real commitments.
+    private var onlyInSummary: [String] {
+        guard noneFound, let summary, !model.isChecked(meeting.id) else { return [] }
+        let have = Set(meetingActions.map { $0.text.lowercased() })
+        return SummarySection.tasks(summary).filter { !have.contains($0.lowercased()) }
+    }
+
     @ViewBuilder private var actionsColumn: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text("Action items").font(.ui(.headline)).padding(.bottom, 6)
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     if meetingActions.isEmpty {
-                        Text("None found in this meeting.").font(.ui(.callout)).foregroundColor(.secondary)
+                        Text(onlyInSummary.isEmpty ? "None found in this meeting." : "No clear commitments in this meeting.")
+                            .font(.ui(.callout)).foregroundColor(.secondary)
                     }
                     ForEach(meetingActions) { entry in
                         Divider()
@@ -2906,6 +2917,20 @@ struct MeetingDetailView: View {
                             .help("Owner, date, project, not a commitment")
                         }
                         .padding(.vertical, 9)
+                    }
+                    if !onlyInSummary.isEmpty {
+                        Text("Mentioned in the summary").font(.ui(.caption)).foregroundColor(.secondary)
+                            .padding(.top, 14).padding(.bottom, 4)
+                        ForEach(onlyInSummary, id: \.self) { task in
+                            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                Text(task).font(.ui(.callout)).fixedSize(horizontal: false, vertical: true)
+                                Spacer(minLength: 0)
+                                Button("Add") { model.addMissed(meeting, text: task, owner: nil) }
+                                    .controlSize(.small)
+                                    .help("Add this to the action items")
+                            }
+                            .padding(.vertical, 5)
+                        }
                     }
                 }
             }
@@ -2964,7 +2989,10 @@ struct MeetingDetailView: View {
         }
         summary = MeetingFiles.summary(meeting.folder).flatMap { try? String(contentsOf: $0, encoding: .utf8) }
         loadSpeakerNotes()
-        hasActionsFile = FileManager.default.fileExists(atPath: ActionsFile.url(meeting.folder).path)
+        let actionsFile = ActionsFile.url(meeting.folder)
+        hasActionsFile = FileManager.default.fileExists(atPath: actionsFile.path)
+        let stored = (try? Data(contentsOf: actionsFile)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        noneFound = (stored?["items"] as? [[String: Any]])?.allSatisfy { $0["added"] as? Bool == true } ?? false
         template = MeetingFiles.template(meeting.folder)
         chapters = MeetingFiles.chapters(meeting.folder)
     }
@@ -3011,7 +3039,7 @@ struct MeetingDetailView: View {
                 HStack(alignment: .top, spacing: 16) {
                     if summaryCards {
                         SummaryCards(markdown: summary, chapters: chapters, query: query,
-                                     hideActionItems: !meetingActions.isEmpty) { seconds in
+                                     hideActionItems: !meetingActions.isEmpty || !onlyInSummary.isEmpty) { seconds in
                             model.show(meetingID: meeting.id, at: seconds)
                         }
                     } else {

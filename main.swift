@@ -943,15 +943,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         NotificationCenter.default.addObserver(forName: .twShowWelcome, object: nil, queue: .main) { [weak self] _ in
             self?.welcome.show { self?.openLibrary() }
         }
+        let busy = { [weak self] in self.map { $0.current != nil || !$0.processing.isEmpty } ?? false }
         NotificationCenter.default.addObserver(forName: .twShowSetup, object: nil, queue: .main) { [weak self] _ in
             guard let self else { return }
-            self.setup.show(self.config.ownscribeCommand) {}
+            self.setup.show(self.config.ownscribeCommand, isBusy: busy) {}
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
             guard let self else { return }
             let tour = { self.welcome.showOnce { self.openLibrary() } }
             if self.warnedAboutLocation() { return }
-            if SetupController.needed { self.setup.show(self.config.ownscribeCommand, done: tour) } else { tour() }
+            if SetupController.needed { self.setup.show(self.config.ownscribeCommand, isBusy: busy, done: tour) } else { tour() }
         }
         log("TeamsWatcher started. Config: \(configPath)")
         let watched = config.meetingApps.filter { $0.enabled }.map { $0.name }

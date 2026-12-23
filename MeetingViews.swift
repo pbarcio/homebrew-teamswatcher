@@ -179,6 +179,15 @@ struct SummarySection: Identifiable {
         return "doc.text"
     }
 
+    /// The tasks a summary lists under its action items, as plain text.
+    static func tasks(_ markdown: String) -> [String] {
+        parse(markdown).filter { $0.symbol == "checklist" && !$0.isEmpty }.flatMap(\.lines).compactMap { line in
+            guard let bullet = line.range(of: #"^\s*([*\-•]|\d+[.)])\s+(\[[ xX]\]\s+)?"#, options: .regularExpression) else { return nil }
+            let text = line[bullet.upperBound...].replacingOccurrences(of: "**", with: "").trimmingCharacters(in: .whitespaces)
+            return text.isEmpty || text.lowercased().hasPrefix("none") ? nil : text
+        }
+    }
+
     /// The "## Heading" sections of a summary; text before the first heading is its own section.
     static func parse(_ markdown: String) -> [SummarySection] {
         var sections: [SummarySection] = []

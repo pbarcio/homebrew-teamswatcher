@@ -47,7 +47,7 @@ The self-contained app is a disk image on the [Releases page](https://github.com
    osascript -e 'quit app "TeamsWatcher"'; sleep 2; rm -rf /Applications/TeamsWatcher.app ~/Applications/TeamsWatcher.app
    ```
 
-2. Clear the old app's permissions, so macOS asks again for the new one:
+2. Clear the old app's permissions, so macOS asks again for the new one (from 0.10.0, **Ask Again** in the setup window does this too):
 
    ```
    tccutil reset Microphone net.barcio.teamswatcher
