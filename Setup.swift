@@ -9,6 +9,9 @@ import UserNotifications
 
 extension Notification.Name {
     static let twShowSetup = Notification.Name("twShowSetup")
+    /// One of the AI models has just been downloaded.
+    static let twModelReady = Notification.Name("twModelReady")
+    static let twReportProblem = Notification.Name("twReportProblem")
 }
 
 /// Writes ~/.config/ownscribe/config.toml with the defaults for this Mac, by the same rules as
@@ -246,6 +249,7 @@ final class SetupModel: ObservableObject {
                 self.refresh()
                 return
             }
+            NotificationCenter.default.post(name: .twModelReady, object: nil)
             self.run(rest.dropFirst())
         }
     }
@@ -297,8 +301,8 @@ struct SetupView: View {
     private var modelDetail: String {
         if model.modelsReady { return "Downloaded. Everything runs on this Mac." }
         let size = SetupModel.size(model.total)
-        if model.downloading { return "\(Int(model.fraction * 100))% of about \(size). You can keep using your Mac." }
-        return "Two AI models that run on this Mac, chosen for its memory. About \(size), once."
+        if model.downloading { return "\(Int(model.fraction * 100))% of about \(size). Calls you record meanwhile are written up when it's done." }
+        return "Two AI models that run on this Mac, chosen for its memory. About \(size), once. You can record calls before it's done."
     }
 
     var body: some View {
@@ -371,6 +375,7 @@ struct SetupView: View {
 final class SetupController: NSObject, NSWindowDelegate {
     private var window: NSWindow?
     private let model = SetupModel()
+    var downloading: Bool { model.downloading }
     private var done: (() -> Void)?
     static let doneKey = "setupDone"
 

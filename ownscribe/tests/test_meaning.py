@@ -181,7 +181,7 @@ def test_a_follow_up_is_written_out_and_searched_for(tmp_path, capsys):
     events = _events(capsys.readouterr().out)
     assert {"event": "question", "text": "Who ordered the pizza for lunch?"} in events
     assert events[-1]["sources"][0]["title"] == "Standup"
-    assert "Pizza on Tuesday." in model.prompts[1][1]
+    assert "Pizza on Tuesday." not in model.prompts[1][1]  # the question has all it needs now
 
 
 def test_a_new_question_leaves_the_conversation_behind(tmp_path, capsys):

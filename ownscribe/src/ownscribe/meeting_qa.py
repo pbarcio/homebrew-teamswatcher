@@ -701,11 +701,14 @@ def _with_meaning(found: list[Passage], alike: list[Passage], meetings: list[Mee
     meetings), what the meetings were about comes first, in half the room."""
     from ownscribe.meaning import blend
 
+    # One word in common ("send") is no reason to read a passage when others match far better.
+    found = [p for p in found if p.score >= 0.4 * found[0].score]
     chosen = overview_passages(meetings, budget // 2) if overview else []
     have = {(p.meeting.folder, p.start, p.text) for p in chosen}
     rest = [p for p in blend(found, alike) if (p.meeting.folder, p.start, p.text) not in have]
     left = budget - sum(estimate_tokens(p.text) + 30 for p in chosen)
-    return chosen + select_passages(rest, left, max_passages=16, max_per_meeting=per_meeting)
+    # A smaller model (they get a smaller window) finds the answer more often among fewer passages.
+    return chosen + select_passages(rest, left, max_passages=16 if budget > 8000 else 8, max_per_meeting=per_meeting)
 
 
 def _projects(config: Config) -> dict[str, str]:
@@ -899,11 +902,10 @@ def _ask(config: Config, question: str, since: str | None, until: str | None, as
     elif history:
         out.emit("status", message="Reading your question…")
         written = stand_alone(question, history, summarizer)
-        if written.rstrip("?. ").lower() == question.rstrip("?. ").lower():
-            history = []  # a new question: what was said before would only get in the way
-        else:
+        if written.rstrip("?. ").lower() != question.rstrip("?. ").lower():
             question = written
             out.emit("question", text=question)
+        history = []  # it's all in the question now; the rest would only get in the way
 
     context = config.summarization.context_size or 8192
     # Passages the model reads. A large window (the 32k default) lets it see more of the
@@ -942,9 +944,6 @@ def _ask(config: Config, question: str, since: str | None, until: str | None, as
     if again:
         prompt = (f"You answered this question before:\n\n{history[-1].answer}\n\n{prompt}\n"
                   f"Answer it again the way {config.speakers.me_label or 'the user'} now asks: {again}")
-    elif history:
-        prompt = (f"What was asked before, only to understand the question (it isn't a source, so don't cite it):\n\n"
-                  f"{_conversation(history)}\n\n{prompt}")
     answer = _answer(config, out, system, prompt, summarizer)
     if answer is None:
         return 1

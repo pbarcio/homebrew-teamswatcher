@@ -10,7 +10,7 @@ Requires an Apple Silicon Mac with macOS 14.2 or later (live captions and dictat
 
 ## Install
 
-**The app:** download the disk image from the [latest release](https://github.com/pbarcio/homebrew-teamswatcher/releases/latest), open it, drag TeamsWatcher to Applications, eject it, and open TeamsWatcher from Applications. A setup window asks for the permissions and downloads the AI models (about 6.5 GB, or 23 GB with 32 GB of memory or more). It needs an Apple Silicon Mac with macOS 14.2 or later, and nothing else. Updates come through the app. Coming from Homebrew? See [Switching](#switching-from-the-homebrew-version-to-the-self-contained-app).
+**The app:** download the disk image from the [latest release](https://github.com/pbarcio/homebrew-teamswatcher/releases/latest), open it, drag TeamsWatcher to Applications, eject it, and open TeamsWatcher from Applications. A setup window asks for the permissions and downloads the AI models (about 6.5 GB, or 23 GB with 32 GB of memory or more). Calls you record before that's done are kept, and written up when it is. It needs an Apple Silicon Mac with macOS 14.2 or later, and nothing else. Updates come through the app. Coming from Homebrew? See [Switching](#switching-from-the-homebrew-version-to-the-self-contained-app).
 
 **With Homebrew** (still 0.9.0): you need Xcode Command Line Tools first (`xcode-select --install`), because Homebrew builds the app on your Mac.
 
@@ -229,7 +229,7 @@ The sidebar lists every meeting, grouped by date, project or type (click a heade
 | Edit | Find in the transcript (⌘F), search all meetings (⌥⌘F) |
 | View | A meeting's tabs (⌘1–⌘4), text size, the sidebar (⌃⌘S), full screen (⌃⌘F) |
 | Go | Every page (⇧⌘H Home, ⇧⌘I Inbox, ⇧⌘A Ask, ⇧⌘T I Owe, ⇧⌘W Waiting On, ⇧⌘P People, ⇧⌘J Project Status), previous and next meeting (⌘[ and ⌘]) |
-| Help | This page, the welcome tour, what's new, logs, and **Copy Support Details**: versions and permissions to paste when something's wrong (nothing about your meetings) |
+| Help | This page, the welcome tour, what's new, logs, **Report a Problem** (see [Reporting a problem](#reporting-a-problem)), and **Copy Support Details**: versions and permissions to paste when something's wrong (nothing about your meetings) |
 
 **A meeting's page** has four tabs (⌘1–⌘4). Chips under the title show the date, length, project, who was there and what's open. Share it with **Copy Summary**, **Save as PDF**, **Word Document** or **Add Action Items to Reminders**. When the audio was kept, a playback bar shows who talked when, with bookmarks and action items as pins.
 
@@ -288,9 +288,24 @@ During a call, **Live Captions** (⌥⌘L) opens a floating panel, and **Live no
 
 Captions use Apple's on-device speech recognition and translation. They're a preview: the saved transcript is still made by Whisper after the call.
 
+## Backup and restore
+
+**Settings › About › Back Up…** saves your meetings, emails, commitments, named voices and settings in one file, with saved audio if you want. AI models aren't in it. The file isn't encrypted: anyone who has it can read your meetings, so keep it somewhere private.
+
+**Restore…** puts a backup back, on this Mac or a new one. Meetings that are already there stay as they are and the missing ones are added. Settings and named voices are replaced; copies of the ones from before are kept in `~/.config/teamswatcher/before-restore-…`. Folders and the summary model stay as they are on that Mac.
+
+From Terminal: `ownscribe backup FILE [--audio]` and `ownscribe restore FILE`.
+
+## Reporting a problem
+
+**Help › Report a Problem…** makes a text file with versions, permissions, what the app did lately, errors and crashes. You see all of it first, and send it yourself. Transcripts, summaries, meeting names and people are left out.
+
 ## Ask
 
-Ask across your calls, emails and commitments ("what did we decide about the go-live date?", "what do I owe Dana?"). The local model answers from the best-matching passages and cites them; click a source to open the call at that moment, the email or the commitment. Answers take 10 to 30 seconds. The picker beside the question limits it to one project.
+Ask across your calls, emails and commitments ("what did we decide about the go-live date?", "what do I owe Dana?"). The local model answers from the best-matching passages and cites them; click a source to open the call at that moment, the email or the commitment. Answers take a few seconds to half a minute. The picker beside the question limits it to one project.
+
+- **By meaning.** Ask also finds passages that say the same thing in other words: a question about the budget finds "it'll cost forty thousand". This uses a small model on this Mac (EmbeddingGemma, about 330 MB, downloaded once in the background). The first time, it reads all your calls, which can take several minutes; after that, only new ones. Turn it off in **Settings › Notes**.
+- **Follow-ups.** Ask "who owns that?" or "shorter please" and it knows what you mean. Under the question you see what it looked for. The pencil button starts a new conversation.
 
 - Name a time to narrow it: "yesterday", "last week", "my last 3 meetings".
 - Matching is by words, so use the words that were said.
@@ -370,7 +385,7 @@ Everything is set in the app: **Settings** at the bottom of the sidebar, or ⌘,
 | **Recording** | What's written after each call, which apps start a recording, options during a call, the calendar, filing email from Mail and how far back, call prep and weekly digest, shortcuts in any app |
 | **People & Language** | Your name, telling voices apart, remembered voices, languages and translation, Spell These Correctly, the Whisper model |
 | **Notes** | The recordings folder, meeting names, the notes file and an extra copy, projects, Review Older Meetings, Quality, skipping short calls, Tidy |
-| **About** | Appearance (light by default), whether TeamsWatcher shows in the Dock and ⌘Tab, opening at login, version and updates, how much space meetings and AI models take, logs, the welcome tour |
+| **About** | Appearance (light by default), whether TeamsWatcher shows in the Dock and ⌘Tab, opening at login, version and updates, backup and restore, how much space meetings and AI models take, reporting a problem, logs, the welcome tour |
 
 Settings are stored in `~/.config/teamswatcher/config.json` and `~/.config/ownscribe/config.toml`. Updates never overwrite your changes to the latter; new defaults are saved alongside as `config.toml.new`.
 
@@ -405,7 +420,7 @@ Tell people when you're transcribing a call, especially clients; some places and
 
 | Path | What it is |
 |---|---|
-| `*.swift`, `Info.plist`, `build.sh` | The menu bar app: `main.swift` (menu, hotkeys, notifications), `Library.swift` (meetings window, commitments), `Home.swift`, `Inbox.swift`, `Prep.swift` (before a call), `CallNames.swift`, `Projects.swift` (project pages, Plan), `Integrations.swift` (calendar, Reminders), `Insights.swift`, `LiveCaptions.swift`, `Speakers.swift`, `Ask.swift`, `QuickSearch.swift`, `Draft.swift`, `Dictation.swift`, `Settings.swift`, `Welcome.swift`, `Setup.swift` and `Updater.swift` (self-contained app only) |
+| `*.swift`, `Info.plist`, `build.sh` | The menu bar app: `main.swift` (menu, hotkeys, notifications), `Library.swift` (meetings window, commitments), `Home.swift`, `Inbox.swift`, `Prep.swift` (before a call), `CallNames.swift`, `Projects.swift` (project pages, Plan), `Integrations.swift` (calendar, Reminders), `Insights.swift`, `LiveCaptions.swift`, `Speakers.swift`, `Ask.swift`, `QuickSearch.swift`, `Draft.swift`, `Dictation.swift`, `Settings.swift`, `Welcome.swift`, `Backup.swift`, `Report.swift`, `Setup.swift` and `Updater.swift` (self-contained app only) |
 | `ownscribe/` | The ownscribe fork: transcription, speakers, summaries, action items, commitments, emails, plans, `ask`, `update`, `correct`, Markdown export, the MCP server. See `ownscribe/FORK.md`. |
 | `ownscribe-config.toml` | Default transcription settings installed by setup |
 | `teamswatcher-setup`, `install.sh`, `uninstall.sh` | Setup and removal |

@@ -2,7 +2,8 @@
 //
 // Each question runs `ownscribe ask --json "<question>"`, which finds the relevant
 // passages and has the local model (llama.cpp) answer with numbered sources. Its output
-// is one JSON object per line: status, token (streamed answer text), answer, sources, error.
+// is one JSON object per line: status, question (a follow-up written out), token (streamed answer
+// text), answer, sources, error. The questions before it go along, so one can follow up on another.
 // Nothing leaves the Mac.
 
 import AppKit
@@ -57,6 +58,8 @@ extension AskSource {
 final class AskExchange: ObservableObject, Identifiable {
     let id = UUID()
     let question: String
+    /// A follow-up as it was searched for ("Who owns the pricing change?"), when that's not what was typed.
+    @Published var lookedFor: String?
     @Published var answer = ""
     @Published var status: String? = "Searching…"
     @Published var sources: [AskSource] = []
@@ -95,10 +98,13 @@ final class AskModel: ObservableObject {
         let question = (text ?? input).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !question.isEmpty, !busy else { return }
         input = ""
+        // Answered ones only, each as it was searched for. ownscribe takes the last few.
+        let earlier = exchanges.suffix(6).filter { $0.done && $0.error == nil && !$0.answer.isEmpty }
+            .map { ["question": $0.lookedFor ?? $0.question, "answer": $0.answer] }
         let exchange = AskExchange(question: question)
         exchanges.append(exchange)
         busy = true
-        run(question, exchange)
+        run(question, exchange, earlier: earlier)
     }
 
     func stop() {
@@ -110,7 +116,7 @@ final class AskModel: ObservableObject {
         exchanges.removeAll()
     }
 
-    private func run(_ question: String, _ exchange: AskExchange) {
+    private func run(_ question: String, _ exchange: AskExchange, earlier: [[String: String]]) {
         guard FileManager.default.isExecutableFile(atPath: ownscribePath) else {
             finish(exchange, status: -1, errorText: "ownscribe wasn't found at \(ownscribePath).")
             return
@@ -122,7 +128,8 @@ final class AskModel: ObservableObject {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: ownscribePath)
         let scope = folder.map { ["--folder", $0] } ?? (project.isEmpty ? [] : ["--project", project])
-        process.arguments = ["ask", "--json"] + scope + [question]
+        let history = earlier.isEmpty ? nil : try? JSONSerialization.data(withJSONObject: earlier)
+        process.arguments = ["ask", "--json"] + scope + (history == nil ? [] : ["--history", "-"]) + ["--", question]
         var env = ProcessInfo.processInfo.environment
         env["PATH"] = shellPath
         env["PYTHONUNBUFFERED"] = "1"
@@ -130,7 +137,8 @@ final class AskModel: ObservableObject {
         let output = Pipe()
         process.standardOutput = output
         process.standardError = (try? FileHandle(forWritingTo: errorURL)) ?? FileHandle.nullDevice
-        process.standardInput = FileHandle.nullDevice
+        let input = Pipe()  // not an argument: those can be seen by other programs
+        if history == nil { process.standardInput = FileHandle.nullDevice } else { process.standardInput = input }
 
         do {
             try process.run()
@@ -140,6 +148,12 @@ final class AskModel: ObservableObject {
             return
         }
         self.process = process
+        if let history {
+            DispatchQueue.global(qos: .userInitiated).async {
+                try? input.fileHandleForWriting.write(contentsOf: history)
+                try? input.fileHandleForWriting.close()
+            }
+        }
 
         // Read the JSON lines as they arrive, so the answer appears while it is written.
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -173,6 +187,8 @@ final class AskModel: ObservableObject {
         switch event {
         case "status":
             exchange.status = object["message"] as? String
+        case "question":
+            exchange.lookedFor = object["text"] as? String
         case "token":
             exchange.answer += object["text"] as? String ?? ""
         case "answer":
@@ -234,11 +250,11 @@ struct AskView: View {
                     Button {
                         model.clear()
                     } label: {
-                        Image(systemName: "trash").accessibilityLabel("Clear")
+                        Image(systemName: "square.and.pencil").accessibilityLabel("New Conversation")
                     }
                     .buttonStyle(.borderless)
                     .disabled(model.busy)
-                    .help("Clear these questions")
+                    .help("Clear these questions and start a new conversation")
                 }
                 if model.folder == nil {
                     let projects = ProjectsFile.names
@@ -252,7 +268,8 @@ struct AskView: View {
                         .help("Search everything, or just one project's calls and emails")
                     }
                 }
-                TextField(model.folder == nil ? "Ask about your calls, emails and to-dos…" : "Ask about this meeting…", text: $model.input, axis: .vertical)
+                TextField(!model.exchanges.isEmpty ? "Ask a follow-up, or something new…"
+                          : model.folder == nil ? "Ask about your calls, emails and to-dos…" : "Ask about this meeting…", text: $model.input, axis: .vertical)
                     .textFieldStyle(.roundedBorder)
                     .lineLimit(1...4)
                     .onSubmit { model.ask() }
@@ -276,7 +293,7 @@ struct AskIntro: View {
 
     static let blurb = """
         Answers come from the local model on this Mac and link to the call, email or commitment they're based on. \
-        Each question is answered on its own, so say what you mean in full. You can name a time, \
+        Ask in your own words, and follow up with things like "who owns that?". You can name a time, \
         like "yesterday", "last week" or "on Monday". If setup couldn't download the model, \
         the first question does (about 21 GB).
         """
@@ -310,6 +327,12 @@ struct ExchangeView: View {
             Text(exchange.question)
                 .font(.ui(.headline))
                 .textSelection(.enabled)
+            if let lookedFor = exchange.lookedFor {
+                Text("Looked for: \(lookedFor)")
+                    .font(.ui(.caption)).foregroundColor(.secondary)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if !exchange.answer.isEmpty {
                 Text(markdown(exchange.answer))
                     .textSelection(.enabled)

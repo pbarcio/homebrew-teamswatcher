@@ -179,7 +179,7 @@ def _write(pack: zipfile.ZipFile, info: zipfile.ZipInfo, target: Path) -> None:
     try:
         with os.fdopen(fd, "wb") as out, pack.open(info) as data:
             shutil.copyfileobj(data, out, 1 << 20)
-        os.chmod(name, 0o600 if target.name == "voices.json" else 0o644)
+        os.chmod(name, 0o600 if target.name in ("voices.json", "config.toml") else 0o644)
         with contextlib.suppress(ValueError, OverflowError):
             when = datetime(*info.date_time).timestamp()
             os.utime(name, (when, when))

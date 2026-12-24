@@ -31,6 +31,8 @@ _CONTEXT = 2048
 TOP_UP = 60
 #: Passages less alike than this have nothing to do with the question.
 FLOOR = 0.15
+#: Nor, when one is a clear match, ones this much less alike than it: a small model gets lost in them.
+_CLEAR = 0.6
 _BEST = 40  # by meaning, blended with those found by words
 _RANK = 20  # how fast a passage's place in either list stops counting
 
@@ -216,8 +218,9 @@ def _nearest(question: str, docs: list, embedder) -> list | None:
     table = np.frombuffer(b"".join(known[r.key] for r in rows), dtype="i1").reshape(len(rows), DIMENSIONS).astype("f4")
     alike = table @ asked / (np.linalg.norm(table, axis=1) * np.linalg.norm(asked) + 1e-9)
     out = []
+    best = float(alike.max())
     for i in np.argsort(-alike)[:_BEST]:
-        if alike[i] < FLOOR:
+        if alike[i] < max(FLOOR, _CLEAR * best):
             break
         row = rows[i]
         out.append(Passage(row.doc, row.text, row.start, kind=row.kind, score=float(alike[i])))

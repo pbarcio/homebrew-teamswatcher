@@ -144,6 +144,7 @@ final class SettingsModel: ObservableObject {
     @Published var actionItems = true
     @Published var chapters = true
     @Published var followupEmail = true
+    @Published var askByMeaning = true
     /// "" picks the summary style from the meeting's name.
     @Published var summaryTemplate = ""
     @Published var copyMode: CopyMode = .none
@@ -348,6 +349,7 @@ final class SettingsModel: ObservableObject {
         actionItems = values["export.action_items"] as? Bool ?? true
         chapters = values["export.chapters"] as? Bool ?? true
         followupEmail = values["export.followup_email"] as? Bool ?? true
+        askByMeaning = values["search.by_meaning"] as? Bool ?? true
         let template = values["summarization.template"] as? String ?? ""
         summaryTemplate = template == "auto" ? "" : template
         summaryModel = values["summarization.model"] as? String ?? SummaryModelOption.recommended.id
@@ -455,6 +457,7 @@ final class SettingsModel: ObservableObject {
             "export.action_items": actionItems,
             "export.chapters": chapters,
             "export.followup_email": followupEmail,
+            "search.by_meaning": askByMeaning,
             "summarization.template": summaryTemplate,
             "summarization.model": summaryModel,
             "summarization.context_size": SummaryModelOption.all.first { $0.id == summaryModel }?.context ?? summaryContext,
@@ -506,7 +509,7 @@ struct FolderRow: View {
 //
 // Four tabs, as in the redesign: Recording, People & Language, Notes, About.
 
-private func footnote(_ text: String) -> some View {
+func footnote(_ text: String) -> some View {
     Text(text).font(.ui(.caption)).foregroundStyle(.secondary)
 }
 
@@ -900,6 +903,13 @@ struct NotesTab: View {
                         FolderRow(title: "Copy to", path: $model.copyFolder)
                     }
                 }
+                Section("Ask") {
+                    Toggle(isOn: $model.askByMeaning) {
+                        Text("Find answers by meaning, not only by words")
+                        Text("A question about the budget also finds “it'll cost forty thousand”. Uses a small model "
+                             + "on this Mac, downloaded once (330 MB).")
+                    }
+                }
                 ProjectsSection(model: model)
                 if let backfill {
                     BackfillSection(runner: backfill)
@@ -1012,8 +1022,17 @@ struct AboutTab: View {
                     }
                 }
             }
+            BackupSection(model: .shared)
             StorageSection()
             Section("Troubleshooting") {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Something not working?")
+                        footnote("Makes a report to send to whoever helps you, without your meetings in it.")
+                    }
+                    Spacer()
+                    Button("Report a Problem…") { NotificationCenter.default.post(name: .twReportProblem, object: nil) }
+                }
                 HStack {
                     Text("Logs")
                     Spacer()

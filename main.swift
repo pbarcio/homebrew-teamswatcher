@@ -924,6 +924,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     var recoverAt: Date? = Date().addingTimeInterval(60)
     var recoverStarted: Date?
     var recovery: Process?
+    /// When to prepare new calls and emails for searching by meaning (`ownscribe meaning`), in a quiet moment.
+    var meaningAt = Date().addingTimeInterval(180)
+    var meaningRunning = false
+    var meaningRun: Process?
+    var reportWindow: NSWindow?
+    let reportModel = ReportModel()
     var lastCalendarCheck = Date.distantPast
     /// Calendar meetings already announced ("starts in 2 minutes").
     var announcedMeetings: Set<String> = []
@@ -1009,6 +1015,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             guard let self else { return }
             self.setup.show(self.config.ownscribeCommand, isBusy: busy) {}
         }
+        // A call that was recorded meanwhile is written up as soon as it can be.
+        NotificationCenter.default.addObserver(forName: .twModelReady, object: nil, queue: .main) { [weak self] _ in
+            self?.recoverAt = Date()
+        }
+        NotificationCenter.default.addObserver(forName: .twReportProblem, object: nil, queue: .main) { [weak self] _ in
+            self?.reportProblem()
+        }
+        BackupModel.shared.isBusy = { [weak self] in
+            guard let self else { return true }
+            return self.current != nil || !self.processing.isEmpty || self.recoverStarted != nil || self.backfill.running
+        }
+        BackupModel.shared.restored = { [weak self] in self?.backupRestored() }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
             guard let self else { return }
             let tour = { self.welcome.showOnce { self.openLibrary() } }
@@ -1486,11 +1504,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             checkWeeklyDigest()
         }
         if let at = recoverAt, now >= at, current == nil, processing.isEmpty, !backfill.running, !mailSyncRunning,
-           !updating {
+           !updating, BackupModel.shared.working == nil {
             recoverAt = nil
             recoverUnfinished()
         }
-        if config.mailSync, recoverStarted == nil, !updating, now.timeIntervalSince(lastMailSync) >= 900, current == nil, processing.isEmpty {
+        if now >= meaningAt, current == nil, processing.isEmpty, recoverStarted == nil, !backfill.running, !mailSyncRunning,
+           !updating, !setup.downloading, BackupModel.shared.working == nil {
+            prepareMeaning()
+        }
+        if config.mailSync, recoverStarted == nil, !updating, BackupModel.shared.working == nil, now.timeIntervalSince(lastMailSync) >= 900, current == nil, processing.isEmpty {
             lastMailSync = now
             syncMail()
         }
@@ -1708,6 +1730,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         refreshReviewCounts()
         if status != 0 { recoverSoon() }  // whatever was recorded is still there
         if current == nil && processing.isEmpty { resumeBackfillSoon() }
+        meaningAt = min(meaningAt, Date().addingTimeInterval(60))
+        if results["waiting"] == "models" {
+            log("Waiting for the AI models before writing up a call")
+            if setup.downloading {
+                notify("Call saved", "It's written up as soon as the AI models are downloaded.", openToday: false)
+            } else {
+                notify("Call saved", "To write it up, download the AI models in Setup.", openToday: false)
+                NotificationCenter.default.post(name: .twShowSetup, object: nil)
+            }
+            updateUI()
+            return
+        }
         if session.discard || results["discarded"] == "1" {
             updateUI()
             return
@@ -1778,9 +1812,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     /// A call started: finishing an earlier one waits until it's processed.
     private func makeWayForCall() {
+        if let meaningRun, meaningRun.isRunning { meaningRun.terminate() }  // carries on from there afterwards
         guard recoverStarted != nil else { return }
         recoverSoon()
         if let recovery, recovery.isRunning { recovery.terminate() }
+    }
+
+    /// Reads new calls and emails for searching by meaning in Ask, and gets its model the first time.
+    /// Done in a second when there's nothing new.
+    func prepareMeaning() {
+        guard !meaningRunning else { return }
+        meaningAt = Date().addingTimeInterval(6 * 3600)  // sooner after a call
+        // Not before the models that calls need.
+        guard bundledOwnscribe == nil || SetupModelFile.forThisMac.allSatisfy({ $0.ready }) else { return }
+        meaningRunning = true
+        OwnscribeJSON.run(config.ownscribeCommand, ["meaning", "--download", "--json"], started: { [weak self] process in
+            guard let self else { return }
+            self.meaningRun = process
+            if self.current != nil { process.terminate() }
+        }) { [weak self] data in
+            guard let self else { return }
+            self.meaningRunning = false
+            self.meaningRun = nil
+            let object = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+            if let read = object?["read"] as? Int {
+                if read > 0 { log("Search by meaning: \(read) new passages read") }
+            } else {
+                log("Search by meaning: stopped before it was done")
+                self.meaningAt = min(self.meaningAt, Date().addingTimeInterval(1800))
+            }
+        }
+    }
+
+    /// A backup was put back: everything on screen comes from what's on disk now.
+    func backupRestored() {
+        reloadConfig()
+        settingsModel.revert(to: config)
+        loadTranscriptionSettings()
+        libraryModel?.rootPath = expand(config.transcriptsDir)
+        reloadLibraryIfOpen()
+        refreshReviewCounts()
+        MyName.refresh(config.ownscribeCommand)
+        meaningAt = Date().addingTimeInterval(30)
     }
 
     /// Writes up recordings that were cut off (the Mac restarted, something crashed): `ownscribe recover`.
@@ -1797,6 +1870,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             guard let self else { return }
             self.recoverStarted = nil
             self.recovery = nil
+            self.meaningAt = min(self.meaningAt, Date().addingTimeInterval(60))
             let object = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
             let rows = object?["recordings"] as? [[String: Any]] ?? []
             if data == nil { log("Looking for calls that were cut off: stopped before it was done") }
@@ -1838,6 +1912,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     func applicationWillTerminate(_ notification: Notification) {
         // What it was on is picked up again next time.
         if let recovery, recovery.isRunning { recovery.terminate() }
+        if let meaningRun, meaningRun.isRunning { meaningRun.terminate() }
     }
 
     // MARK: Menu actions
@@ -3016,6 +3091,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         runShell("\"$TW_OWNSCRIBE\" settings set --json \"$TW_JSON\"", env: env) { status, output in
             model.saving = false
             if status == 0 {
+                if changes["search.by_meaning"] as? Bool == true { self.meaningAt = Date().addingTimeInterval(10) }
                 log("Transcription settings saved: \(changes.keys.sorted().joined(separator: ", "))")
                 model.savedTranscription(changes)
                 model.justSaved = true

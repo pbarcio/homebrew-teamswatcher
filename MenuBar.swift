@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import AVFoundation
 
 // The menu bar, shown while one of TeamsWatcher's windows is open. macOS also looks here for ⌘C, ⌘V
@@ -110,6 +111,7 @@ func makeMainMenu() -> NSMenu {
         m.add("Welcome Tour", #selector(AppDelegate.showTour))
         m.add("What's New", #selector(AppDelegate.openReleaseNotes))
         m.addItem(.separator())
+        m.add("Report a Problem…", #selector(AppDelegate.reportProblem))
         m.add("Copy Support Details", #selector(AppDelegate.copySupportDetails))
         m.add("Show Logs", #selector(AppDelegate.openLogs))
     }
@@ -248,8 +250,8 @@ extension AppDelegate: NSMenuItemValidation {
     @objc func openReleaseNotes() { NSWorkspace.shared.open(URL(string: projectPage + "/releases")!) }
     @objc func showTour() { NotificationCenter.default.post(name: .twShowWelcome, object: nil) }
 
-    /// Versions and permissions, to paste when asking for help. Nothing about your meetings.
-    @objc func copySupportDetails() {
+    /// Versions and permissions, for asking for help. Nothing about your meetings.
+    func supportDetails() -> [String] {
         let info = Bundle.main.infoDictionary ?? [:]
         let os = ProcessInfo.processInfo.operatingSystemVersion
         var size = 0
@@ -265,14 +267,38 @@ extension AppDelegate: NSMenuItemValidation {
         case .denied, .restricted: mic = "not allowed"
         default: mic = "not asked yet"
         }
-        let lines = [
+        let file = SummaryModelOption.configured?.file
+        return [
             "TeamsWatcher \(info["CFBundleShortVersionString"] as? String ?? "?") (\(InstallInfo.load().mode))",
             "macOS \(os.majorVersion).\(os.minorVersion).\(os.patchVersion)",
             "\(String(cString: chip)), \(ProcessInfo.processInfo.physicalMemory >> 30) GB memory, \(free / 1_000_000_000) GB free",
             "Microphone: \(mic)",
             "Screen & System Audio Recording: \(CGPreflightScreenCaptureAccess() ? "allowed" : "not allowed")",
             "Transcription tool: \(FileManager.default.isExecutableFile(atPath: config.ownscribeCommand) ? "found" : "missing")",
+            "Transcription model: \(SetupModelFile.forThisMac.first?.ready == true ? "downloaded" : "not downloaded")",
+            "Summary model: \(file.map { $0.id.components(separatedBy: "--").last ?? "" } ?? "your own")"
+                + (file.map { $0.ready ? "" : ", not downloaded" } ?? ""),
         ]
+    }
+
+    @objc func reportProblem() {
+        let window = reportWindow ?? {
+            let w = NSWindow(contentViewController: NSHostingController(rootView: ReportView(model: reportModel).themed()))
+            w.title = "Report a Problem"
+            w.styleMask = [.titled, .closable, .resizable]
+            w.isReleasedWhenClosed = false
+            w.setContentSize(NSSize(width: 620, height: 640))
+            w.center()
+            return w
+        }()
+        reportWindow = window
+        reportModel.collect(supportDetails())
+        NSApp.activate()
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    @objc func copySupportDetails() {
+        let lines = supportDetails()
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(lines.joined(separator: "\n"), forType: .string)
         showAlert("Support details copied", lines.joined(separator: "\n") + "\n\nPaste them into a message when you ask for help.")
