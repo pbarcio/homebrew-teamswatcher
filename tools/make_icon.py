@@ -1,63 +1,56 @@
-"""Draw the generic microphone app icon: python3 tools/make_icon.py AppIcon.png (needs Pillow)."""
-import sys
-from PIL import Image, ImageDraw, ImageFilter
+"""Draw the app icon: one bubble speaks, the other is the notes.
 
-S = 4                      # supersampling factor
-N = 1024 * S
-out = sys.argv[1]
+python3 tools/make_icon.py   writes AppIcon.png, and AppIcon-small.png with less detail for 16 and 32 points.
+Needs rsvg-convert (brew install librsvg).
+"""
+import subprocess
+from pathlib import Path
 
-def p(v):                  # 1024-grid units -> canvas pixels
-    return int(round(v * S))
+WHITE, PURPLE, CORAL = "#FFFFFF", "#5650CE", "#FF7A66"
+CREAM = ("#FFF8EE", "#FCE9D2")
+ROOT = Path(__file__).resolve().parent.parent
 
-canvas = Image.new("RGBA", (N, N), (0, 0, 0, 0))
+# The speaking bubble, around the middle of the tile. The notes bubble is its mirror image, lower down.
+BUBBLE = ("M-194 -292 H4 A106 106 0 0 1 110 -186 V-122 A106 106 0 0 1 4 -16 H-104 L-208 58 Q-230 74 -230 46 V-22 "
+          "A106 106 0 0 1 -300 -122 V-186 A106 106 0 0 1 -194 -292Z")
+MIRROR = 'transform="translate(0 232) scale(-1 1)"'
 
-# Soft drop shadow under the tile
-shadow = Image.new("RGBA", (N, N), (0, 0, 0, 0))
-ImageDraw.Draw(shadow).rounded_rectangle([p(100), p(118), p(924), p(942)], radius=p(185), fill=(0, 0, 0, 90))
-shadow = shadow.filter(ImageFilter.GaussianBlur(p(18)))
-canvas.alpha_composite(shadow)
 
-# Tile with a vertical gradient (indigo -> blue)
-top, bottom = (88, 86, 214), (40, 132, 245)
-grad = Image.new("RGBA", (N, N))
-gd = ImageDraw.Draw(grad)
-for y in range(N):
-    t = y / (N - 1)
-    gd.line([(0, y), (N, y)], fill=tuple(int(top[i] + (bottom[i] - top[i]) * t) for i in range(3)) + (255,))
-mask = Image.new("L", (N, N), 0)
-ImageDraw.Draw(mask).rounded_rectangle([p(100), p(100), p(924), p(924)], radius=p(185), fill=255)
-canvas.paste(grad, (0, 0), mask)
+def pill(x, y, w, h):
+    return f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="{min(w, h) / 2}" fill="{WHITE}"/>'
 
-# Microphone glyph (white)
-glyph = Image.new("RGBA", (N, N), (0, 0, 0, 0))
-g = ImageDraw.Draw(glyph)
-white = (255, 255, 255, 255)
-stroke = p(46)
-cx = 512
-# capsule head
-g.rounded_rectangle([p(cx - 100), p(228), p(cx + 100), p(566)], radius=p(100), fill=white)
-# holder: U-shaped arc (stroke centred on arc_r) plus short side arms
-arc_r = 170
-arc_cy = 470
-half = stroke // 2
-g.arc([p(cx - arc_r) - half, p(arc_cy - arc_r) - half, p(cx + arc_r) + half, p(arc_cy + arc_r) + half],
-      start=0, end=180, fill=white, width=stroke)
-for x in (cx - arc_r, cx + arc_r):
-    g.rectangle([p(x) - half, p(400), p(x) + half, p(arc_cy) + 1], fill=white)
-    g.ellipse([p(x) - half, p(400) - half, p(x) + half, p(400) + half], fill=white)
-# stem and base
-g.rectangle([p(cx) - half, p(arc_cy + arc_r) - 1, p(cx) + half, p(768)], fill=white)
-g.rounded_rectangle([p(cx - 126), p(746), p(cx + 126), p(792)], radius=p(23), fill=white)
-# grille slits cut into the capsule
-for y in (320, 384, 448):
-    g.rounded_rectangle([p(cx - 56), p(y - 9), p(cx + 56), p(y + 9)], radius=p(9), fill=(255, 255, 255, 0))
 
-# glyph shadow for depth
-gshadow = glyph.split()[3].filter(ImageFilter.GaussianBlur(p(10)))
-shade = Image.new("RGBA", (N, N), (20, 20, 80, 0))
-shade.putalpha(gshadow.point(lambda a: int(a * 0.35)))
-canvas.alpha_composite(shade, (0, p(8)))
-canvas.alpha_composite(glyph)
+def svg(small):
+    gap = 52 if small else 30
+    if small:
+        wave = [(-190, 84), (-100, 150), (-10, 84)]
+        thick, middle = 46, -184
+        lines = [pill(-36, 16, 262, 48), pill(-36, 100, 170, 48)]
+    else:
+        wave = [(-207, 56), (-151, 112), (-95, 160), (-39, 104), (17, 50)]
+        thick, middle = 30, -182
+        lines = [pill(-46, 6, 282, 32), pill(-46, 66, 282, 32), pill(-46, 126, 176, 32)]
+    bars = [pill(x - thick / 2, middle - h / 2, thick, h) for x, h in wave]
+    tile = 'x="100" y="100" width="824" height="824" rx="186"'
+    return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+<defs>
+<linearGradient id="tile" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="{CREAM[0]}"/><stop offset="1" stop-color="{CREAM[1]}"/></linearGradient>
+<filter id="soft" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="14"/></filter>
+<mask id="gap" maskUnits="userSpaceOnUse" x="-512" y="-512" width="1024" height="1024">
+<rect x="-512" y="-512" width="1024" height="1024" fill="#fff"/>
+<path d="{BUBBLE}" {MIRROR} fill="#000" stroke="#000" stroke-width="{gap * 2}" stroke-linejoin="round"/></mask>
+</defs>
+<rect {tile} transform="translate(0 12)" fill="#000" fill-opacity=".28" filter="url(#soft)"/>
+<rect {tile} fill="url(#tile)"/>
+<g transform="translate(512 512)">
+<g mask="url(#gap)"><path d="{BUBBLE}" fill="{PURPLE}"/></g>
+<path d="{BUBBLE}" {MIRROR} fill="{CORAL}"/>
+{"".join(bars + lines)}
+</g>
+</svg>'''
 
-canvas.resize((1024, 1024), Image.LANCZOS).save(out)
-print("saved", out)
+
+for name, small in (("AppIcon.png", False), ("AppIcon-small.png", True)):
+    subprocess.run(["rsvg-convert", "-w", "1024", "-h", "1024", "-o", str(ROOT / name)],
+                   input=svg(small).encode(), check=True)
+    print("saved", name)

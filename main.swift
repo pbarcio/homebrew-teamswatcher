@@ -214,7 +214,7 @@ struct Config: Codable, Equatable {
     /// Show how long the call has been recording beside the menu bar icon (off: it shows
     /// up in screen sharing).
     var menuBarTimer = false
-    /// While recording, keep the ordinary microphone icon instead of the red one (for screen sharing).
+    /// While recording, keep the ordinary icon instead of the red, moving one (for screen sharing).
     var quietMenuIcon = false
     /// "system" follows macOS; "light" or "dark" keeps TeamsWatcher that way.
     var appearance = "light"
@@ -868,6 +868,7 @@ struct MenuHeaderView: View {
 final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate, NSMenuDelegate {
     var config = Config()
     var statusItem: NSStatusItem!
+    private var iconPlayer: MenuIconPlayer?
     var timer: Timer?
 
     /// The two lines at the top of the menu: what TeamsWatcher is doing, and a detail.
@@ -1203,6 +1204,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     func buildMenu() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusItem.button?.imagePosition = .imageTrailing
+        iconPlayer = statusItem.button.map(MenuIconPlayer.init)
         statusItem.button?.font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
         let menu = NSMenu()
         menu.autoenablesItems = false
@@ -1312,6 +1314,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         } else if !button.title.isEmpty {
             button.title = ""
         }
+        iconPlayer?.place()
     }
 
     /// "Teams, Zoom and Webex"
@@ -1412,22 +1415,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     func updateUI() {
         guard let button = statusItem?.button else { return }
-        let symbol: String
+        func symbol(_ name: String) -> NSImage? { NSImage(systemSymbolName: name, accessibilityDescription: "TeamsWatcher") }
+        var icon = MenuIcon.idle as NSImage?
         var tint: NSColor? = nil
+        var frames: [NSImage]? = nil
+        let still = config.quietMenuIcon || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         if current != nil, bookmarkFlashUntil > Date() {
-            symbol = "bookmark.fill"
+            icon = symbol("bookmark.fill")
             tint = .systemOrange
         } else if current != nil {
-            symbol = config.quietMenuIcon ? "mic" : "mic.fill"
-            tint = config.quietMenuIcon ? nil : .systemRed
+            if !config.quietMenuIcon {
+                tint = .systemRed
+                frames = still ? nil : MenuIcon.recording
+            }
         } else if !processing.isEmpty {
-            symbol = "hourglass"
+            icon = symbol("hourglass")
+            frames = still ? nil : MenuIcon.writing
         } else if paused || skipCurrentCall {
-            symbol = "mic.slash"
-        } else {
-            symbol = "mic"
+            icon = MenuIcon.paused
         }
-        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "TeamsWatcher")
+        button.image = frames == nil ? icon : MenuIcon.blank
+        iconPlayer?.play(frames, tint: tint)
         button.contentTintColor = tint
         updateClock()
         updateHeader()

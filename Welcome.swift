@@ -21,7 +21,7 @@ let welcomePages: [WelcomePage] = [
     WelcomePage(id: 0, symbol: "mic.fill", tint: .red, title: "Calls are recorded on their own",
                 body: "When Teams, Zoom or Webex starts using the microphone, TeamsWatcher records the call. When it "
                     + "ends, it's transcribed and summarized on this Mac. Nothing leaves it.",
-                points: [("mic", "The menu bar microphone turns red while recording"),
+                points: [("waveform", "The menu bar icon turns red and moves while recording"),
                          ("bookmark", "⌃⌥B marks a moment to come back to"),
                          ("captions.bubble", "Live Captions show what's said as it's said")]),
     WelcomePage(id: 1, symbol: "sun.max.fill", tint: .orange, title: "Start the day on Today",

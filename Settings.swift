@@ -625,11 +625,11 @@ struct RecordingTab: View {
                 }
                 Toggle(isOn: $model.menuBarTimer) {
                     Text("Show the call's time in the menu bar")
-                    Text("Off, the menu bar shows only the red microphone. The menu bar appears when you share your whole screen.")
+                    Text("Off, the menu bar shows only the red icon. The menu bar appears when you share your whole screen.")
                 }
                 Toggle(isOn: $model.quietMenuIcon) {
                     Text("Keep the menu bar icon plain while recording")
-                    Text("A quieter menu bar: the usual microphone instead of the red one. macOS still shows "
+                    Text("A quieter menu bar: the usual icon instead of the red, moving one. macOS still shows "
                          + "its own microphone indicator while the mic is in use.")
                 }
                 Toggle("Show a notification when a call is done", isOn: $model.notifications)

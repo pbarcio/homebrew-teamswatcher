@@ -420,7 +420,7 @@ Tell people when you're transcribing a call, especially clients; some places and
 
 | Path | What it is |
 |---|---|
-| `*.swift`, `Info.plist`, `build.sh` | The menu bar app: `main.swift` (menu, hotkeys, notifications), `Library.swift` (meetings window, commitments), `Home.swift`, `Inbox.swift`, `Prep.swift` (before a call), `CallNames.swift`, `Projects.swift` (project pages, Plan), `Integrations.swift` (calendar, Reminders), `Insights.swift`, `LiveCaptions.swift`, `Speakers.swift`, `Ask.swift`, `QuickSearch.swift`, `Draft.swift`, `Dictation.swift`, `Settings.swift`, `Welcome.swift`, `Backup.swift`, `Report.swift`, `Setup.swift` and `Updater.swift` (self-contained app only) |
+| `*.swift`, `Info.plist`, `build.sh` | The menu bar app: `main.swift` (menu, hotkeys, notifications), `Library.swift` (meetings window, commitments), `Home.swift`, `Inbox.swift`, `Prep.swift` (before a call), `CallNames.swift`, `Projects.swift` (project pages, Plan), `Integrations.swift` (calendar, Reminders), `Insights.swift`, `LiveCaptions.swift`, `Speakers.swift`, `Ask.swift`, `QuickSearch.swift`, `Draft.swift`, `Dictation.swift`, `Settings.swift`, `Welcome.swift`, `Backup.swift`, `Report.swift`, `MenuIcon.swift`, `Setup.swift` and `Updater.swift` (self-contained app only) |
 | `ownscribe/` | The ownscribe fork: transcription, speakers, summaries, action items, commitments, emails, plans, `ask`, `update`, `correct`, Markdown export, the MCP server. See `ownscribe/FORK.md`. |
 | `ownscribe-config.toml` | Default transcription settings installed by setup |
 | `teamswatcher-setup`, `install.sh`, `uninstall.sh` | Setup and removal |
@@ -429,7 +429,7 @@ Tell people when you're transcribing a call, especially clients; some places and
 | `tools/bundle-app.sh`, `make-dmg.sh`, `publish-dmg.sh` | The self-contained app, its disk image and its GitHub release |
 | `docs/build-plan.md` | The phased plan for commitments, Home, email and project features |
 | `tools/screenshots/` | The README pictures, drawn with made-up data in `screens.html` and rendered to `docs/images/` by `node tools/screenshots/render.js` |
-| `AppIcon.png`, `tools/make_icon.py` | The app icon and the script that draws it |
+| `AppIcon.png`, `AppIcon-small.png`, `tools/make_icon.py` | The app icon, a simpler one for the smallest sizes, and the script that draws both |
 
 **Publishing a release:** commit, push, then `./release.sh 0.10.0` (the next version). It tags the commit, points the formula at the release and pushes; users get it from Check for Updates. The repo must stay public and named `homebrew-teamswatcher`.
 
