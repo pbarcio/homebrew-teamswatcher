@@ -11,6 +11,7 @@ extension Notification.Name {
     static let twShowSetup = Notification.Name("twShowSetup")
     /// One of the AI models has just been downloaded.
     static let twModelReady = Notification.Name("twModelReady")
+    static let twShowReference = Notification.Name("twShowReference")
     static let twReportProblem = Notification.Name("twReportProblem")
 }
 

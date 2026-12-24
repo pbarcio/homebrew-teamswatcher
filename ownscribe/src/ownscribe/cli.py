@@ -1724,15 +1724,39 @@ def email_list(ctx: click.Context, project: str | None) -> None:
 
 
 @cli.command("mcp")
+@click.option("--call", "tool", metavar="TOOL", help="Run one tool, print its answer and stop.")
+@click.option("--args", "arguments", default="{}", metavar="JSON", help="What to give that tool.")
 @click.pass_context
-def mcp_cmd(ctx: click.Context) -> None:
+def mcp_cmd(ctx: click.Context, tool: str | None, arguments: str) -> None:
     """Read-only MCP server (stdio) so Claude and other agents can search your meetings.
 
-    Add it to Claude Code with: claude mcp add ownscribe -- ownscribe mcp
+    Add it to Claude Code with: claude mcp add --scope user teamswatcher -- ownscribe mcp
     """
-    from ownscribe.mcp_server import serve
+    from ownscribe.mcp_server import call, serve
 
-    serve(ctx.obj["config"])
+    if tool is None:
+        serve(ctx.obj["config"])
+        return
+    try:
+        given = json.loads(arguments)
+    except ValueError as e:
+        raise click.ClickException(f"--args isn't JSON: {e}") from None
+    if not isinstance(given, dict):
+        raise click.ClickException("--args has to be a JSON object.")
+    text, failed = call(ctx.obj["config"], tool, given)
+    click.echo(text)
+    if failed:
+        ctx.exit(1)
+
+
+@cli.command("reference")
+@click.option("--json", "as_json", is_flag=True, help="The same as JSON.")
+def reference_cmd(as_json: bool) -> None:
+    """All commands and MCP tools, as a web page (TeamsWatcher shows it from its settings)."""
+    from ownscribe.reference import collect, page
+
+    data = collect(cli)
+    click.echo(json.dumps(data, ensure_ascii=False, indent=1) if as_json else page(data))
 
 
 @cli.group()

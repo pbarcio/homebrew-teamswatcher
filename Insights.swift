@@ -11,8 +11,8 @@ import SwiftUI
 enum OwnscribeJSON {
     /// Runs ownscribe with *args* in the background; *done* gets its output on the main
     /// queue, or nil when it failed. It's stopped after *timeout* seconds, for a job that would
-    /// otherwise hold up the next one. *started* gets the process, for one that may have to make way.
-    static func run(_ path: String, _ args: [String], timeout: TimeInterval? = nil,
+    /// otherwise hold up the next one. *evenIfFailed*: gives the output of a failed one too. *started* gets the process, for one that may have to make way.
+    static func run(_ path: String, _ args: [String], timeout: TimeInterval? = nil, evenIfFailed: Bool = false,
                     started: ((Process) -> Void)? = nil, done: @escaping (Data?) -> Void) {
         guard FileManager.default.isExecutableFile(atPath: path) else {
             done(nil)
@@ -42,7 +42,7 @@ enum OwnscribeJSON {
                 }
                 let read = out.fileHandleForReading.readDataToEndOfFile()
                 process.waitUntilExit()
-                if process.terminationStatus == 0 { data = read }
+                if process.terminationStatus == 0 || evenIfFailed { data = read }
             } catch {
                 data = nil
             }

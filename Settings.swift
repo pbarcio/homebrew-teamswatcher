@@ -1023,6 +1023,7 @@ struct AboutTab: View {
                 }
             }
             BackupSection(model: .shared)
+            AIAppsSection(command: BackupModel.shared.ownscribe())
             StorageSection()
             Section("Troubleshooting") {
                 HStack {

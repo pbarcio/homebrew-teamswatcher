@@ -111,6 +111,7 @@ func makeMainMenu() -> NSMenu {
         m.add("Welcome Tour", #selector(AppDelegate.showTour))
         m.add("What's New", #selector(AppDelegate.openReleaseNotes))
         m.addItem(.separator())
+        m.add("AI Tools and Commands", #selector(AppDelegate.showReference))
         m.add("Report a Problem…", #selector(AppDelegate.reportProblem))
         m.add("Copy Support Details", #selector(AppDelegate.copySupportDetails))
         m.add("Show Logs", #selector(AppDelegate.openLogs))
@@ -296,6 +297,8 @@ extension AppDelegate: NSMenuItemValidation {
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
     }
+
+    @objc func showReference() { reference.show(config.ownscribeCommand) }
 
     @objc func copySupportDetails() {
         let lines = supportDetails()

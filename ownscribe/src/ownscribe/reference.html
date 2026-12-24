@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>TeamsWatcher Reference</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<style>
+:root { color-scheme: light dark; --bg:#f4f5f9; --card:#fff; --ink:#1d1b33; --dim:#66647a; --line:#e2e2ec; --accent:#5650ce;
+  --soft:#ecebfb; --read:#11705f; --readbg:#dcf3ec; --change:#96500b; --changebg:#fdeed8; --code:#f1f1f7; }
+@media (prefers-color-scheme: dark) { :root { --bg:#17171f; --card:#21212c; --ink:#ececf4; --dim:#a3a2b5; --line:#34343f;
+  --accent:#a5a0ff; --soft:#2e2c4e; --read:#7fdcc4; --readbg:#173a33; --change:#f5bd79; --changebg:#43301a; --code:#2a2a36; } }
+* { box-sizing: border-box; }
+body { margin:0; background:var(--bg); color:var(--ink); font:14px/1.5 -apple-system, sans-serif; }
+main { max-width: 860px; margin: 0 auto; padding: 28px 24px 60px; }
+h1 { font-size: 24px; margin: 0 0 4px; } h2 { font-size: 17px; margin: 32px 0 4px; }
+p { margin: 0 0 12px; } .dim { color: var(--dim); }
+#find { width:100%; padding:9px 12px; font:inherit; color:inherit; background:var(--card); border:1px solid var(--line); border-radius:9px; }
+details { background:var(--card); border:1px solid var(--line); border-radius:10px; margin:8px 0; }
+summary { display:flex; gap:10px; align-items:baseline; padding:10px 14px; cursor:pointer; list-style:none; }
+summary::-webkit-details-marker { display:none; }
+summary:focus-visible, button:focus-visible, input:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+.tag { flex:none; width:68px; text-align:center; font-size:11px; font-weight:700; padding:2px 0; border-radius:6px; }
+.read { color:var(--read); background:var(--readbg); } .change { color:var(--change); background:var(--changebg); }
+.name { flex:none; font:600 13px ui-monospace, Menlo, monospace; }
+.short { color:var(--dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
+details[open] .short { visibility:hidden; }
+.body { padding:4px 14px 14px; border-top:1px solid var(--line); } .body p { margin:10px 0; }
+table { width:100%; border-collapse:collapse; margin:10px 0; }
+th { text-align:left; font-size:12px; color:var(--dim); font-weight:600; }
+th, td { padding:6px 12px 6px 0; border-bottom:1px solid var(--line); vertical-align:top; }
+td:first-child { font:12.5px ui-monospace, Menlo, monospace; } td input { width:100%; min-width:150px; }
+td input[type=checkbox] { width:auto; min-width:0; }
+input { font:inherit; color:inherit; background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:4px 8px; }
+pre { background:var(--code); border-radius:8px; padding:10px 12px; margin:10px 0; overflow:auto; max-height:420px;
+  font:12.5px/1.5 ui-monospace, Menlo, monospace; white-space:pre-wrap; overflow-wrap:anywhere; }
+button { font:inherit; font-weight:600; color:var(--accent); background:var(--soft); border:0; border-radius:7px; padding:5px 12px; cursor:pointer; }
+button:disabled { opacity:.5; cursor:default; }
+.row { display:flex; gap:8px; align-items:center; }
+</style></head><body><main>
+<h1>TeamsWatcher Reference</h1>
+<p class="dim">What the part behind the app can do. AI apps use the tools; Terminal and scripts use the commands.</p>
+<input id="find" type="search" placeholder="Find a tool or command" aria-label="Find a tool or command">
+<section id="tools"><h2>Tools for AI apps (MCP)</h2>
+<p class="dim">These only read your meetings. <span id="try"></span></p></section>
+<section id="prompts"><h2>Ready-made prompts for AI apps</h2></section>
+<section id="commands"><h2>Commands</h2>
+<p class="dim">For Terminal. The ones marked “Changes” write files, download something or record.
+<span id="where" hidden>TeamsWatcher keeps <code>ownscribe</code> inside itself, so in Terminal write this in its place:</span></p></section>
+<p id="none" class="dim" hidden>Nothing matches.</p>
+</main><script>
+const data = __DATA__;
+const app = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.teamswatcher;
+function el(tag, props, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) k in e ? e[k] = v : e.setAttribute(k, v);
+  e.append(...kids.filter(k => k != null));
+  return e;
+}
+function table(head, rows) {
+  return el('table', {}, el('thead', {}, el('tr', {}, ...head.map(h => el('th', {}, h)))), el('tbody', {}, ...rows));
+}
+function entry(section, name, reads, short, body) {
+  const d = el('details', {}, el('summary', {}, el('span', {className: 'tag ' + (reads ? 'read' : 'change')}, reads ? 'Reads' : 'Changes'),
+    el('span', {className: 'name'}, name), el('span', {className: 'short'}, short)), el('div', {className: 'body'}, ...body));
+  d.dataset.text = (name + ' ' + d.textContent).toLowerCase();
+  document.getElementById(section).append(d);
+}
+if (app) document.getElementById('try').textContent = 'Open one to try it on your own meetings: the answer stays in this window.';
+for (const tool of data.tools) {
+  const props = tool.inputSchema.properties || {}, required = tool.inputSchema.required || [], fields = {};
+  const rows = Object.entries(props).map(([key, p]) => {
+    const field = p.type === 'boolean' ? el('input', {type: 'checkbox', indeterminate: true, 'aria-label': key})
+      : el('input', {type: p.type === 'integer' ? 'number' : 'text', 'aria-label': key});
+    fields[key] = [field, p.type];
+    return el('tr', {}, el('td', {}, key), el('td', {}, p.type + (required.includes(key) ? ', required' : '')),
+      el('td', {}, p.description || ''), app ? el('td', {}, field) : null);
+  });
+  const body = [el('p', {}, tool.description)];
+  if (rows.length) body.push(table(['Name', 'Type', 'What it is', ...(app ? ['Try'] : [])], rows));
+  if (app) {
+    const out = el('pre', {hidden: true}), run = el('button', {}, 'Try It');
+    run.onclick = async () => {
+      const args = {};
+      for (const [key, [field, type]] of Object.entries(fields)) {
+        if (type === 'boolean') { if (!field.indeterminate) args[key] = field.checked; }
+        else if (field.value.trim()) args[key] = type === 'integer' ? Number(field.value) : field.value.trim();
+      }
+      const missing = required.filter(k => !(k in args));
+      out.hidden = false;
+      if (missing.length) { out.textContent = 'Fill in: ' + missing.join(', '); return; }
+      run.disabled = true; out.textContent = 'Working…';
+      try { out.textContent = await app.postMessage({tool: tool.name, args: JSON.stringify(args)}); }
+      catch (e) { out.textContent = String(e.message || e); }
+      run.disabled = false;
+    };
+    body.push(run, out);
+  }
+  entry('tools', tool.name, true, tool.description, body);
+}
+for (const p of data.prompts) entry('prompts', p.name, true, p.title, [el('p', {}, p.description),
+  p.arguments.length ? table(['Name', 'What it is'], p.arguments.map(a => el('tr', {}, el('td', {}, a.name), el('td', {}, a.description)))) : null]);
+if (data.program) {
+  const where = document.getElementById('where');
+  where.hidden = false;
+  where.parentElement.after(el('pre', {}, data.program));
+}
+for (const c of data.commands) {
+  const body = [el('p', {}, c.summary), ...c.text.split('\n\n').filter(Boolean).map(t => el('p', {}, t)), el('pre', {}, c.example)];
+  if (c.params.length) body.push(table(['Name', 'Type', 'What it does'], c.params.map(p => el('tr', {}, el('td', {}, p.name),
+    el('td', {}, p.type + (p.required ? ', required' : '') + (p.repeat ? ', can repeat' : '')),
+    el('td', {}, p.help + (p.default != null ? ' Default: ' + p.default + '.' : ''))))));
+  entry('commands', ('ownscribe ' + c.name).trim(), c.reads, c.summary, body);
+}
+document.getElementById('find').oninput = e => {
+  const words = e.target.value.toLowerCase().split(/\s+/).filter(Boolean);
+  let any = false;
+  for (const s of document.querySelectorAll('section')) {
+    let shown = false;
+    for (const d of s.querySelectorAll('details')) { d.hidden = !words.every(w => d.dataset.text.includes(w)); shown ||= !d.hidden; }
+    s.hidden = !shown; any ||= shown;
+  }
+  document.getElementById('none').hidden = any;
+};
+</script></body></html>

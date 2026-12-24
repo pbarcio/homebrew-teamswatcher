@@ -521,6 +521,15 @@ def handle(tools: MeetingTools, message: dict) -> dict | None:
     return {"jsonrpc": "2.0", "id": msg_id, "error": {"code": -32601, "message": f"Method not found: {method}"}}
 
 
+def call(config: Config, tool: str, arguments: dict) -> tuple[str, bool]:
+    """One tool's answer as text, and whether it failed."""
+    message = {"id": 1, "method": "tools/call", "params": {"name": tool, "arguments": arguments}}
+    reply = handle(MeetingTools(config), message)
+    if "error" in reply:
+        return reply["error"]["message"], True
+    return reply["result"]["content"][0]["text"], reply["result"]["isError"]
+
+
 def serve(config: Config, stdin=None, stdout=None) -> None:
     stdin = stdin or sys.stdin
     stdout = stdout or sys.stdout

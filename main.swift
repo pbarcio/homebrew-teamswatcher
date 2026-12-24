@@ -931,6 +931,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     var meaningRun: Process?
     var reportWindow: NSWindow?
     let reportModel = ReportModel()
+    let reference = ReferenceController()
     var lastCalendarCheck = Date.distantPast
     /// Calendar meetings already announced ("starts in 2 minutes").
     var announcedMeetings: Set<String> = []
@@ -1022,6 +1023,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         }
         NotificationCenter.default.addObserver(forName: .twReportProblem, object: nil, queue: .main) { [weak self] _ in
             self?.reportProblem()
+        }
+        NotificationCenter.default.addObserver(forName: .twShowReference, object: nil, queue: .main) { [weak self] _ in
+            self?.showReference()
         }
         BackupModel.shared.ownscribe = { [weak self] in self?.config.ownscribeCommand ?? "" }
         BackupModel.shared.isBusy = { [weak self] in

@@ -364,11 +364,11 @@ Everything is in the app, but `ownscribe` (in `~/.local/bin`) can do much of it 
 
 ## Claude and other AI agents (MCP)
 
-`ownscribe mcp` is a read-only MCP server for Claude Code or Claude desktop:
+Claude and other AI apps can search and read your meetings, if you connect them in **Settings › About › AI Apps and Commands**:
 
-```
-claude mcp add ownscribe -- ~/.local/bin/ownscribe mcp
-```
+- **Claude for Mac:** press **Connect…**, then quit and reopen Claude. **Disconnect** takes it out again.
+- **Claude Code:** press **Copy Command** and run it in Terminal. **Copy Settings** is for other apps that use MCP.
+- **Open Reference** lists every AI tool, which you can try on your own meetings there, and every Terminal command. Also in the **Help** menu, or `ownscribe reference`.
 
 Tools: `list_meetings`, `search_meetings`, `get_meeting`, `list_action_items`, `list_decisions`, `list_people`, `list_topics`, `project_status`, `weekly_digest` and `meeting_brief`. Prompts: **brief** (before a meeting), **recall** (what did we say about…) and **week** (your week).
 
@@ -385,7 +385,7 @@ Everything is set in the app: **Settings** at the bottom of the sidebar, or ⌘,
 | **Recording** | What's written after each call, which apps start a recording, options during a call, the calendar, filing email from Mail and how far back, call prep and weekly digest, shortcuts in any app |
 | **People & Language** | Your name, telling voices apart, remembered voices, languages and translation, Spell These Correctly, the Whisper model |
 | **Notes** | The recordings folder, meeting names, the notes file and an extra copy, projects, Review Older Meetings, Quality, skipping short calls, Tidy |
-| **About** | Appearance (light by default), whether TeamsWatcher shows in the Dock and ⌘Tab, opening at login, version and updates, backup and restore, how much space meetings and AI models take, reporting a problem, logs, the welcome tour |
+| **About** | Appearance (light by default), whether TeamsWatcher shows in the Dock and ⌘Tab, opening at login, version and updates, backup and restore, connecting AI apps, how much space meetings and AI models take, reporting a problem, logs, the welcome tour |
 
 Settings are stored in `~/.config/teamswatcher/config.json` and `~/.config/ownscribe/config.toml`. Updates never overwrite your changes to the latter; new defaults are saved alongside as `config.toml.new`.
 
@@ -420,7 +420,7 @@ Tell people when you're transcribing a call, especially clients; some places and
 
 | Path | What it is |
 |---|---|
-| `*.swift`, `Info.plist`, `build.sh` | The menu bar app: `main.swift` (menu, hotkeys, notifications), `Library.swift` (meetings window, commitments), `Home.swift`, `Inbox.swift`, `Prep.swift` (before a call), `CallNames.swift`, `Projects.swift` (project pages, Plan), `Integrations.swift` (calendar, Reminders), `Insights.swift`, `LiveCaptions.swift`, `Speakers.swift`, `Ask.swift`, `QuickSearch.swift`, `Draft.swift`, `Dictation.swift`, `Settings.swift`, `Welcome.swift`, `Backup.swift`, `Report.swift`, `MenuIcon.swift`, `Setup.swift` and `Updater.swift` (self-contained app only) |
+| `*.swift`, `Info.plist`, `build.sh` | The menu bar app: `main.swift` (menu, hotkeys, notifications), `Library.swift` (meetings window, commitments), `Home.swift`, `Inbox.swift`, `Prep.swift` (before a call), `CallNames.swift`, `Projects.swift` (project pages, Plan), `Integrations.swift` (calendar, Reminders), `Insights.swift`, `LiveCaptions.swift`, `Speakers.swift`, `Ask.swift`, `QuickSearch.swift`, `Draft.swift`, `Dictation.swift`, `Settings.swift`, `Welcome.swift`, `Backup.swift`, `Report.swift`, `MenuIcon.swift`, `Reference.swift`, `Setup.swift` and `Updater.swift` (self-contained app only) |
 | `ownscribe/` | The ownscribe fork: transcription, speakers, summaries, action items, commitments, emails, plans, `ask`, `update`, `correct`, Markdown export, the MCP server. See `ownscribe/FORK.md`. |
 | `ownscribe-config.toml` | Default transcription settings installed by setup |
 | `teamswatcher-setup`, `install.sh`, `uninstall.sh` | Setup and removal |

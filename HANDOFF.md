@@ -16,7 +16,7 @@ TeamsWatcher is a Mac menu bar app meant to be one place for calls, email and to
 2. It transcribes the call with the speakers labeled, and writes a summary, action items, chapters and a follow-up email draft with a local model.
 3. Action items, filed emails and typed items become one list of commitments, shown as I Owe and Waiting On, by project.
 
-Around that: Home, an Inbox for sorting, a prep page before calls, project pages, People, Ask, live captions and translation, dictation, reply drafts, quick search, filing from Apple Mail, and a read-only MCP server.
+Around that: Home, an Inbox for sorting, a prep page before calls, project pages, People, Ask, live captions and translation, dictation, reply drafts, quick search, filing from Apple Mail, and a read-only MCP server (off until connected in Settings › About, where `reference.py` also shows every tool and command).
 
 ## How it's built
 
