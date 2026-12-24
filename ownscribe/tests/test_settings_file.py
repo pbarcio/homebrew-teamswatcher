@@ -145,3 +145,11 @@ def test_cli_show_and_set(tmp_path):
         bad = runner.invoke(cli, ["settings", "set", "--json", '{"speakers.them": 3}'])
         assert bad.exit_code == 1
         assert "must be a str" in bad.output
+
+
+def test_choosing_the_summary_model_sets_its_memory_too():
+    out = TEMPLATE.read_text()
+    out = set_value(out, "summarization.model", "hf:owner/repo/small.gguf")
+    out = set_value(out, "summarization.context_size", 16384)
+    data = tomllib.loads(out)["summarization"]
+    assert data["model"] == "hf:owner/repo/small.gguf" and data["context_size"] == 16384

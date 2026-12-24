@@ -67,16 +67,11 @@ struct SetupModelFile: Identifiable {
     }
 
     static var forThisMac: [SetupModelFile] {
-        let small = ProcessInfo.processInfo.physicalMemory < 32 << 30
+        let summaries = SummaryModelOption.configured  // nil: your own, which downloads on first use
         return [
             SetupModelFile(id: "models--mlx-community--whisper-large-v3-turbo", title: "Transcription",
                            bytes: 1_610_000_000, warmup: ["warmup", "--language", "en"]),
-            small
-                ? SetupModelFile(id: "models--bartowski--Meta-Llama-3.1-8B-Instruct-GGUF", title: "Summaries",
-                                 bytes: 4_920_000_000, warmup: ["warmup", "--summary-model"])
-                : SetupModelFile(id: "models--bartowski--Qwen_Qwen3.6-35B-A3B-GGUF", title: "Summaries",
-                                 bytes: 21_000_000_000, warmup: ["warmup", "--summary-model"]),
-        ]
+        ] + (summaries.map { [$0.file] } ?? [])
     }
 }
 
@@ -93,7 +88,7 @@ final class SetupModel: ObservableObject {
     @Published var problem: String?
     @Published var openAtLogin = true
 
-    let files = SetupModelFile.forThisMac
+    private(set) var files = SetupModelFile.forThisMac
     var ownscribePath = ""
     /// Whether a call is being recorded or processed, so the app shouldn't restart now.
     var isBusy: () -> Bool = { false }
@@ -105,6 +100,7 @@ final class SetupModel: ObservableObject {
     var finished: Bool { microphone == .allowed && screen == .allowed && modelsReady }
 
     func start() {
+        if !downloading { files = SetupModelFile.forThisMac }  // the summary model can be changed in Settings
         refresh()
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.refresh() }

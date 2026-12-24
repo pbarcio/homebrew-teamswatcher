@@ -90,3 +90,33 @@ def test_cli(tmp_path, monkeypatch):
     result = CliRunner().invoke(cli, ["people", "merge", "Anton", "Anton Vessios", "--json"])
     assert result.exit_code == 0, result.output
     assert len(json.loads(result.output)["meetings"]) == 1
+
+
+def test_a_corrected_name_changes_in_the_summary_but_not_in_what_was_said(tmp_path):
+    notes = tmp_path / "notes"
+    folder = _meeting(notes, "2026-11-20 Fri 10.00 – Vendor sync", "Arther")
+    (folder / "Summary.md").write_text("## Summary\nArther's plan: Arther sends it. Artherton is a town.\n")
+    (folder / "Transcript.md").write_text("# Transcript\n\n**Arther** [00:04]\nArther here.\n")
+    (folder / "Notes.md").write_text("---\ntitle: \"Vendor sync\"\n---\n\nArther agreed.\n\n## Transcript\n\n"
+                                     "**Arther** [00:04]\nArther here.\n")
+    (folder / "chapters.json").write_text(json.dumps({"chapters": [{"title": "Plan", "summary": "Arther explains"}]}))
+    write_actions(folder, [ActionItem("Send it to Arther", owner="Arther")])
+
+    merge_people(notes, "Arther", "Arthur", me="Robin", library=FakeLibrary(), index_cache=tmp_path / "c.json")
+
+    assert "Arthur's plan: Arthur sends it. Artherton is a town." in (folder / "Summary.md").read_text()
+    assert "**Arthur** [00:04]\nArther here." in (folder / "Transcript.md").read_text()
+    said = (folder / "Notes.md").read_text()
+    assert "Arthur agreed." in said and "**Arthur** [00:04]\nArther here." in said
+    assert "Arthur explains" in (folder / "chapters.json").read_text()
+    item = read_actions(folder)[0]
+    assert item.text == "Send it to Arthur" and item.owner == "Arthur"
+
+
+def test_a_name_someone_else_shares_stays_in_the_summary(tmp_path):
+    from ownscribe.speakers.rename import _prose_names
+
+    assert _prose_names({"Sam": "Samir Rao"}, ["Sam", "Sam Fox"]) == {}
+    assert _prose_names({"Arthur": "Arthur Nettleton"}, ["Arthur"]) == {}
+    assert _prose_names({"Speaker 2": "Dana"}, ["Speaker 2"]) == {}
+    assert _prose_names({"Dana Fox": "Dana Reed"}, ["Dana Fox", "Robin"]) == {"Dana Fox": "Dana Reed"}

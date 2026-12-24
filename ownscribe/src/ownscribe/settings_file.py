@@ -40,6 +40,8 @@ EDITABLE: dict[str, type] = {
     "export.followup_email": bool,
     "export.chapters": bool,
     "summarization.template": str,
+    "summarization.model": str,
+    "summarization.context_size": int,
 }
 
 _SECTION_RE = re.compile(r"^\s*\[([^\[\]]+)\]\s*(#.*)?$")

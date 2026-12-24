@@ -53,6 +53,48 @@ def _rename_markdown(text: str, names: dict[str, str]) -> str:
     return text
 
 
+def _prose_names(names: dict[str, str], people: list[str]) -> dict[str, str]:
+    """The renames that also apply to what's written about someone ("Arther agreed to..."). Not when
+    the old name is still right on its own ("Arthur" for "Arthur Nettleton") or could be someone else's."""
+    out = {}
+    for old, new in names.items():
+        words = old.lower().split()
+        if old.startswith("Speaker ") or old in ("Them", "Me") or len(old) < 3 or not old[0].isupper():
+            continue
+        if new.lower().split()[: len(words)] == words:
+            continue
+        others = [p for p in people if p not in (old, new)]
+        if any(set(words) & set(p.lower().split()) for p in others):
+            continue
+        out[old] = new
+    return out
+
+
+def _rename_prose(text: str, names: dict[str, str]) -> str:
+    """Names in what was written about the meeting. What people said, below "Transcript", stays as it was."""
+    heading = re.search(r"^#{1,3} Transcript\s*$", text, re.MULTILINE)
+    end = heading.start() if heading else len(text)
+    written, said = text[:end], text[end:]
+    for old, new in names.items():
+        written = _mention_re(old).sub(lambda _, new=new: new, written)
+    return written + said
+
+
+def _rename_json_prose(text: str, names: dict[str, str]) -> str:
+    """The same for the written fields of chapters.json and actions.json."""
+    data = json.loads(text)
+
+    def walk(node):
+        if isinstance(node, dict):
+            return {k: walk(v) if isinstance(v, dict | list) or k in ("title", "summary", "gist", "text") else v
+                    for k, v in node.items()}
+        if isinstance(node, list):
+            return [walk(v) for v in node]
+        return _rename_prose(node, names) if isinstance(node, str) else node
+
+    return json.dumps(walk(data), indent=2, ensure_ascii=False)
+
+
 def _rename_front_matter(text: str, names: dict[str, str]) -> str:
     match = _FRONT_SPEAKERS_RE.search(text.split("\n---", 1)[0] if text.startswith("---") else "")
     if not match:
@@ -130,6 +172,17 @@ def rename_speakers(
     for path in (find_transcript(folder, ("json",)), find_summary(folder, ("json",))):
         if path is not None:
             _rewrite(path, lambda t: _rename_json_transcript(t, names), result)
+
+    people = [s.get("label") or "" for s in (record or {}).get("speakers", [])] + ([me_label] if me_label else [])
+    prose = _prose_names(names, people)
+    if prose:
+        written = [find_summary(folder, ("md",)), find_notes(folder), folder / "Follow-up.md", *(extra_notes or [])]
+        for path in written:
+            if path is not None and path.is_file():
+                _rewrite(path, lambda t: _rename_prose(t, prose), result)
+        for name in ("chapters.json", "actions.json"):
+            if (folder / name).is_file():
+                _rewrite(folder / name, lambda t: _rename_json_prose(t, prose), result)
 
     if record is not None:
         merged: list[dict] = []

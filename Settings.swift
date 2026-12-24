@@ -35,6 +35,49 @@ let knownWhisperModels: [WhisperModelOption] = [
     WhisperModelOption(tag: "small", label: "Small (fastest, least accurate)"),
 ]
 
+/// A model that writes summaries, action items and answers.
+struct SummaryModelOption: Identifiable {
+    let id: String  // as in config.toml
+    let folder: String  // in Hugging Face's cache
+    let name: String
+    let detail: String
+    let bytes: Int64
+    let context: Int
+    let memory: UInt64  // the least a Mac needs, in GB
+
+    var fits: Bool { ProcessInfo.processInfo.physicalMemory >> 30 >= memory }
+
+    static let large = SummaryModelOption(
+        id: "hf:bartowski/Qwen_Qwen3.6-35B-A3B-GGUF/Qwen_Qwen3.6-35B-A3B-Q4_K_M.gguf",
+        folder: "models--bartowski--Qwen_Qwen3.6-35B-A3B-GGUF",
+        name: "Qwen 3.6 35B", detail: "best, 21 GB", bytes: 21_000_000_000, context: 32768, memory: 32)
+    static let small = SummaryModelOption(
+        id: "hf:bartowski/Meta-Llama-3.1-8B-Instruct-GGUF/Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf",
+        folder: "models--bartowski--Meta-Llama-3.1-8B-Instruct-GGUF",
+        name: "Llama 3.1 8B", detail: "lighter, 5 GB", bytes: 4_920_000_000, context: 16384, memory: 8)
+    static let all = [large, small]
+    static var recommended: SummaryModelOption { large.fits ? large : small }
+
+    /// The one in config.toml, or nil when it's one that isn't listed here.
+    static var configured: SummaryModelOption? {
+        guard let text = try? String(contentsOfFile: expand("~/.config/ownscribe/config.toml"), encoding: .utf8) else {
+            return recommended
+        }
+        var section = ""
+        for line in text.components(separatedBy: .newlines) {
+            let line = line.trimmingCharacters(in: .whitespaces)
+            if line.hasPrefix("[") { section = line }
+            guard section.hasPrefix("[summarization]"), line.hasPrefix("model") else { continue }
+            return all.first { line.contains("\"\($0.id)\"") }
+        }
+        return recommended
+    }
+
+    var file: SetupModelFile {
+        SetupModelFile(id: folder, title: "Summaries", bytes: bytes, warmup: ["warmup", "--summary-model"])
+    }
+}
+
 final class SettingsModel: ObservableObject {
     // TeamsWatcher (config.json)
     @Published var saveRecording = false
@@ -88,6 +131,8 @@ final class SettingsModel: ObservableObject {
     @Published var otherLanguages = ""
     @Published var translateToEnglish = true
     @Published var model = "large-v3-turbo"
+    @Published var summaryModel = SummaryModelOption.recommended.id
+    private var summaryContext = 0  // of a model that isn't listed here
     @Published var vocabulary = ""
     @Published var hotwords = ""
     @Published var outputDir = "~/ownscribe"
@@ -253,6 +298,12 @@ final class SettingsModel: ObservableObject {
 
     /// These are saved now.
     func savedTranscription(_ changes: [String: Any]) {
+        if let id = changes["summarization.model"] as? String {
+            UserDefaults.standard.set(id, forKey: "summaryModelChosen")  // updates leave it alone
+            if bundledOwnscribe != nil, let option = SummaryModelOption.all.first(where: { $0.id == id }), !option.file.ready {
+                NotificationCenter.default.post(name: .twShowSetup, object: nil)  // to download it
+            }
+        }
         loadTranscription(loadedTranscription.merging(changes) { _, new in new })
     }
 
@@ -296,6 +347,8 @@ final class SettingsModel: ObservableObject {
         followupEmail = values["export.followup_email"] as? Bool ?? true
         let template = values["summarization.template"] as? String ?? ""
         summaryTemplate = template == "auto" ? "" : template
+        summaryModel = values["summarization.model"] as? String ?? SummaryModelOption.recommended.id
+        summaryContext = values["summarization.context_size"] as? Int ?? 0
 
         let copyTo = (values["export.copy_to"] as? String ?? "").trimmingCharacters(in: .whitespaces)
         switch copyTo.lowercased() {
@@ -400,6 +453,8 @@ final class SettingsModel: ObservableObject {
             "export.chapters": chapters,
             "export.followup_email": followupEmail,
             "summarization.template": summaryTemplate,
+            "summarization.model": summaryModel,
+            "summarization.context_size": SummaryModelOption.all.first { $0.id == summaryModel }?.context ?? summaryContext,
         ]
     }
 }
@@ -492,6 +547,18 @@ struct RecordingTab: View {
                         }
                     }
                     .disabled(!model.transcriptionLoaded)
+                    Picker("Summary model", selection: $model.summaryModel) {
+                        ForEach(SummaryModelOption.all) { option in
+                            Text(option.fits ? "\(option.name) (\(option.detail))"
+                                 : "\(option.name) (needs \(option.memory) GB of memory)")
+                                .tag(option.id)
+                                .selectionDisabled(!option.fits)
+                        }
+                        if !SummaryModelOption.all.contains(where: { $0.id == model.summaryModel }) {
+                            Text(model.summaryModel.components(separatedBy: "/").last ?? "").tag(model.summaryModel)
+                        }
+                    }
+                    .disabled(!model.transcriptionLoaded)
                     Toggle("List action items (who, what, by when)", isOn: $model.actionItems)
                         .disabled(!model.transcriptionLoaded)
                     Toggle("Split the meeting into chapters", isOn: $model.chapters)
@@ -506,10 +573,8 @@ struct RecordingTab: View {
             } header: {
                 Text("For each call")
             } footer: {
-                footnote((ProcessInfo.processInfo.physicalMemory < 32 << 30
-                          ? "Written by a local AI model (Llama 3.1 8B, the smaller one for this Mac's memory); the first call downloads it, about 5 GB. "
-                          : "Written by a local AI model (Qwen 3.6); the first call downloads it, about 21 GB. ")
-                         + "Nothing leaves the Mac. The follow-up email is a draft and is never sent by itself.")
+                footnote("The summary model also lists action items, drafts emails and answers questions. One you haven't "
+                         + "used yet is downloaded once. Nothing leaves the Mac. The follow-up email is a draft and is never sent by itself.")
             }
 
             Section {
@@ -1007,7 +1072,9 @@ struct StorageSection: View {
                 use.meetings += size
                 if ["wav", "flac", "m4a"].contains(file.pathExtension.lowercased()) { use.audio += size }
             }
-            use.models = SetupModelFile.forThisMac.reduce(0) { $0 + $1.downloaded }
+            let summaries = SummaryModelOption.all.map(\.file)
+            let others = SetupModelFile.forThisMac.filter { file in !summaries.contains { $0.id == file.id } }
+            use.models = (summaries + others).reduce(0) { $0 + $1.downloaded }
             use.free = (try? URL(fileURLWithPath: NSHomeDirectory())
                 .resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?
                 .volumeAvailableCapacityForImportantUsage ?? 0

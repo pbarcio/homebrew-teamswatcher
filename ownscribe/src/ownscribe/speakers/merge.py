@@ -1,7 +1,8 @@
 """Merge two people: every meeting where "Arthur" talks or owns an item says "Arthur Nettleton".
 
 Uses the same rename as Name Speakers, meeting by meeting, then renames the owner of typed and
-email commitments and moves remembered voiceprints. Mentions in summary prose are left alone.
+email commitments and moves remembered voiceprints. Names in summaries follow
+too, unless the old one is still right ("Arthur"); what people said is left as it was.
 """
 
 from __future__ import annotations

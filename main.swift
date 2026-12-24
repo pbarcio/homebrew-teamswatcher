@@ -8,6 +8,7 @@ import AppKit
 import Carbon.HIToolbox
 import CoreAudio
 import Darwin
+import NaturalLanguage
 import SwiftUI
 import UserNotifications
 
@@ -610,6 +611,23 @@ func meetingTitle(fromWindowTitle raw: String, appName: String) -> String? {
     return String(title.prefix(80))
 }
 
+/// Whether a window's title is just someone's name, as in a direct Teams call ("Alex Morgan", "Morgan, Alex").
+func isPersonName(_ title: String) -> Bool {
+    let bare = title.replacingOccurrences(of: #"\s*\([^)]*\)"#, with: "", options: .regularExpression)
+    let parts = bare.components(separatedBy: ", ")
+    let name = parts.count == 2 ? "\(parts[1]) \(parts[0])" : bare
+    let words = name.split(separator: " ")
+    guard (2...4).contains(words.count), parts.count <= 2,
+          words.allSatisfy({ $0.first?.isUppercase == true && $0.allSatisfy { $0.isLetter || "-'’.".contains($0) } })
+    else { return false }
+    let text = "I spoke with \(name) yesterday."
+    let tagger = NLTagger(tagSchemes: [.nameType])
+    tagger.string = text
+    guard let range = text.range(of: name) else { return false }
+    let tags = tagger.tags(in: range, unit: .word, scheme: .nameType, options: [.omitWhitespace, .omitPunctuation, .joinNames])
+    return !tags.isEmpty && tags.allSatisfy { $0.0 == .personalName }
+}
+
 // MARK: - Global shortcut (Carbon hot key: works in any app, needs no extra permission)
 
 final class HotKey {
@@ -697,12 +715,26 @@ final class Session {
     var calendarCandidates: [CalendarMeeting] = []
 
     /// The calendar meeting this call is: the one a window is named after, else the likeliest.
-    var calendarMeeting: CalendarMeeting? {
+    var calendarMeeting: CalendarMeeting? { namedMeeting ?? (directCaller == nil ? calendarCandidates.first : nil) }
+
+    /// The calendar meeting that one of the call's windows is named after.
+    private var namedMeeting: CalendarMeeting? {
         let windows = titleVotes.keys.map(Self.plain).filter { $0.count >= 4 }
         return calendarCandidates.first { event in
             let name = Self.plain(event.title)
             return name.count >= 4 && windows.contains { $0.contains(name) || name.contains($0) }
-        } ?? calendarCandidates.first
+        }
+    }
+
+    /// Someone called directly while a meeting is in the calendar: a window has stayed named after a
+    /// person, and none after the meeting. Not when the meeting is with just that person.
+    private var directCaller: String? {
+        guard namedMeeting == nil, let event = calendarCandidates.first,
+              let caller = titleVotes.filter({ $0.value >= 3 && isPersonName($0.key) })
+                .max(by: { ($0.value, $1.key) < ($1.value, $0.key) })?.key else { return nil }
+        let words = Set(Self.plain(caller).split(separator: " "))
+        if event.attendees.count == 1, !words.isDisjoint(with: Self.plain(event.attendees[0]).split(separator: " ")) { return nil }
+        return caller
     }
 
     /// Letters and digits only, so "ACWM – SAP to AIF…" matches "ACWM - SAP to AIF API".
@@ -710,7 +742,7 @@ final class Session {
         title.lowercased().split { !$0.isLetter && !$0.isNumber }.joined(separator: " ")
     }
 
-    var attendees: [String] { calendarMeeting?.attendees ?? [] }
+    var attendees: [String] { directCaller.map { [$0] } ?? calendarMeeting?.attendees ?? [] }
     /// The calendar invite's text (agenda), for the summary.
     var invite: String { calendarMeeting?.notes ?? "" }
     /// Discard This Call: ownscribe deletes the recording instead of transcribing it.
@@ -719,6 +751,7 @@ final class Session {
     /// The meeting's name: from the calendar when an online meeting is on (or about to start), since the
     /// meeting app has other windows too; else from its window; else any calendar event.
     var meetingTitle: String? {
+        if let directCaller { return directCaller }
         let event = calendarMeeting
         if let event, event.isOnline, event.start.timeIntervalSince(started) <= 5 * 60 { return event.title }
         return titleVotes.max { a, b in a.value == b.value ? a.key.count < b.key.count : a.value < b.value }?.key
