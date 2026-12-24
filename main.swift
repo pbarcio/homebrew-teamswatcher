@@ -2143,7 +2143,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             content.onMedia = { [weak model] urls in model?.importFiles(urls) }
             w.contentView = content
             w.title = "TeamsWatcher"
+            w.titleVisibility = .hidden  // each page has its own heading
             w.isReleasedWhenClosed = false
+            w.collectionBehavior.insert(.fullScreenPrimary)
             w.setContentSize(NSSize(width: 1080, height: 720))
             w.setFrameAutosaveName("TeamsWatcherLibrary")
             if !w.setFrameUsingName("TeamsWatcherLibrary") { w.center() }
@@ -3031,66 +3033,11 @@ extension AppDelegate {
     @objc func actualSizeText() { Theme.stepScale(0) }
 }
 
-// MARK: - Keyboard menu
-
-/// macOS looks in the main menu for ⌘C, ⌘V and the other standard shortcuts; without it they do
-/// nothing in text fields and lists. It shows in the menu bar while TeamsWatcher is in the Dock.
-func makeKeyboardMenu() -> NSMenu {
-    let main = NSMenu()
-
-    let appItem = NSMenuItem()
-    let appMenu = NSMenu(title: "TeamsWatcher")
-    appMenu.addItem(withTitle: "Settings…", action: #selector(AppDelegate.openSettings), keyEquivalent: ",")
-    appMenu.addItem(.separator())
-    appMenu.addItem(withTitle: "Hide TeamsWatcher", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
-    appMenu.addItem(.separator())
-    appMenu.addItem(withTitle: "Quit TeamsWatcher", action: #selector(AppDelegate.quit), keyEquivalent: "q")
-    appItem.submenu = appMenu
-    main.addItem(appItem)
-
-    let editItem = NSMenuItem()
-    let edit = NSMenu(title: "Edit")
-    edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
-    let redo = edit.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "z")
-    redo.keyEquivalentModifierMask = [.command, .shift]
-    edit.addItem(.separator())
-    edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
-    edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
-    edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
-    let plain = edit.addItem(withTitle: "Paste and Match Style",
-                             action: #selector(NSTextView.pasteAsPlainText(_:)), keyEquivalent: "v")
-    plain.keyEquivalentModifierMask = [.command, .option, .shift]
-    edit.addItem(withTitle: "Delete", action: #selector(NSText.delete(_:)), keyEquivalent: "")
-    edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
-    editItem.submenu = edit
-    main.addItem(editItem)
-
-    let viewItem = NSMenuItem()
-    let view = NSMenu(title: "View")
-    view.addItem(withTitle: "Bigger Text", action: #selector(AppDelegate.biggerText), keyEquivalent: "+")
-    // ⌘= too, the same key without Shift on most keyboards.
-    let equals = view.addItem(withTitle: "Bigger Text", action: #selector(AppDelegate.biggerText), keyEquivalent: "=")
-    equals.isHidden = true
-    equals.allowsKeyEquivalentWhenHidden = true
-    view.addItem(withTitle: "Smaller Text", action: #selector(AppDelegate.smallerText), keyEquivalent: "-")
-    view.addItem(withTitle: "Actual Size", action: #selector(AppDelegate.actualSizeText), keyEquivalent: "0")
-    viewItem.submenu = view
-    main.addItem(viewItem)
-
-    let windowItem = NSMenuItem()
-    let window = NSMenu(title: "Window")
-    window.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
-    window.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
-    windowItem.submenu = window
-    main.addItem(windowItem)
-    return main
-}
-
 // MARK: - Entry point
 
 let app = NSApplication.shared
 let delegate = AppDelegate()
 app.delegate = delegate
 app.setActivationPolicy(.accessory)
-app.mainMenu = makeKeyboardMenu()
+app.mainMenu = makeMainMenu()
 app.run()

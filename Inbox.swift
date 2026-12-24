@@ -90,7 +90,7 @@ struct InboxView: View {
                     Image(systemName: "exclamationmark.triangle.fill").foregroundColor(.orange)
                     Text(error).font(.ui(.callout)).textSelection(.enabled)
                     Spacer()
-                    Button { model.lastError = nil } label: { Image(systemName: "xmark") }.buttonStyle(.borderless)
+                    Button { model.lastError = nil } label: { Image(systemName: "xmark").accessibilityLabel("Dismiss") }.buttonStyle(.borderless)
                 }
                 .padding(.horizontal, 20)
                 .padding(.vertical, 8)
@@ -134,7 +134,7 @@ struct InboxView: View {
                 Button("Dismiss All Emails") { skipAll(inbox.emails) }.disabled(inbox.emails.isEmpty)
                 Button("Dismiss Older Recordings") { dismissAll(inbox.older) }.disabled(inbox.older.isEmpty)
             } label: {
-                Image(systemName: "ellipsis.circle")
+                Image(systemName: "ellipsis.circle").accessibilityLabel("More actions")
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
@@ -261,7 +261,7 @@ struct InboxView: View {
             case .nobody: parts.append("no owner yet")
             case .theirs: parts.append(entry.owner ?? "")
             }
-            if let due = entry.dueDate ?? entry.due { parts.append(due) }
+            if let due = entry.dueDate ?? entry.due { parts.append(DueText.label(due).replacingOccurrences(of: "Due ", with: "due ")) }
             let project = model.projectOf(entry)
             if !project.isEmpty { parts.append(project) }
             parts.append(model.sourceLabel(entry, format: Self.day))

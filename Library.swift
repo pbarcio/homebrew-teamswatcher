@@ -599,7 +599,24 @@ final class LibraryModel: ObservableObject {
 
     @Published var meetings: [MeetingItem] = [] { didSet { meetingsVersion += 1 } }
     @Published var selection: String?
-    @Published var searchText = "" { didSet { if !searchText.isEmpty { buildIndexIfNeeded() } } }
+    @Published var searchText = "" {
+        didSet {
+            guard searchText != oldValue else { return }
+            if !searchText.isEmpty { buildIndexIfNeeded() }
+            searchPause?.cancel()
+            // Clearing the box shows everything at once; typing filters after a short pause.
+            if searchText.isEmpty { searchQuery = ""; return }
+            let work = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+                self.searchQuery = self.searchText
+            }
+            searchPause = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: work)
+        }
+    }
+    /// What the list is filtered by: the search box, once the typing pauses.
+    @Published private(set) var searchQuery = ""
+    private var searchPause: DispatchWorkItem?
     @Published var tab: Tab = .summary
     @Published var actions: [ActionEntry] = [] { didSet { actionsVersion += 1 } }
     /// Emails dragged in, newest first.
@@ -865,18 +882,25 @@ final class LibraryModel: ObservableObject {
         }
     }
 
-    private struct FilterKey: Equatable {
+    struct FilterKey: Equatable {
         let meetings: Int, index: Int, entries: Int
         let query: String
         let project: String?
     }
     private var filteredCache: (key: FilterKey, meetings: [MeetingItem])?
 
+    /// Changes whenever `filtered` would.
+    var filterKey: FilterKey {
+        // The search index only matters while searching.
+        let query = searchQuery.trimmingCharacters(in: .whitespaces).lowercased()
+        return FilterKey(meetings: meetingsVersion, index: query.isEmpty ? 0 : indexVersion,
+                         entries: insights.generation, query: query, project: projectFilter)
+    }
+
     /// Meetings matching the search: title, or (once indexed) anything said or summarized.
     var filtered: [MeetingItem] {
-        let query = searchText.trimmingCharacters(in: .whitespaces).lowercased()
-        let key = FilterKey(meetings: meetingsVersion, index: indexVersion, entries: insights.generation,
-                            query: query, project: projectFilter)
+        let key = filterKey
+        let query = key.query
         if let filteredCache, filteredCache.key == key { return filteredCache.meetings }
         var found = meetings
         if let projectFilter { found = found.filter { (entry($0.id)?.project ?? "") == projectFilter } }
@@ -1391,7 +1415,10 @@ final class LibraryModel: ObservableObject {
         let today = DigestModel.dayString(Date())
         var item: [String: Any] = ["text": line, "added": true, "touched": today]
         if let owner, !owner.isEmpty { item["owner"] = owner }
-        guard let id = ActionsFile.append(folder(meeting.id), item) else { NSSound.beep(); return }
+        guard let id = ActionsFile.append(folder(meeting.id), item) else {
+            tellFailed("Couldn't save that", "“\(line)” wasn't added. Check that your meetings folder is there and that the disk isn't full.")
+            return
+        }
         let entry = ActionEntry(id: id, text: line, owner: owner, due: nil, dueDate: nil, at: nil, done: false,
                                 meetingID: meeting.id, meetingTitle: meeting.title, started: meeting.started,
                                 touched: today, added: true)
@@ -1596,7 +1623,7 @@ final class LibraryModel: ObservableObject {
         let source = entry.isEmail ? "your email on \(day)" : entry.isMeeting ? "our \(entry.meetingTitle) on \(day)"
                                                                             : "\(day)"
         var text = "Hi \(name),\n\nJust checking in on this one from \(source): \(entry.text)."
-        if let due = entry.dueDate ?? entry.due { text += " We'd said \(due)." }
+        if let due = entry.dueDate ?? entry.due { text += " We'd said \(DueText.day(due))." }
         text += " Is anything holding it up, or anything you need from me?\n\nThanks"
         return text
     }
@@ -1717,7 +1744,10 @@ final class LibraryModel: ObservableObject {
     func addTyped(text: String, owner: String?, project: String?, dueDate: String?) {
         let root = URL(fileURLWithPath: rootPath)
         guard TypedCommitments.add(root: root, text: text, owner: owner, project: project, dueDate: dueDate) != nil
-        else { NSSound.beep(); return }
+        else {
+            tellFailed("Couldn't save that", "“\(text)” wasn't added. Check that your meetings folder is there and that the disk isn't full.")
+            return
+        }
         reload()
     }
 
@@ -1998,7 +2028,7 @@ struct PlaybackBar: View {
 
     private var controls: some View {
         HStack(spacing: 12) {
-            Button { audio.load(url); audio.skip(-15) } label: { Image(systemName: "gobackward.15") }
+            Button { audio.load(url); audio.skip(-15) } label: { Image(systemName: "gobackward.15").accessibilityLabel("Back 15 seconds") }
                 .help("Back 15 seconds")
             Button {
                 if isMine { audio.toggle() } else { audio.play(url, at: 1) }
@@ -2007,7 +2037,7 @@ struct PlaybackBar: View {
                     .frame(width: 18)
             }
             .help(isMine && audio.playing ? "Pause" : "Play")
-            Button { audio.load(url); audio.skip(15) } label: { Image(systemName: "goforward.15") }
+            Button { audio.load(url); audio.skip(15) } label: { Image(systemName: "goforward.15").accessibilityLabel("Forward 15 seconds") }
                 .help("Forward 15 seconds")
             Text(clockString(time)).monospacedDigit().foregroundColor(.secondary)
                 .frame(minWidth: 44, alignment: .trailing)
@@ -2063,6 +2093,165 @@ struct PlayingTranscript: View {
 
 // MARK: - Views
 
+/// What the sidebar shows, apart from the meetings themselves.
+struct SidebarState: Equatable {
+    var selection: String?
+    var live = false
+    var liveTitle: String?
+    var liveStarted: Date?
+    var preparing: String?
+    var inbox = 0, iOwe = 0, waiting = 0
+    var stillSearching = false
+    /// Changes when the list of meetings does.
+    var list: LibraryModel.FilterKey
+    var kind: String
+    var grouping: String
+    /// "Today" and "Yesterday" move on at midnight.
+    var day: Date
+}
+
+/// The sidebar's list. It doesn't watch the model: comparing hundreds of rows on every change anywhere
+/// in the app made each click wait, so it's only redrawn when `state` is different.
+struct SidebarList: View, Equatable {
+    let model: LibraryModel
+    let state: SidebarState
+    let groups: [(String, [MeetingItem])]
+    /// Sidebar sections the user collapsed, one name per line.
+    @AppStorage("sidebarCollapsed") private var collapsedGroups = ""
+
+    private var collapsed: Set<String> { Set(collapsedGroups.split(separator: "\n").map(String.init)) }
+
+    static func == (a: SidebarList, b: SidebarList) -> Bool { a.model === b.model && a.state == b.state }
+
+    var body: some View {
+        List(selection: Binding(get: { state.selection }, set: { model.selection = $0 })) {
+            if state.live {
+                Label {
+                    HStack {
+                        Text(state.liveTitle.map { "Live now · \($0)" } ?? "Live now")
+                            .fontWeight(.semibold).lineLimit(1)
+                        Spacer()
+                        if let started = state.liveStarted {
+                            Text(timerInterval: started...Date.distantFuture, countsDown: false)
+                                .monospacedDigit().font(.ui(.caption))
+                        }
+                    }
+                    .foregroundColor(.red)
+                } icon: {
+                    Image(systemName: "record.circle").foregroundColor(.red)
+                        .symbolEffect(.pulse, options: .repeating)
+                }
+                .tag(LibraryModel.liveID)
+                .listRowBackground(RoundedRectangle(cornerRadius: 6).fill(Color.red.opacity(0.12)).padding(.horizontal, 8))
+            }
+            Section {
+                Label("Home", systemImage: "house").tag(LibraryModel.homeID)
+                if let title = state.preparing {
+                    Label("Before \(title)", systemImage: "doc.text.magnifyingglass").lineLimit(1)
+                        .tag(LibraryModel.prepID)
+                        .help("What you owe these people, what they owe you, and what's still open")
+                }
+                Label {
+                    HStack {
+                        Text("Inbox")
+                        Spacer()
+                        let waiting = state.inbox
+                        if waiting > 0 {
+                            Text("\(waiting)")
+                                .font(.ui(.caption).weight(.semibold)).monospacedDigit()
+                                .foregroundColor(Theme.warnText)
+                                .padding(.horizontal, 7)
+                                .background(Capsule().fill(Theme.amber.opacity(0.2)))
+                                    .accessibilityLabel("\(waiting) to sort")
+                        }
+                    }
+                } icon: {
+                    Image(systemName: "tray")
+                }
+                .tag(LibraryModel.reviewID)
+                .help("Everything to sort: new items, things that look done, emails with no project, voices to name")
+                Label("Ask", systemImage: "sparkle.magnifyingglass").tag(LibraryModel.askAllID)
+                    .help("Ask about your calls, emails and commitments")
+                Label {
+                    HStack {
+                        Text("I Owe")
+                        Spacer()
+                        if state.iOwe > 0 {
+                            Text("\(state.iOwe)").foregroundColor(.secondary).monospacedDigit()
+                        }
+                    }
+                } icon: {
+                    Image(systemName: "checklist")
+                }
+                .tag(LibraryModel.actionsID)
+                .help("What you owe, from calls and typed in (⌃⌥T adds one)")
+                Label {
+                    HStack {
+                        Text("Waiting On")
+                        Spacer()
+                        if state.waiting > 0 {
+                            Text("\(state.waiting)").foregroundColor(.secondary).monospacedDigit()
+                        }
+                    }
+                } icon: {
+                    Image(systemName: "hourglass")
+                }
+                .tag(LibraryModel.waitingID)
+                .help("What other people owe you")
+            }
+            Section {
+                Label("People", systemImage: "person.2").tag(LibraryModel.peopleID)
+                Label("Project Status", systemImage: "folder.badge.gearshape").tag(LibraryModel.projectID)
+            }
+            ForEach(groups, id: \.0) { name, items in
+                // The whole header row opens and closes the group, with the arrow always showing on the
+                // left (the system's own arrow only appears on hover, at the far right, over the count).
+                let open = !collapsed.contains(name)
+                Section {
+                    if open {
+                        ForEach(items) { meeting in
+                            MeetingRow(meeting: meeting, duration: model.entry(meeting.id)?.duration)
+                                .tag(meeting.id)
+                                .contextMenu { MeetingContextMenu(model: model, meeting: meeting) }
+                        }
+                    }
+                } header: {
+                    Button {
+                        var set = collapsed
+                        if NSEvent.modifierFlags.contains(.option) {  // like Finder: all groups at once
+                            set = open ? Set(groups.map(\.0)) : []
+                        } else if open { set.insert(name) } else { set.remove(name) }
+                        withAnimation(.easeInOut(duration: 0.15)) {
+                            collapsedGroups = set.sorted().joined(separator: "\n")
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 9, weight: .bold))
+                                .rotationEffect(.degrees(open ? 90 : 0))
+                                .frame(width: 10)
+                            Text(name)
+                            Spacer()
+                            Text("\(items.count)").monospacedDigit()
+                        }
+                        .padding(.vertical, 3)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(open ? "Collapse \(name) (⌥-click: all)" : "Expand \(name) (⌥-click: all)")
+                }
+            }
+            if state.stillSearching {
+                Text("Searching transcripts…").font(.ui(.caption)).foregroundColor(.secondary)
+            }
+        }
+        .listStyle(.sidebar)
+        .onDeleteCommand {
+            if let meeting = model.selectedMeeting { model.moveToTrash(meeting) }
+        }
+    }
+}
+
 struct LibraryView: View {
     @ObservedObject var model: LibraryModel
     @StateObject private var audio = AudioPlayback()
@@ -2075,130 +2264,8 @@ struct LibraryView: View {
 
     var body: some View {
         NavigationSplitView {
-            List(selection: $model.selection) {
-                if model.liveActive, model.liveView != nil {
-                    Label {
-                        HStack {
-                            Text(model.liveTitle.map { "Live now · \($0)" } ?? "Live now")
-                                .fontWeight(.semibold).lineLimit(1)
-                            Spacer()
-                            if let started = model.liveStarted {
-                                Text(timerInterval: started...Date.distantFuture, countsDown: false)
-                                    .monospacedDigit().font(.ui(.caption))
-                            }
-                        }
-                        .foregroundColor(.red)
-                    } icon: {
-                        Image(systemName: "record.circle").foregroundColor(.red)
-                            .symbolEffect(.pulse, options: .repeating)
-                    }
-                    .tag(LibraryModel.liveID)
-                    .listRowBackground(RoundedRectangle(cornerRadius: 6).fill(Color.red.opacity(0.12)).padding(.horizontal, 8))
-                }
-                Section {
-                    Label("Home", systemImage: "house").tag(LibraryModel.homeID)
-                    if let next = model.preparing, next.end > Date() {
-                        Label("Before \(next.title)", systemImage: "doc.text.magnifyingglass").lineLimit(1)
-                            .tag(LibraryModel.prepID)
-                            .help("What you owe these people, what they owe you, and what's still open")
-                    }
-                    Label {
-                        HStack {
-                            Text("Inbox")
-                            Spacer()
-                            let waiting = model.inbox.count
-                            if waiting > 0 {
-                                Text("\(waiting)")
-                                    .font(.ui(.caption).weight(.semibold)).monospacedDigit()
-                                    .foregroundColor(Color(red: 0.48, green: 0.29, blue: 0))
-                                    .padding(.horizontal, 7)
-                                    .background(Capsule().fill(Color(red: 1, green: 0.91, blue: 0.76)))
-                            }
-                        }
-                    } icon: {
-                        Image(systemName: "tray")
-                    }
-                    .tag(LibraryModel.reviewID)
-                    .help("Everything to sort: new items, things that look done, emails with no project, voices to name")
-                    Label("Ask", systemImage: "sparkle.magnifyingglass").tag(LibraryModel.askAllID)
-                        .help("Ask about your calls, emails and commitments")
-                    Label {
-                        HStack {
-                            Text("I Owe")
-                            Spacer()
-                            if model.openIOweCount > 0 {
-                                Text("\(model.openIOweCount)").foregroundColor(.secondary).monospacedDigit()
-                            }
-                        }
-                    } icon: {
-                        Image(systemName: "checklist")
-                    }
-                    .tag(LibraryModel.actionsID)
-                    .help("What you owe, from calls and typed in (⌃⌥T adds one)")
-                    Label {
-                        HStack {
-                            Text("Waiting On")
-                            Spacer()
-                            if model.openWaitingCount > 0 {
-                                Text("\(model.openWaitingCount)").foregroundColor(.secondary).monospacedDigit()
-                            }
-                        }
-                    } icon: {
-                        Image(systemName: "hourglass")
-                    }
-                    .tag(LibraryModel.waitingID)
-                    .help("What other people owe you")
-                }
-                Section {
-                    Label("People", systemImage: "person.2").tag(LibraryModel.peopleID)
-                    Label("Project Status", systemImage: "folder.badge.gearshape").tag(LibraryModel.projectID)
-                }
-                ForEach(groups, id: \.0) { name, items in
-                    // The whole header row opens and closes the group, with the arrow always showing on the
-                    // left (the system's own arrow only appears on hover, at the far right, over the count).
-                    let open = !collapsed.contains(name)
-                    Section {
-                        if open {
-                            ForEach(items) { meeting in
-                                MeetingRow(meeting: meeting, duration: model.entry(meeting.id)?.duration)
-                                    .tag(meeting.id)
-                                    .contextMenu { MeetingContextMenu(model: model, meeting: meeting) }
-                            }
-                        }
-                    } header: {
-                        Button {
-                            var set = collapsed
-                            if NSEvent.modifierFlags.contains(.option) {  // like Finder: all groups at once
-                                set = open ? Set(groups.map(\.0)) : []
-                            } else if open { set.insert(name) } else { set.remove(name) }
-                            withAnimation(.easeInOut(duration: 0.15)) {
-                                collapsedGroups = set.sorted().joined(separator: "\n")
-                            }
-                        } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: "chevron.right")
-                                    .font(.system(size: 9, weight: .bold))
-                                    .rotationEffect(.degrees(open ? 90 : 0))
-                                    .frame(width: 10)
-                                Text(name)
-                                Spacer()
-                                Text("\(items.count)").monospacedDigit()
-                            }
-                            .padding(.vertical, 3)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .help(open ? "Collapse \(name) (⌥-click: all)" : "Expand \(name) (⌥-click: all)")
-                    }
-                }
-                if !model.searchText.isEmpty && !model.indexReady {
-                    Text("Searching transcripts…").font(.ui(.caption)).foregroundColor(.secondary)
-                }
-            }
-            .listStyle(.sidebar)
-            .onDeleteCommand {
-                if let meeting = model.selectedMeeting { model.moveToTrash(meeting) }
-            }
+            SidebarList(model: model, state: sidebarState, groups: groups)
+                .equatable()
             .safeAreaInset(edge: .top) { projectBar }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if let settings = model.settings {
@@ -2209,6 +2276,7 @@ struct LibraryView: View {
             }
             .navigationSplitViewColumnWidth(min: 240, ideal: 290, max: 420)
         } detail: {
+            Group {
             if model.selection == LibraryModel.liveID {
                 if model.liveActive, let liveView = model.liveView {
                     VStack(spacing: 0) {
@@ -2250,10 +2318,9 @@ struct LibraryView: View {
             } else if model.selection == LibraryModel.projectID {
                 ProjectStatusView(model: model, insights: model.insights)
             } else if model.selection == LibraryModel.settingsID {
-                model.settingsView?()
+                model.settingsView?().scrollContentBackground(.hidden)
             } else if let meeting = model.selectedMeeting {
                 MeetingDetailView(model: model, audio: audio, meeting: meeting)
-                    .id(meeting.id)
             } else if model.meetings.isEmpty {
                 EmptyState(symbol: "waveform.badge.mic", title: "No meetings yet",
                            detail: "Calls in Teams, Zoom or Webex are recorded and transcribed on their own. "
@@ -2263,6 +2330,10 @@ struct LibraryView: View {
                 EmptyState(symbol: "sidebar.left", title: "Choose a meeting",
                            detail: "Or press ⌃⇧Space in any app to search everything that was said.")
             }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Theme.bg)
+            .navigationTitle(pageTitle)
         }
         .searchable(text: $model.searchText, placement: .sidebar, prompt: "Search meetings")
         .toolbar {
@@ -2271,13 +2342,13 @@ struct LibraryView: View {
                     Button("Import Recording…") { model.chooseFilesToImport(memo: false) }
                     Button("Import Voice Memo…") { model.chooseFilesToImport(memo: true) }
                 } label: {
-                    Image(systemName: "square.and.arrow.down")
+                    Image(systemName: "square.and.arrow.down").accessibilityLabel("Import")
                 }
                 .help("Transcribe and summarize an audio or video file. You can also drop files on this window.")
                 .disabled(model.busyMessage != nil)
             }
             ToolbarItem {
-                Button { model.reload() } label: { Image(systemName: "arrow.clockwise") }
+                Button { model.reload() } label: { Image(systemName: "arrow.clockwise").accessibilityLabel("Reload the meetings") }
                     .help("Reload the meetings")
             }
         }
@@ -2299,6 +2370,17 @@ struct LibraryView: View {
             .frame(width: 780, height: 640)
         }
         .frame(minWidth: 860, minHeight: 520)
+    }
+
+    /// For the window's title: what's on screen, in the Window menu and Mission Control too.
+    private var pageTitle: String {
+        if let page = AppDelegate.pages.first(where: { $0.id == model.selection }) { return page.title }
+        switch model.selection {
+        case LibraryModel.liveID: return "Live Call"
+        case LibraryModel.settingsID: return "Settings"
+        case LibraryModel.prepID: return "Prepare"
+        default: return model.selectedMeeting?.title ?? "TeamsWatcher"
+        }
     }
 
     /// "All meetings ▾": show one project's meetings, here and on the People and Project Status pages.
@@ -2361,9 +2443,35 @@ struct LibraryView: View {
     /// Which meetings are listed: "all", "call", "room" or "memo".
     @AppStorage("sidebarKind") private var kindFilter = "all"
 
-    private var collapsed: Set<String> { Set(collapsedGroups.split(separator: "\n").map(String.init)) }
+    private var sidebarState: SidebarState {
+        SidebarState(selection: model.selection, live: model.liveActive && model.liveView != nil,
+                     liveTitle: model.liveTitle, liveStarted: model.liveStarted,
+                     preparing: model.preparing.flatMap { $0.end > Date() ? $0.title : nil },
+                     inbox: model.inbox.count, iOwe: model.openIOweCount, waiting: model.openWaitingCount,
+                     stillSearching: !model.searchText.isEmpty && !model.indexReady,
+                     list: model.filterKey, kind: kindFilter, grouping: grouping,
+                     day: Calendar.current.startOfDay(for: Date()))
+    }
+
+    /// The groups as last worked out, and what for.
+    private final class GroupCache {
+        var key: SidebarState?
+        var groups: [(String, [MeetingItem])] = []
+    }
+    @State private var groupCache = GroupCache()
 
     private var groups: [(String, [MeetingItem])] {
+        // Only the list, how it's grouped and the day matter here.
+        let key = SidebarState(list: model.filterKey, kind: kindFilter, grouping: grouping,
+                               day: Calendar.current.startOfDay(for: Date()))
+        if groupCache.key != key {
+            groupCache.groups = makeGroups()
+            groupCache.key = key
+        }
+        return groupCache.groups
+    }
+
+    private func makeGroups() -> [(String, [MeetingItem])] {
         var meetings = model.filtered
         if kindFilter != "all" { meetings = meetings.filter { $0.kind == kindFilter } }
         let key: (MeetingItem) -> String
@@ -2654,7 +2762,7 @@ struct MeetingDetailView: View {
                         Button {
                             UserDefaults.standard.set(true, forKey: "autoSeen|" + meeting.id)
                             autoNamed = []
-                        } label: { Image(systemName: "xmark") }
+                        } label: { Image(systemName: "xmark").accessibilityLabel("Dismiss") }
                             .buttonStyle(.borderless)
                             .help("Dismiss")
                     }
@@ -2679,7 +2787,7 @@ struct MeetingDetailView: View {
                     } else if let error = model.lastError {
                         Image(systemName: "exclamationmark.triangle.fill").foregroundColor(.orange)
                         Text(error).font(.ui(.caption)).foregroundColor(.secondary).lineLimit(2).textSelection(.enabled)
-                        Button { model.lastError = nil } label: { Image(systemName: "xmark") }
+                        Button { model.lastError = nil } label: { Image(systemName: "xmark").accessibilityLabel("Dismiss") }
                             .buttonStyle(.borderless)
                             .help("Dismiss")
                     }
@@ -2689,16 +2797,21 @@ struct MeetingDetailView: View {
             .padding(.top, 16)
             .padding(.bottom, 12)
             Divider()
-            switch model.tab {
-            case .summary: summaryView
-            case .transcript: transcriptView
-            case .followup: FollowUpView(model: model, meeting: meeting)
-            case .ask: AskView(model: model.askModel(for: meeting))
+            // The header is kept from one meeting to the next; what's under it starts afresh.
+            Group {
+                switch model.tab {
+                case .summary: summaryView
+                case .transcript: transcriptView
+                case .followup: FollowUpView(model: model, meeting: meeting)
+                case .ask: AskView(model: model.askModel(for: meeting))
+                }
             }
+            .id(meeting.id)
             if let audioURL = MeetingFiles.audio(meeting.folder) {
                 Divider()
                 PlaybackBar(audio: audio, clock: audio.clock, url: audioURL,
                             segments: speakerSegments, pins: timelinePins)
+                    .id(meeting.id)
             }
         }
         .sheet(isPresented: Binding(get: { model.speakersSheet == meeting.id },
@@ -2713,13 +2826,17 @@ struct MeetingDetailView: View {
                                     set: { if !$0 { model.correction = nil } })) {
             CorrectSpellingSheet(model: model, meeting: meeting, wrong: model.correction?.wrong ?? "")
         }
-        .background(shortcutKeys)
         .onAppear(perform: load)
         .onChange(of: meeting.hasSummary) { _, _ in load() }
         .onChange(of: model.revision) { _, _ in load() }
         .onChange(of: meeting.id) { _, _ in
             justCut = false
             notice = nil
+            missed = ""
+            missedOwner = ""
+            turns = []
+            duration = nil
+            languages = nil
             load()
         }
     }
@@ -2794,7 +2911,8 @@ struct MeetingDetailView: View {
            !UserDefaults.standard.bool(forKey: "clues|" + meeting.id) {
             UserDefaults.standard.set(true, forKey: "clues|" + meeting.id)
             OwnscribeJSON.run(model.ownscribePath, ["speakers", "clues", meeting.folder.path, "--json"]) { data in
-                if data != nil { loadSpeakerNotes() }
+                // The page may show another meeting by now.
+                if data != nil, model.selection == meeting.id { loadSpeakerNotes() }
             }
         }
     }
@@ -2839,40 +2957,15 @@ struct MeetingDetailView: View {
             .background(Capsule().fill((tint == .secondary ? Color.primary : tint).opacity(0.08)))
     }
 
-    // MARK: Keyboard
-
-    /// ⌘1–⌘4 for the tabs, ⌘F to find in the transcript, ⌘[ ⌘] for the previous and next meeting.
-    private var shortcutKeys: some View {
-        ZStack {
-            ForEach(Array(LibraryModel.Tab.allCases.enumerated()), id: \.offset) { index, tab in
-                Button("") { model.tab = tab }
-                    .keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: .command)
-            }
-            Button("") {
-                let wasTranscript = model.tab == .transcript
-                model.tab = .transcript
-                DispatchQueue.main.asyncAfter(deadline: .now() + (wasTranscript ? 0 : 0.2)) {
-                    NotificationCenter.default.post(name: .twShowFind, object: nil)
-                }
-            }
-            .keyboardShortcut("f", modifiers: .command)
-            Button("") { model.selectAdjacent(-1) }.keyboardShortcut("[", modifiers: .command)
-            Button("") { model.selectAdjacent(1) }.keyboardShortcut("]", modifiers: .command)
-        }
-        .frame(width: 0, height: 0)
-        .opacity(0)
-        .accessibilityHidden(true)
-    }
-
     @ViewBuilder private var headerButtons: some View {
         HStack(spacing: 6) {
             if meeting.hasSpeakers {
-                Button { model.speakersSheet = meeting.id } label: { Image(systemName: "person.2") }
+                Button { model.speakersSheet = meeting.id } label: { Image(systemName: "person.2").accessibilityLabel("Name speakers") }
                     .help("Name the speakers in this call")
             }
             ProjectPicker(model: model, insights: model.insights, meeting: meeting)
             ShareMenu(model: model, meeting: meeting, summary: summary, chapters: chapters)
-            Button { model.openNotes?(meeting.id) } label: { Image(systemName: "doc.text") }
+            Button { model.openNotes?(meeting.id) } label: { Image(systemName: "doc.text").accessibilityLabel("Open notes") }
                 .help("Open the notes file")
             Button { NSWorkspace.shared.activateFileViewerSelecting([meeting.folder]) } label: {
                 Image(systemName: "folder")
@@ -2909,7 +3002,7 @@ struct MeetingDetailView: View {
                             Menu {
                                 ActionMenu(model: model, entry: entry)
                             } label: {
-                                Image(systemName: "ellipsis")
+                                Image(systemName: "ellipsis").accessibilityLabel("More actions")
                             }
                             .menuStyle(.borderlessButton)
                             .menuIndicator(.hidden)
@@ -3214,7 +3307,7 @@ struct MeetingDetailView: View {
             Text(message).font(.ui(.caption))
             Spacer()
             if let action { Button(action.0, action: action.1).controlSize(.small) }
-            Button { justCut = false; notice = nil } label: { Image(systemName: "xmark") }
+            Button { justCut = false; notice = nil } label: { Image(systemName: "xmark").accessibilityLabel("Dismiss") }
                 .buttonStyle(.borderless)
                 .help("Dismiss")
         }
@@ -3327,7 +3420,9 @@ struct MeetingDetailView: View {
         export.exportAsynchronously {
             let ok = export.status == .completed
             DispatchQueue.main.async {
-                notice = ok ? "Clip saved in the meeting's Clips folder." : "Couldn't save the clip."
+                if model.selection == meeting.id {
+                    notice = ok ? "Clip saved in the meeting's Clips folder." : "Couldn't save the clip."
+                }
                 if ok { NSWorkspace.shared.activateFileViewerSelecting([target]) }
             }
         }
@@ -3345,6 +3440,7 @@ struct MeetingDetailView: View {
         audio.release()
         notice = nil
         model.run(["cut", meeting.folder.path, String(start), String(end)], message: "Removing…") {
+            guard model.selection == meeting.id else { return }
             justCut = true
         }
     }
@@ -3586,6 +3682,7 @@ struct ActionItemsView: View {
                     Text(mode == .mine ? "I Owe" : "Waiting On").font(.ui(.title2).bold())
                     Text(mode == .mine ? "What you owe, from calls and typed in" : "What other people owe you")
                         .font(.ui(.callout)).foregroundColor(.secondary)
+                        .lineLimit(1)
                 }
                 Spacer()
                 Picker("Project", selection: $projectChoice) {
@@ -3594,6 +3691,8 @@ struct ActionItemsView: View {
                     ForEach(model.knownProjects, id: \.self) { Text($0).tag($0) }
                     Text("No Project").tag("")
                 }
+                .labelsHidden()
+                .help("Show one project's items")
                 .fixedSize()
                 Picker("Group by", selection: grouping) {
                     Text("Project").tag("project")
@@ -3610,6 +3709,8 @@ struct ActionItemsView: View {
                     Divider()
                     Text("Done").tag("done")
                 }
+                .labelsHidden()
+                .help("Show open items, or the ones set aside or done")
                 .fixedSize()
                 Button {
                     adding = true
@@ -3790,7 +3891,7 @@ final class QuickAddController: NSObject, NSWindowDelegate {
             projects: projects(), myName: myName(),
             save: { [weak self] text, owner, project, due in
                 if TypedCommitments.add(root: root, text: text, owner: owner, project: project, dueDate: due) == nil {
-                    NSSound.beep()
+                    tellFailed("Couldn't save that", "“\(text)” wasn't added. Check that your meetings folder is there and that the disk isn't full.")
                     return
                 }
                 NSSound(named: "Tink")?.play()
@@ -3920,24 +4021,8 @@ struct ActionList: View {
                            detail: "Everything here is done. Choose All to see it again.")
             }
         } else {
-            List {
-                ForEach(groups, id: \.key) { group in
-                    Section {
-                        if grouping == "meeting" {
-                            ForEach(group.items) { entry in row(entry) }
-                                .onMove { from, to in
-                                    var items = group.items
-                                    items.move(fromOffsets: from, toOffset: to)
-                                    model.reorderActions(meetingID: group.key, items)
-                                }
-                        } else {
-                            // Item IDs are only unique within a meeting.
-                            ForEach(group.items, id: \.self) { entry in row(entry) }
-                        }
-                    } header: {
-                        header(group)
-                    }
-                }
+            Group {
+                if grouping == "meeting" { movable } else { panels }
             }
             .popover(item: $picking) { entry in
                 VStack(alignment: .leading, spacing: 10) {
@@ -3955,6 +4040,59 @@ struct ActionList: View {
                 .padding(14)
                 .frame(width: 260)
             }
+        }
+    }
+
+    /// Grouped by meeting, items can be dragged into another order.
+    private var movable: some View {
+        List {
+            ForEach(groups, id: \.key) { group in
+                Section {
+                    ForEach(group.items) { entry in row(entry) }
+                        .onMove { from, to in
+                            var items = group.items
+                            items.move(fromOffsets: from, toOffset: to)
+                            model.reorderActions(meetingID: group.key, items)
+                        }
+                } header: {
+                    header(group)
+                }
+            }
+        }
+        .scrollContentBackground(.hidden)
+    }
+
+    /// Otherwise a panel per group. Only the rows on screen are made (a List measures each one twice).
+    private var panels: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(groups, id: \.key) { group in
+                    header(group)
+                        .font(.ui(.headline))
+                        .padding(.horizontal, 4)
+                        .padding(.top, 18)
+                        .padding(.bottom, 8)
+                    // Item IDs are only unique within a meeting.
+                    ForEach(group.items, id: \.key) { entry in
+                        let first = entry.key == group.items.first?.key, last = entry.key == group.items.last?.key
+                        VStack(alignment: .leading, spacing: 0) {
+                            row(entry)
+                                .padding(.vertical, 7)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                            if !last { Rectangle().fill(Theme.line).frame(height: 1).padding(.leading, 26) }
+                        }
+                        .padding(.horizontal, 14)
+                        .background(Theme.panel)
+                        .clipShape(UnevenRoundedRectangle(
+                            topLeadingRadius: first ? Theme.radius : 0, bottomLeadingRadius: last ? Theme.radius : 0,
+                            bottomTrailingRadius: last ? Theme.radius : 0, topTrailingRadius: first ? Theme.radius : 0,
+                            style: .continuous))
+                    }
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 20)
         }
     }
 
@@ -4035,7 +4173,6 @@ struct ActionList: View {
                 Text(entry.text)
                     .strikethrough(entry.done)
                     .foregroundColor(entry.done ? .secondary : .primary)
-                    .textSelection(.enabled)
                 DoneNoteView(model: model, entry: entry)
                 if let suggestion = model.suggestion(for: entry) {
                     LooksDoneRow(model: model, entry: entry, suggestion: suggestion)
@@ -4050,7 +4187,8 @@ struct ActionList: View {
                 }
                 HStack(spacing: 8) {
                     if let owner = entry.owner, !owner.isEmpty {
-                        Label(owner, systemImage: "person")
+                        // In I Owe they're all yours: your name on every row says nothing.
+                        if !showMeeting || !MyName.owns(owner) { Label(owner, systemImage: "person") }
                     } else if showMeeting {
                         Button("No owner yet · Mine") { model.setOwner(entry, model.myName) }
                             .buttonStyle(.link)
@@ -4060,7 +4198,7 @@ struct ActionList: View {
                         Label(model.projectOf(entry), systemImage: "folder")
                     }
                     if let due = entry.dueDate ?? entry.due {
-                        Label(due, systemImage: "calendar")
+                        Label(DueText.label(due), systemImage: "calendar")
                             .foregroundColor(isOverdue(entry) ? .red : .secondary)
                     }
                     if let at = entry.at {
@@ -4085,6 +4223,7 @@ struct ActionList: View {
             }
         }
         .padding(.vertical, 2)
+        .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
         .contextMenu {
             ActionMenu(model: model, entry: entry) {
                 pickedDate = entry.dueDate.flatMap { DigestModel.parseDay($0) } ?? Date()
@@ -4227,7 +4366,7 @@ struct CompactActionRow: View {
                     .textSelection(.enabled)
                 DoneNoteView(model: model, entry: entry)
                 HStack(spacing: 0) {
-                    let details = [entry.owner, entry.dueDate ?? entry.due].compactMap { $0 }
+                    let details = [entry.owner, (entry.dueDate ?? entry.due).map { DueText.short($0) }].compactMap { $0 }
                     Text(details.joined(separator: " · "))
                     if let at = entry.at {
                         if !details.isEmpty { Text(" · ") }

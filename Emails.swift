@@ -182,7 +182,7 @@ struct EmailReader: View {
                 Menu {
                     EmailMenu(model: model, email: email)
                 } label: {
-                    Image(systemName: "ellipsis.circle")
+                    Image(systemName: "ellipsis.circle").accessibilityLabel("More actions")
                 }
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
@@ -243,7 +243,7 @@ struct EmailReader: View {
                             if let owner = entry.owner, !owner.isEmpty {
                                 Text(owner).font(.ui(.caption)).foregroundColor(.secondary)
                             }
-                            if let due = entry.dueDate ?? entry.due {
+                            if let due = (entry.dueDate ?? entry.due).map({ DueText.short($0) }) {
                                 Text(due).font(.ui(.caption)).foregroundColor(.secondary)
                             }
                         }

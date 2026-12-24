@@ -109,7 +109,7 @@ struct HomeView: View {
             Button {
                 MarkdownExport.run(model)
             } label: {
-                Image(systemName: "square.and.arrow.up")
+                Image(systemName: "square.and.arrow.up").accessibilityLabel("Share")
             }
             .buttonStyle(.pill)
             .help("Export: write a Markdown file per project into a folder you choose")

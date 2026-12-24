@@ -6,6 +6,7 @@
 // the affected lines and keep the file's comments.
 
 import AppKit
+import ServiceManagement
 import SwiftUI
 
 // MARK: - Model
@@ -865,6 +866,18 @@ struct AboutTab: View {
     var openTranscriptionFile: () -> Void
     var reload: () -> Void
 
+    @State private var opensAtLogin = false
+
+    private func setOpenAtLogin(_ on: Bool) {
+        do {
+            if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+        } catch {
+            tellFailed("Couldn't change that", "You can change it in System Settings › General › Login Items. "
+                + error.localizedDescription)
+        }
+        opensAtLogin = SMAppService.mainApp.status == .enabled
+    }
+
     private var version: String {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
     }
@@ -890,6 +903,10 @@ struct AboutTab: View {
                         Text("Keep Live Captions dark")
                         Text("Easier to read over a meeting. Off, the panel follows the appearance above.")
                     }
+                }
+                if bundledOwnscribe != nil {
+                    Toggle("Open TeamsWatcher at login", isOn: Binding(get: { opensAtLogin }, set: setOpenAtLogin))
+                        .onAppear { opensAtLogin = SMAppService.mainApp.status == .enabled }
                 }
                 Picker("In the Dock and ⌘Tab", selection: $model.dockIcon) {
                     Text("While a window is open").tag("whileOpen")
@@ -923,6 +940,7 @@ struct AboutTab: View {
                     }
                 }
             }
+            StorageSection()
             Section("Troubleshooting") {
                 HStack {
                     Text("Logs")
@@ -946,6 +964,55 @@ struct AboutTab: View {
             }
         }
         .formStyle(.grouped)
+    }
+}
+
+/// How much room the meetings and the AI models take up, and where they are.
+struct StorageSection: View {
+    private struct Use {
+        var meetings: Int64 = 0, audio: Int64 = 0, models: Int64 = 0, free: Int64 = 0
+    }
+    @State private var use: Use?
+
+    private var folder: URL { URL(fileURLWithPath: PeopleStore.shared.root) }
+
+    var body: some View {
+        Section("Storage") {
+            row("Meetings", use.map { SetupModel.size($0.meetings) + ($0.audio > 0 ? ", \(SetupModel.size($0.audio)) of it saved audio" : "") }) {
+                Button("Show in Finder") { NSWorkspace.shared.open(folder) }
+            }
+            row("AI models on this Mac", use.map { SetupModel.size($0.models) }) { EmptyView() }
+            row("Free space", use.map { SetupModel.size($0.free) }) { EmptyView() }
+        }
+        .task { use = await Self.measure(folder) }
+    }
+
+    private func row<Extra: View>(_ title: String, _ value: String?, @ViewBuilder _ extra: () -> Extra) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            Text(value ?? "Measuring…").foregroundColor(.secondary).monospacedDigit()
+            extra()
+        }
+    }
+
+    private static func measure(_ folder: URL) async -> Use {
+        await Task.detached(priority: .utility) {
+            var use = Use()
+            let keys: Set<URLResourceKey> = [.totalFileAllocatedSizeKey, .isRegularFileKey]
+            for case let file as URL in FileManager.default.enumerator(at: folder, includingPropertiesForKeys: Array(keys))
+                ?? FileManager.DirectoryEnumerator() {
+                guard let values = try? file.resourceValues(forKeys: keys), values.isRegularFile == true else { continue }
+                let size = Int64(values.totalFileAllocatedSize ?? 0)
+                use.meetings += size
+                if ["wav", "flac", "m4a"].contains(file.pathExtension.lowercased()) { use.audio += size }
+            }
+            use.models = SetupModelFile.forThisMac.reduce(0) { $0 + $1.downloaded }
+            use.free = (try? URL(fileURLWithPath: NSHomeDirectory())
+                .resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?
+                .volumeAvailableCapacityForImportantUsage ?? 0
+            return use
+        }.value
     }
 }
 

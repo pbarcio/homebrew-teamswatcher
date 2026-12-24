@@ -224,3 +224,45 @@ extension ButtonStyle where Self == PillButtonStyle {
     static var pillPrimary: PillButtonStyle { PillButtonStyle(kind: .primary) }
     static var pillQuiet: PillButtonStyle { PillButtonStyle(kind: .quiet) }
 }
+
+// MARK: - Dates
+
+/// Due dates as people say them. They're stored as "2026-12-28"; anything else ("next week", as it was
+/// said on the call) is shown as it is.
+enum DueText {
+    private static func formatter(_ format: String) -> DateFormatter {
+        let f = DateFormatter()
+        f.setLocalizedDateFormatFromTemplate(format)
+        return f
+    }
+    private static let weekday = formatter("EEEE")
+    private static let monthDay = formatter("MMMd")
+    private static let monthDayYear = formatter("yMMMd")
+
+    /// "Today", "Tomorrow", "Yesterday", "Monday" (within the week), else "Dec 28".
+    static func short(_ value: String, now: Date = Date()) -> String {
+        guard let date = DigestModel.parseDay(value) else { return value }
+        let calendar = Calendar.current
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: now),
+                                           to: calendar.startOfDay(for: date)).day ?? 0
+        switch days {
+        case 0: return "Today"
+        case 1: return "Tomorrow"
+        case -1: return "Yesterday"
+        case 2...6: return weekday.string(from: date)
+        default: return day(value, now: now)
+        }
+    }
+
+    /// "Due today", "Due Monday", "Due Dec 28", "Due next week".
+    static func label(_ value: String, now: Date = Date()) -> String {
+        let text = short(value, now: now)
+        return "Due " + (["Today", "Tomorrow", "Yesterday"].contains(text) ? text.lowercased() : text)
+    }
+
+    /// "Dec 28", with the year when it's far off: for text that's read on another day.
+    static func day(_ value: String, now: Date = Date()) -> String {
+        guard let date = DigestModel.parseDay(value) else { return value }
+        return (abs(date.timeIntervalSince(now)) < 270 * 86400 ? monthDay : monthDayYear).string(from: date)
+    }
+}

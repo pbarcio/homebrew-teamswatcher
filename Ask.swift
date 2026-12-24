@@ -234,7 +234,7 @@ struct AskView: View {
                     Button {
                         model.clear()
                     } label: {
-                        Image(systemName: "trash")
+                        Image(systemName: "trash").accessibilityLabel("Clear")
                     }
                     .buttonStyle(.borderless)
                     .disabled(model.busy)

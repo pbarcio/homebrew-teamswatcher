@@ -67,7 +67,7 @@ struct Prep: Codable {
         func add(_ heading: String, _ rows: [String]) {
             if !rows.isEmpty { lines += ["", heading] + rows.map { "• " + $0 } }
         }
-        add("I owe", you_owe.map { $0.text + ($0.due_date.map { " (due \($0))" } ?? "") })
+        add("I owe", you_owe.map { $0.text + ($0.due_date.map { " (due \(DueText.day($0)))" } ?? "") })
         add("Waiting on", they_owe.map { ($0.owner.map { "\($0): " } ?? "") + $0.text })
         add("Still open", questions.map(\.text))
         add("Decided last time", decisions.map(\.text))

@@ -1046,7 +1046,7 @@ struct CompanionBar: View {
                         if companion.busy {
                             ProgressView().controlSize(.small)
                         }
-                        Button { companion.dismissAnswer() } label: { Image(systemName: "xmark.circle.fill") }
+                        Button { companion.dismissAnswer() } label: { Image(systemName: "xmark.circle.fill").accessibilityLabel("Dismiss") }
                             .buttonStyle(.borderless)
                             .foregroundColor(.secondary)
                             .help(companion.busy ? "Stop" : "Close")
@@ -1102,7 +1102,7 @@ struct CompanionBar: View {
                 .fixedSize()
                 .disabled(companion.busy)
                 .help("A catch-up from the local model: click for the last few minutes, or pick the whole call")
-                Button { companion.suggestQuestions() } label: { Image(systemName: "lightbulb") }
+                Button { companion.suggestQuestions() } label: { Image(systemName: "lightbulb").accessibilityLabel("Suggest questions") }
                     .disabled(companion.busy || !recording)
                     .help("Suggest questions you could ask now")
             }
@@ -1140,7 +1140,7 @@ struct CallHelpBar: View {
                     }
                     .controlSize(.small)
                     .disabled(companion.busy)
-                    Button { companion.catchUp = nil } label: { Image(systemName: "xmark") }
+                    Button { companion.catchUp = nil } label: { Image(systemName: "xmark").accessibilityLabel("Dismiss") }
                         .buttonStyle(.borderless)
                         .help("Dismiss")
                 }
@@ -1167,7 +1167,7 @@ struct CallHelpBar: View {
                             Button("Help Me Answer") { companion.helpAnswer(ask.text) }
                                 .controlSize(.small)
                                 .disabled(companion.busy)
-                            Button { withAnimation { model.dismissAsk(ask) } } label: { Image(systemName: "checkmark") }
+                            Button { withAnimation { model.dismissAsk(ask) } } label: { Image(systemName: "checkmark").accessibilityLabel("Mark as handled") }
                                 .buttonStyle(.borderless)
                                 .help("Done: unpin it")
                         }
@@ -1813,7 +1813,7 @@ struct LivePanelView: View {
                 Text(companion.question).font(.system(size: 13, weight: .semibold))
                 Spacer()
                 if companion.busy { ProgressView().controlSize(.small) }
-                Button { companion.dismissAnswer() } label: { Image(systemName: "xmark.circle.fill") }
+                Button { companion.dismissAnswer() } label: { Image(systemName: "xmark.circle.fill").accessibilityLabel("Dismiss") }
                     .buttonStyle(.borderless)
                     .foregroundColor(.secondary)
                     .help(companion.busy ? "Stop" : "Close")

@@ -294,9 +294,13 @@ struct PeopleView: View {
             PageHeader(title: "People", subtitle: "Who you meet, and what's open with them.") { EmptyView() }
             Divider()
             if everyone.isEmpty {
-                EmptyNote(title: insights.loading && !insights.loaded ? "Reading your meetings…" : "No names yet.",
-                          detail: "People appear once their voices are named in a meeting (Speakers tab), or when "
-                            + "an action item is given to them.")
+                if insights.failed {
+                    EmptyState(symbol: "exclamationmark.triangle", title: "Couldn't read your meetings",
+                               detail: "The transcription tool didn't answer. Try again, or open Settings › About › Open Setup.",
+                               action: ("Try Again", { insights.refresh(model.ownscribePath) }))
+                } else { EmptyNote(title: insights.loading && !insights.loaded ? "Reading your meetings…" : "No names yet.",
+                          detail: "People appear once their voices are named in a meeting (Name Speakers), or when "
+                            + "an action item is given to them.") }
             } else {
                 HStack(spacing: 0) {
                     VStack(spacing: 0) {
@@ -622,7 +626,7 @@ private struct PersonDetail: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(action.text).textSelection(.enabled)
                                 HStack(spacing: 6) {
-                                    if let due = action.due_date ?? action.due { Text(due) }
+                                    if let due = action.due_date ?? action.due { Text(DueText.short(due)) }
                                     MeetingLink(model: model, folder: entry.folder, label: entry.dayTitle, at: action.at)
                                 }
                                 .font(.ui(.caption))
@@ -910,11 +914,11 @@ struct DigestView: View {
 
     private var weekButtons: some View {
         HStack(spacing: 6) {
-            Button { digestModel.move(-1) } label: { Image(systemName: "chevron.left") }
+            Button { digestModel.move(-1) } label: { Image(systemName: "chevron.left").accessibilityLabel("Previous week") }
                 .help("The week before")
             Button("This Week") { digestModel.thisWeek() }
                 .disabled(digestModel.isThisWeek)
-            Button { digestModel.move(1) } label: { Image(systemName: "chevron.right") }
+            Button { digestModel.move(1) } label: { Image(systemName: "chevron.right").accessibilityLabel("Next week") }
                 .help("The week after")
                 .disabled(digestModel.isThisWeek)
         }
@@ -986,7 +990,7 @@ struct DigestView: View {
                             Text(row.text).textSelection(.enabled)
                             HStack(spacing: 6) {
                                 if let owner = row.owner { Text(owner) }
-                                if let due = row.due_date ?? row.due { Text(due) }
+                                if let due = row.due_date ?? row.due { Text(DueText.short(due)) }
                                 MeetingLink(model: model, folder: row.meeting.folder, label: row.meeting.title, at: row.at)
                             }
                             .font(.ui(.caption))

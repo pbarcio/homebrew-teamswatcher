@@ -153,7 +153,7 @@ struct ProjectStatusView: View {
                     Button {
                         MarkdownExport.run(model, project: project)
                     } label: {
-                        Image(systemName: "square.and.arrow.up")
+                        Image(systemName: "square.and.arrow.up").accessibilityLabel("Share")
                     }
                     .buttonStyle(.borderless)
                     .help("Export this project as Markdown")
@@ -513,7 +513,7 @@ struct ProjectStatusView: View {
                 DoneNoteView(model: model, entry: entry)
                 HStack(spacing: 6) {
                     if !showMeeting, let owner = entry.owner, !owner.isEmpty { Text(owner) }
-                    if let due = entry.dueDate ?? entry.due { Text(due).foregroundColor(.orange) }
+                    if let due = entry.dueDate ?? entry.due { Text(DueText.short(due)).foregroundColor(.orange) }
                     if entry.isTyped {
                         Text("added by you")
                     } else {

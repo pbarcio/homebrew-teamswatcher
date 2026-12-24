@@ -238,7 +238,7 @@ enum MeetingExport {
 
     static func line(_ item: ActionEntry) -> String {
         var text = item.text
-        let extra = [item.owner, item.dueDate ?? item.due].compactMap { $0 }
+        let extra = [item.owner, (item.dueDate ?? item.due).map { DueText.day($0) }].compactMap { $0 }
         if !extra.isEmpty { text += " (" + extra.joined(separator: ", ") + ")" }
         return text
     }
@@ -292,7 +292,8 @@ enum MeetingExport {
         if ok {
             NSWorkspace.shared.activateFileViewerSelecting([url])
         } else {
-            NSSound.beep()
+            tellFailed("Couldn't save the file", "Check that there's space on the disk and that you can save in "
+                + "“\(url.deletingLastPathComponent().lastPathComponent)”, then try again.")
         }
     }
 
@@ -308,6 +309,21 @@ enum MeetingExport {
         let info = NSPrintInfo.shared.copy() as! NSPrintInfo
         info.jobDisposition = .save
         info.dictionary().setObject(url, forKey: NSPrintInfo.AttributeKey.jobSavingURL.rawValue as NSString)
+        let operation = printing(doc, info)
+        operation.showsPrintPanel = false
+        operation.showsProgressPanel = false
+        return operation.run() && FileManager.default.fileExists(atPath: url.path)
+    }
+
+    /// The Print window for a meeting.
+    static func printOut(meeting: MeetingItem, summary: String?, actions: [ActionEntry], chapters: [ChapterItem]) {
+        let doc = document(meeting: meeting, summary: summary, actions: actions, chapters: chapters)
+        let operation = printing(doc, NSPrintInfo.shared.copy() as! NSPrintInfo)
+        operation.jobTitle = meeting.title
+        operation.run()
+    }
+
+    private static func printing(_ doc: NSAttributedString, _ info: NSPrintInfo) -> NSPrintOperation {
         info.topMargin = 54
         info.bottomMargin = 54
         info.leftMargin = 54
@@ -320,11 +336,18 @@ enum MeetingExport {
         view.backgroundColor = .white
         view.textStorage?.setAttributedString(doc)
         view.sizeToFit()
-        let operation = NSPrintOperation(view: view, printInfo: info)
-        operation.showsPrintPanel = false
-        operation.showsProgressPanel = false
-        return operation.run() && FileManager.default.fileExists(atPath: url.path)
+        return NSPrintOperation(view: view, printInfo: info)
     }
+}
+
+/// Says what went wrong and what to do about it.
+func tellFailed(_ title: String, _ message: String) {
+    let alert = NSAlert()
+    alert.alertStyle = .warning
+    alert.messageText = title
+    alert.informativeText = message
+    NSApp.activate()
+    alert.runModal()
 }
 
 /// Copy, PDF, Word and Reminders, for a meeting's page.
@@ -335,7 +358,7 @@ struct ShareMenu: View {
     let chapters: [ChapterItem]
     @State private var copied = false
 
-    var actions: [ActionEntry] { model.actions.filter { $0.meetingID == meeting.id } }
+    var actions: [ActionEntry] { model.actions(of: meeting.id) }
 
     var body: some View {
         Menu {
@@ -419,7 +442,7 @@ struct ProjectPicker: View {
     let meeting: MeetingItem
 
     var body: some View {
-        let entry = insights.entries.first { $0.folder == meeting.id }
+        let entry = model.entry(meeting.id)
         let current = entry?.project ?? ""
         Menu {
             ForEach(model.knownProjects, id: \.self) { name in
