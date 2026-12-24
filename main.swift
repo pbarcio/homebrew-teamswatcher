@@ -2563,9 +2563,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             showAlert("Finish the current call first", "TeamsWatcher can update once recording and processing are done.")
             return
         }
-        guard FileManager.default.isWritableFile(atPath: Bundle.main.bundleURL.deletingLastPathComponent().path) else {
+        guard AppUpdater.canInstall else {
             NSWorkspace.shared.open(release.download)
-            showAlert("Install this one by hand", "TeamsWatcher can't change this folder. Drag the downloaded app to Applications.")
+            showAlert("Install this one by hand",
+                      "Your account on this Mac can't change the installed app. Open the download in your browser, quit "
+                      + "TeamsWatcher, then drag the new one to Applications. macOS may ask for an administrator.")
             return
         }
         log("Updating to \(release.version)")

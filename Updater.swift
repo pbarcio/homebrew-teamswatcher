@@ -36,6 +36,19 @@ enum AppUpdater {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0"
     }
 
+    /// Whether the folder the app is in (usually Applications) can be changed. Not on a standard account.
+    private static var canChangeFolder: Bool {
+        FileManager.default.isWritableFile(atPath: Bundle.main.bundleURL.deletingLastPathComponent().path)
+    }
+
+    /// Without that, an app this account owns can still have its contents replaced.
+    static var canInstall: Bool {
+        let app = Bundle.main.bundleURL
+        return canChangeFolder || [app, app.appendingPathComponent("Contents")].allSatisfy {
+            FileManager.default.isWritableFile(atPath: $0.path)
+        }
+    }
+
     static func isNewer(_ version: String, than other: String) -> Bool {
         version.compare(other, options: .numeric) == .orderedDescending
     }
@@ -65,7 +78,8 @@ enum AppUpdater {
         }.resume()
     }
 
-    /// Downloads and checks *release*, and puts it next to the installed app. Nothing is replaced yet.
+    /// Downloads and checks *release*, and puts it next to the installed app, or in a temporary folder
+    /// when that can't be changed. Nothing is replaced yet.
     /// *checking* is called on the main thread once it's downloaded. Cancel the task to stop the download.
     static func prepare(_ release: AppRelease, checking: @escaping () -> Void,
                         done: @escaping (Result<URL, Error>) -> Void) -> URLSessionDownloadTask {
@@ -95,7 +109,7 @@ enum AppUpdater {
         else { throw Problem("The downloaded file couldn't be opened.") }
         defer { _ = run("/usr/bin/hdiutil", ["detach", mount.path, "-force"]) }
 
-        let place = Bundle.main.bundleURL.deletingLastPathComponent()
+        let place = canChangeFolder ? Bundle.main.bundleURL.deletingLastPathComponent() : manager.temporaryDirectory
         let staged = place.appendingPathComponent(".TeamsWatcher-\(UUID().uuidString).app")
         do {
             try manager.copyItem(at: mount.appendingPathComponent("TeamsWatcher.app"), to: staged)
@@ -130,8 +144,14 @@ enum AppUpdater {
         let script = """
             for i in $(seq 1 150); do kill -0 "$PID" 2>/dev/null || break; sleep 0.2; done
             if kill -0 "$PID" 2>/dev/null; then rm -rf "$NEW"; exit 1; fi
-            old="$(dirname "$APP")/.TeamsWatcher-old-$PID.app"
-            if mv "$APP" "$old"; then
+            old="$(dirname "$NEW")/.TeamsWatcher-old-$PID.app"
+            if [ -n "$INSIDE" ]; then
+              if mv "$APP/Contents" "$old"; then
+                if mv "$NEW/Contents" "$APP/Contents"; then rm -rf "$old"
+                else rm -rf "$APP/Contents"; mv "$old" "$APP/Contents"; fi
+              fi
+              rm -rf "$NEW"
+            elif mv "$APP" "$old"; then
               if mv "$NEW" "$APP"; then rm -rf "$old"; else mv "$old" "$APP"; rm -rf "$NEW"; fi
             else rm -rf "$NEW"; fi
             open "$APP"
@@ -141,7 +161,8 @@ enum AppUpdater {
         process.arguments = ["-c", script]
         process.environment = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": NSHomeDirectory(),
                                "PID": String(ProcessInfo.processInfo.processIdentifier),
-                               "APP": Bundle.main.bundlePath, "NEW": staged.path]
+                               "APP": Bundle.main.bundlePath, "NEW": staged.path,
+                               "INSIDE": canChangeFolder ? "" : "1"]
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
