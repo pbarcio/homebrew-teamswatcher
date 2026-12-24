@@ -49,6 +49,21 @@ def resolve_mlx_repo(model: str) -> str:
     return MLX_MODELS.get(name, f"mlx-community/whisper-{name}-mlx")
 
 
+def model_ready(model: str) -> bool:
+    """Whether the Whisper model is on this Mac, whole. True as well when that can't be told."""
+    repo = resolve_mlx_repo(model)
+    if Path(repo).expanduser().exists():
+        return True
+    try:
+        from huggingface_hub import try_to_load_from_cache
+
+        names = ("weights.safetensors", "model.safetensors", "weights.npz")
+        found = any(isinstance(try_to_load_from_cache(repo, name), str) for name in names)
+        return found and isinstance(try_to_load_from_cache(repo, "config.json"), str)
+    except Exception:
+        return True
+
+
 def _prompt(config: TranscriptionConfig) -> str | None:
     """mlx-whisper has no hotwords option, so fold them into the initial prompt."""
     parts = [config.initial_prompt.strip()]

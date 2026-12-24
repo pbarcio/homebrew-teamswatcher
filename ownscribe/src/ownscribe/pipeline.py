@@ -967,6 +967,14 @@ def run_pipeline(config: Config) -> None:
             claim.finish()
             raise
 
+    if not _can_transcribe(config):  # setup is still downloading it: written up when it's there
+        claim.update(waiting="models")
+        claim.release()
+        click.echo("The transcription model isn't downloaded yet. The recording is kept, and written up "
+                   "by `ownscribe recover` once it is.")
+        _write_result_file(waiting="models", output_dir=out_dir)
+        return
+
     # 2. Transcribe
     try:
         folder = _do_transcribe_and_summarize(config, audio_path, out_dir, meeting_title=extras.title,
@@ -974,6 +982,16 @@ def run_pipeline(config: Config) -> None:
         claim.finish(*([folder] if folder else []))
     finally:
         claim.release()  # it failed: the call stays marked, for `ownscribe recover`
+
+
+def _can_transcribe(config: Config) -> bool:
+    """False while the transcription model still has to be downloaded. (The WhisperX backend, only
+    used from Terminal, downloads its own when it first runs.)"""
+    if config.transcription.backend != "mlx":
+        return True
+    from ownscribe.transcription.mlx_transcriber import model_ready
+
+    return model_ready(config.transcription.model)
 
 
 def _skips_short(config: Config) -> bool:
@@ -1697,8 +1715,9 @@ def _finish_recording(config: Config, claim: unfinished.Claim, audio: Path, skip
 def run_recover(config: Config) -> list[dict]:
     """Finishes the recordings that were cut off (see unfinished.py). Returns a row for each:
     {"folder", "status", "error"}, where the status is "finished", "failed" (it's tried again next
-    time), "gave_up" (it failed too often), "discarded" (too short, as for any call) or "empty"
-    (nothing was recorded). One that's still being recorded or written up is left alone."""
+    time), "waiting" (for the transcription model to be downloaded), "gave_up" (it failed too often),
+    "discarded" (too short, as for any call) or "empty" (nothing was recorded). One that's still being
+    recorded or written up is left alone."""
     from ownscribe.audio.rescue import parts_of, rescue, still_recording
 
     rows = []
@@ -1713,6 +1732,9 @@ def run_recover(config: Config) -> list[dict]:
         try:
             if _written_up(folder):
                 claim.finish()
+                continue
+            if not _can_transcribe(config):  # not a try
+                rows.append({"folder": str(folder), "status": "waiting"})
                 continue
             if tries >= unfinished.MAX_TRIES:
                 rows.append({"folder": str(folder), "status": "gave_up"})

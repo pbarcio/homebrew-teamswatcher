@@ -1032,6 +1032,66 @@ def recover(ctx: click.Context, as_json: bool) -> None:
                    + (f" ({row['error']})" if row.get("error") else ""))
 
 
+def _backup_job(work, as_json: bool) -> None:
+    """Runs *work*(on_progress), printing its progress and result (JSON lines, for apps)."""
+    import signal
+
+    from ownscribe.backup import BackupError
+
+    def stop(_signal, _frame):
+        raise KeyboardInterrupt
+
+    signal.signal(signal.SIGTERM, stop)  # so a stopped one cleans up after itself
+    last = -1
+
+    def on_progress(done: int, total: int) -> None:
+        nonlocal last
+        percent = int(100 * done / total) if total else 100
+        if as_json and percent != last:
+            click.echo(json.dumps({"event": "progress", "percent": percent}))
+        last = percent
+
+    try:
+        result = work(on_progress)
+    except (BackupError, OSError) as exc:
+        if not as_json:
+            raise click.ClickException(str(exc)) from None
+        click.echo(json.dumps({"event": "error", "message": str(exc)}, ensure_ascii=False))
+        raise SystemExit(1) from None
+    if as_json:
+        click.echo(json.dumps({"event": "done", **result}, ensure_ascii=False))
+    else:
+        for key, value in result.items():
+            click.echo(f"{key.replace('_', ' ').capitalize()}: {value}")
+
+
+@cli.command("backup")
+@click.argument("file", required=False, type=click.Path(dir_okay=False, path_type=Path))
+@click.option("--audio", is_flag=True, help="Saved recordings too.")
+@click.option("--json", "as_json", is_flag=True, help="Print JSON lines (for apps).")
+@click.pass_context
+def backup_cmd(ctx: click.Context, file: Path | None, audio: bool, as_json: bool) -> None:
+    """Save your meetings, voices and settings to FILE (a zip). Without FILE: how big it would be."""
+    from ownscribe import backup
+
+    config = ctx.obj["config"]
+    _backup_job(lambda p: backup.back_up(config, file, audio, p) if file else backup.measure(config), as_json)
+
+
+@cli.command("restore")
+@click.argument("file", type=click.Path(exists=True, dir_okay=False, path_type=Path))
+@click.option("--look", "only_look", is_flag=True, help="Only say what's in it.")
+@click.option("--json", "as_json", is_flag=True, help="Print JSON lines (for apps).")
+@click.pass_context
+def restore_cmd(ctx: click.Context, file: Path, only_look: bool, as_json: bool) -> None:
+    """Put a backup back. Meetings already here stay as they are; settings and voices are replaced,
+    after the ones from before are put aside."""
+    from ownscribe import backup
+
+    config = ctx.obj["config"]
+    _backup_job(lambda p: backup.look(file) if only_look else backup.restore(config, file, p), as_json)
+
+
 @cli.command()
 def apps() -> None:
     """List running apps with PIDs for use with --pid."""

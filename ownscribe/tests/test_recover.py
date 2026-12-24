@@ -276,3 +276,35 @@ def test_a_helper_with_much_to_say_does_not_block(tmp_path):
     assert not recorder.is_recording and (tmp_path / "recording.wav").exists()
     recorder.stop()
     assert recorder.silence_warning
+
+
+def test_a_call_before_the_model_is_there_waits_for_it(config, tmp_path, monkeypatch):
+    """Recorded while setup downloads: kept, not tried (so never given up on), written up afterwards."""
+    monkeypatch.setenv("OWNSCRIBE_WATCH_PID", "999999999")
+    monkeypatch.setenv("OWNSCRIBE_RESULT_FILE", str(tmp_path / "result.json"))
+    config.transcription.backend = "mlx"
+    monkeypatch.setattr("ownscribe.transcription.mlx_transcriber.model_ready", lambda model: False)
+    with mock.patch.object(pipeline, "_create_recorder", return_value=_Recorder()), _transcriber() as create:
+        pipeline.run_pipeline(config)
+        (folder,) = unfinished.find(Path(config.output.dir))
+        assert json.loads((tmp_path / "result.json").read_text()) == {"waiting": "models", "output_dir": str(folder)}
+        for _ in range(unfinished.MAX_TRIES + 2):
+            assert pipeline.run_recover(config) == [{"folder": str(folder), "status": "waiting"}]
+        create.assert_not_called()
+        monkeypatch.setattr("ownscribe.transcription.mlx_transcriber.model_ready", lambda model: True)
+        assert pipeline.run_recover(config)[0]["status"] == "finished"
+    assert unfinished.find(Path(config.output.dir)) == []
+
+
+def test_a_model_counts_once_its_whole(tmp_path, monkeypatch):
+    from ownscribe.transcription.mlx_transcriber import model_ready
+
+    have = set()
+    monkeypatch.setattr("huggingface_hub.try_to_load_from_cache",
+                        lambda repo, name: f"/cache/{name}" if name in have else None)
+    assert not model_ready("large-v3-turbo")
+    have.add("config.json")
+    assert not model_ready("large-v3-turbo")
+    have.add("weights.safetensors")
+    assert model_ready("large-v3-turbo")
+    assert model_ready(str(tmp_path))  # a folder of your own
