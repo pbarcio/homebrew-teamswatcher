@@ -4,11 +4,14 @@ Unlike the upstream two-stage search (search.py), this works without summaries:
 
 1. Every recording's transcript is split into short passages (and its summary, if any,
    is one more passage).
-2. The passages are ranked against the question with BM25 keyword scoring, limited to
-   a date range when the question names one ("yesterday", "last week", ...).
+2. The passages are ranked against the question with BM25 keyword scoring and by meaning
+   (meaning.py), limited to a date range when the question names one ("yesterday", "last week", ...).
 3. Filed emails are passages too, and commitments that fit the question are added as they
    stand now (open or done), so "what do I owe Dana?" is answered from the list itself.
 4. The best passages go to the local model, which answers and cites them as [1], [2].
+
+A follow-up ("and who owns that?") is first written out as a question of its own, from the ones
+before it, so that the search has something to look for.
 
 Passages and their words are cached (passage_cache.py), so only what changed is read again.
 
@@ -422,6 +425,18 @@ def query_words(question: str, date_range: DateRange | None = None) -> list[str]
     return list(dict.fromkeys(tokenize(text)))
 
 
+def _by_meaning(config: Config, question: str, docs: list[MeetingDoc], date_range: DateRange | None = None,
+                embedder=None) -> list[Passage]:
+    """The passages closest in meaning to *question*; none when that's off or its model isn't here."""
+    from ownscribe import meaning
+
+    if not docs or not meaning.usable(config):
+        return []
+    if date_range:
+        question = question.lower().replace(date_range.phrase, " ")
+    return meaning.nearest(" ".join(question.split()), docs, embedder) or []
+
+
 def search_docs(question: str, docs: list[MeetingDoc], date_range: DateRange | None = None) -> list[Passage]:
     """rank_passages over everything in *docs*, through the passage cache."""
     from ownscribe import passage_cache
@@ -636,7 +651,9 @@ def prepare(
         meetings = [m for m in meetings if m.folder.resolve() == target]
         passages = [p for doc in meetings for p in build_passages(doc)]
         chosen = select_passages(rank_passages(question, passages), token_budget)
-        if len(chosen) < 3:
+        if alike := _by_meaning(config, question, meetings) if query_words(question) else []:
+            chosen = _with_meaning(chosen, alike, meetings, token_budget, overview=len(chosen) < 3)
+        elif len(chosen) < 3:
             chosen = overview_passages(meetings, token_budget)
         return Prepared(order_for_prompt(chosen), len(meetings), None)
     date_range = parse_date_range(question, today)
@@ -667,10 +684,28 @@ def prepare(
         commitments = commitments[: 30 if _OWE_RE.search(question) else 4]
         token_budget -= sum(estimate_tokens(p.text) + 30 for p in commitments)
     has_words = bool(query_words(query, date_range))
-    chosen = select_passages(search_docs(query, docs, date_range), token_budget) if has_words else []
+    found = search_docs(query, docs, date_range) if has_words else []
+    if has_words and (alike := _by_meaning(config, query, docs, date_range)):
+        scoped = bool(start or end or recent)
+        chosen = _with_meaning(found, alike, meetings, token_budget, overview=scoped and not found, per_meeting=4)
+    else:
+        chosen = select_passages(found, token_budget)
     if not chosen and (start or end or recent or not has_words):
         chosen = overview_passages(meetings, token_budget)
     return Prepared(order_for_prompt(chosen) + commitments, len(docs), date_range, recent)
+
+
+def _with_meaning(found: list[Passage], alike: list[Passage], meetings: list[MeetingDoc], budget: int,
+                  overview: bool, per_meeting: int = 12) -> list[Passage]:
+    """The best of what words and meaning found. With *overview* (hardly any words matched, in a few
+    meetings), what the meetings were about comes first, in half the room."""
+    from ownscribe.meaning import blend
+
+    chosen = overview_passages(meetings, budget // 2) if overview else []
+    have = {(p.meeting.folder, p.start, p.text) for p in chosen}
+    rest = [p for p in blend(found, alike) if (p.meeting.folder, p.start, p.text) not in have]
+    left = budget - sum(estimate_tokens(p.text) + 30 for p in chosen)
+    return chosen + select_passages(rest, left, max_passages=16, max_per_meeting=per_meeting)
 
 
 def _projects(config: Config) -> dict[str, str]:
@@ -700,6 +735,9 @@ class _Output:
         elif event == "token":
             sys.stdout.write(data["text"])
             sys.stdout.flush()
+        elif event == "question":
+            sys.stderr.write(f"Looking for: {data['text']}\n")
+            sys.stderr.flush()
         elif event == "error":
             sys.stderr.write("Error: " + data["message"] + "\n")
         elif event == "sources" and data["sources"]:
@@ -740,6 +778,80 @@ def _stream_answer(summarizer, system: str, prompt: str, on_token) -> str:
     return clean_response("".join(parts))
 
 
+# -- Follow-up questions ----------------------------------------------------
+
+#: Questions before this one that a follow-up can refer to, and how much of each answer is read.
+_TURNS = 4
+_TURN_CHARS = 1200
+
+FOLLOW_UP_SYSTEM = """You prepare questions for a search through someone's meeting notes. You get the conversation \
+so far and the person's next question. Write that next question so it makes sense to someone who hasn't seen the \
+conversation: replace words like "that", "it", "they", "he", "she" and "the second one" with the names and topics \
+they stand for, and add the topic when it's left out.
+If the next question already makes sense alone, or is about something new, repeat it exactly as it is.
+Keep any dates and names in it. Don't answer it. Write only the question."""
+
+
+# What makes a question lean on the one before: "it", "that" (not "this week"), "and …", "why?".
+_LEANS_RE = re.compile(
+    r"\b(that|those|these|it|its|they|them|their|he|him|his|she|her|hers|ones?|same|former|latter|else|there|instead)\b"
+    r"|\bthis\b(?!\s+(?:morning|afternoon|week|month|quarter|year)\b)"
+    r"|^(and|but|so|or|then|also|what about|how about)\b", re.I)
+_MINE_WORD_RE = re.compile(r"\b(i|me|my|mine|we|us|our)\b", re.I)
+# About the last answer rather than the meetings: "shorter please", "in bullet points".
+_RESTYLE_RE = re.compile(
+    r"^(please |can you |could you )*(make (it|that) |say (it|that) |put (it|that) )?(a bit |much |even )?"
+    r"(shorter|longer|simpler|(in )?more detail(ed|s)?|(as |in )?(a )?(bullets?( points?)?|list|table)|"
+    r"in one sentence|in plain english|rephrase( (it|that))?|shorten( (it|that))?)( please)?[.!?]*$", re.I)
+
+
+def leans_on_earlier(question: str) -> bool:
+    return len(question.split()) <= 3 or bool(_LEANS_RE.search(question))
+
+
+@dataclass
+class Turn:
+    question: str
+    answer: str
+
+
+def read_history(data) -> list[Turn]:
+    """The conversation so far, from the app's JSON: [{"question", "answer"}, …], oldest first."""
+    turns = []
+    for row in data if isinstance(data, list) else []:
+        if not isinstance(row, dict):
+            continue
+        question, answer = str(row.get("question") or "").strip(), str(row.get("answer") or "")
+        answer = re.sub(r"\s*\[[\d,\s]+\]", "", answer).strip()  # its source numbers mean nothing here
+        if question and answer:
+            turns.append(Turn(question, answer[:_TURN_CHARS] + ("…" if len(answer) > _TURN_CHARS else "")))
+    return turns[-_TURNS:]
+
+
+def _conversation(history: list[Turn]) -> str:
+    return "\n\n".join(f"Question: {t.question}\nAnswer: {t.answer}" for t in history)
+
+
+def stand_alone(question: str, history: list[Turn], summarizer) -> str:
+    """*question* written out so it can be searched for; as it is when that doesn't work out."""
+    if not leans_on_earlier(question):
+        return question
+    try:
+        text = summarizer.chat(FOLLOW_UP_SYSTEM, f"The conversation so far:\n\n{_conversation(history)}\n\n"
+                                                 f"The next question: {question}\n\nWrite it out:")
+    except Exception:
+        return question
+    lines = [line.strip() for line in (text or "").splitlines() if line.strip()]
+    if len(lines) != 1:  # it answered, or explained
+        return question
+    written = re.sub(r"^(the )?(next |rewritten )?question:\s*", "", lines[0], flags=re.I).strip().strip('"“”').strip()
+    if not written or len(written) > max(300, 3 * len(question)):
+        return question
+    if _MINE_WORD_RE.search(question) and not _MINE_WORD_RE.search(written):  # it made it about someone else
+        return question
+    return written
+
+
 def _model_cached(model: str) -> bool:
     from ownscribe.summarization import model_is_cached
 
@@ -756,20 +868,48 @@ def ask(
     folder: str | None = None,
     folders: set[str] | None = None,
     project: str | None = None,
+    history: list[Turn] | None = None,
 ) -> int:
-    """Answer *question* from the meetings in the output folder (or just *folders*).
-    Returns an exit status."""
+    """Answer *question* from the meetings in the output folder (or just *folders*). *history* is the
+    conversation it may be a follow-up in. Returns an exit status."""
+    owns_summarizer = bool(history) and summarizer is None  # used twice, so loaded once
+    if owns_summarizer:
+        summarizer = _open_model(config, _Output(as_json))
+        if summarizer is None:
+            return 1
+    try:
+        return _ask(config, question, since, until, as_json, summarizer, folder, folders, project, history or [])
+    finally:
+        if owns_summarizer:
+            summarizer.close()
+
+
+def _ask(config: Config, question: str, since: str | None, until: str | None, as_json: bool, summarizer,
+         folder: str | None, folders: set[str] | None, project: str | None, history: list[Turn]) -> int:
     out = _Output(as_json)
     question = question.strip()
     if not question:
         out.emit("error", message="Ask a question.")
         return 2
 
+    again = ""
+    if history and _RESTYLE_RE.match(question):  # the last question once more, put differently
+        question, again = history[-1].question, question
+        history = history[-1:]
+    elif history:
+        out.emit("status", message="Reading your question…")
+        written = stand_alone(question, history, summarizer)
+        if written.rstrip("?. ").lower() == question.rstrip("?. ").lower():
+            history = []  # a new question: what was said before would only get in the way
+        else:
+            question = written
+            out.emit("question", text=question)
+
     context = config.summarization.context_size or 8192
     # Passages the model reads. A large window (the 32k default) lets it see more of the
     # matching meetings, which matters more for good answers than anything else here.
     cap = 16000 if context >= 32768 else 7000
-    budget = max(1500, min(cap, context - 2500))
+    budget = max(1500, min(cap, context - 2500 - sum(estimate_tokens(t.question + t.answer) for t in history)))
     out.emit("status", message="Searching your meetings…" if folder else "Searching your calls and emails…")
     prepared = prepare(config, question, budget, since=since, until=until, folder=folder, folders=folders,
                        project=project, everything=not folder)
@@ -799,6 +939,12 @@ def ask(
         today=f"{date.today():%A %Y-%m-%d}",
     )
     prompt = ANSWER_PROMPT.format(question=question, excerpts=format_excerpts(prepared.passages))
+    if again:
+        prompt = (f"You answered this question before:\n\n{history[-1].answer}\n\n{prompt}\n"
+                  f"Answer it again the way {config.speakers.me_label or 'the user'} now asks: {again}")
+    elif history:
+        prompt = (f"What was asked before, only to understand the question (it isn't a source, so don't cite it):\n\n"
+                  f"{_conversation(history)}\n\n{prompt}")
     answer = _answer(config, out, system, prompt, summarizer)
     if answer is None:
         return 1
@@ -810,21 +956,29 @@ def ask(
     return 0
 
 
+def _open_model(config: Config, out: _Output):
+    """The local model; None after an "error" when there isn't one."""
+    from ownscribe.summarization import create_summarizer
+
+    if config.summarization.backend == "local" and not _model_cached(config.summarization.model):
+        out.emit("status", message="Downloading the local model (first time only)…")
+    try:
+        summarizer = create_summarizer(config)
+    except ImportError as exc:
+        out.emit("error", message=str(exc))
+        return None
+    if not summarizer.is_available():
+        out.emit("error", message="The local model isn't available. Check the summarization settings.")
+        return None
+    return summarizer
+
+
 def _answer(config: Config, out: _Output, system: str, prompt: str, summarizer=None) -> str | None:
     """Streams the local model's answer as "token" events; None (after an "error") on failure."""
     owns_summarizer = summarizer is None
     if owns_summarizer:
-        from ownscribe.summarization import create_summarizer
-
-        if config.summarization.backend == "local" and not _model_cached(config.summarization.model):
-            out.emit("status", message="Downloading the local model (first time only)…")
-        try:
-            summarizer = create_summarizer(config)
-        except ImportError as exc:
-            out.emit("error", message=str(exc))
-            return None
-        if not summarizer.is_available():
-            out.emit("error", message="The local model isn't available. Check the summarization settings.")
+        summarizer = _open_model(config, out)
+        if summarizer is None:
             return None
 
     first = True

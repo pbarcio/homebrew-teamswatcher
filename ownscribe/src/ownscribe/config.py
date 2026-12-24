@@ -197,6 +197,13 @@ class SummarizationConfig:
 
 
 @dataclass
+class SearchConfig:
+    # Ask also finds passages about the same thing in other words (meaning.py). Uses a small
+    # model, about 330 MB, once it's downloaded.
+    by_meaning: bool = True
+
+
+@dataclass
 class TemplateConfig:
     system_prompt: str = ""
     prompt: str = ""
@@ -234,6 +241,7 @@ class Config:
     output: OutputConfig = field(default_factory=OutputConfig)
     speakers: SpeakersConfig = field(default_factory=SpeakersConfig)
     export: ExportConfig = field(default_factory=ExportConfig)
+    search: SearchConfig = field(default_factory=SearchConfig)
     templates: dict[str, TemplateConfig] = field(default_factory=dict)
     # What's being recorded (set per recording with --kind, not in the file): "call", "room" (an
     # in-person meeting: everyone is on the mic, told apart by voice) or "memo" (just you).
@@ -296,6 +304,11 @@ def _merge_toml(config: Config, data: dict) -> Config:
         for k, v in data["export"].items():
             if hasattr(config.export, k):
                 setattr(config.export, k, v)
+
+    if "search" in data:
+        for k, v in data["search"].items():
+            if hasattr(config.search, k):
+                setattr(config.search, k, v)
 
     if "templates" in data:
         for name, t_data in data["templates"].items():

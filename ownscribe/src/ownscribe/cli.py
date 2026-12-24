@@ -166,10 +166,14 @@ def cli(
 @click.option("--task", default="", type=click.Choice(["", "catchup", "whole", "since", "suggest", "reply"]),
               help="With --transcript-file: catch up on the last few minutes, the whole call, or since the "
                    "time given as QUESTION; suggest questions to ask; or suggest a reply to QUESTION.")
+@click.option("--history", "history_file", default=None, type=click.File("r"),
+              help='The conversation this may be a follow-up in, as JSON ("-" reads it from standard input): '
+                   '[{"question": …, "answer": …}, …].')
 @click.pass_context
 def ask(
     ctx: click.Context, question: str, since: str | None, until: str | None, limit: int | None,
     as_json: bool, classic: bool, folder: str | None, project: str | None, transcript_file: str | None, task: str,
+    history_file,
 ) -> None:
     """Ask a question across your calls, emails and commitments, answered by the local model with sources.
 
@@ -188,6 +192,14 @@ def ask(
         run_classic(config, question, since=since, limit=limit)
         return
     from ownscribe.meeting_qa import ask as run_ask
+    from ownscribe.meeting_qa import read_history
+
+    history = []
+    if history_file is not None:
+        try:
+            history = read_history(json.load(history_file))
+        except ValueError:
+            raise click.BadParameter("isn't JSON", param_hint="--history") from None
 
     for value, name in ((since, "--since"), (until, "--until")):
         if value:
@@ -201,7 +213,35 @@ def ask(
 
         folders = project_folders(_index(config), project)
     ctx.exit(run_ask(config, question, since=since, until=until, as_json=as_json, folder=folder, folders=folders,
-                     project=project))
+                     project=project, history=history))
+
+
+@cli.command("meaning")
+@click.option("--download", is_flag=True, help="Get the search model first if it isn't here (about 330 MB).")
+@click.option("--json", "as_json", is_flag=True, help="Print JSON (for apps).")
+@click.pass_context
+def meaning_cmd(ctx: click.Context, download: bool, as_json: bool) -> None:
+    """Prepare new calls and emails for searching by meaning (Ask). TeamsWatcher does this by itself."""
+    from ownscribe import meaning
+    from ownscribe.meeting_qa import discover_emails, discover_meetings
+
+    config = ctx.obj["config"]
+    if not config.search.by_meaning:
+        status, read = "off", 0
+    elif not download and not meaning.model_ready():
+        status, read = "no model", 0
+    else:
+        root = config.output.resolved_dir
+        read = meaning.update(discover_meetings(root) + discover_emails(root))
+        status = "ready" if read is not None else "failed"
+    if as_json:
+        click.echo(json.dumps({"status": status, "read": read or 0}))
+    else:
+        click.echo({"off": "Searching by meaning is turned off.",
+                    "no model": "The search model isn't downloaded yet. Add --download to get it.",
+                    "failed": "Couldn't update the index."}.get(status, f"Ready. {read} new passages read."))
+    if status == "failed":
+        ctx.exit(1)
 
 
 @cli.command()

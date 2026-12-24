@@ -15,10 +15,11 @@ import os
 import sqlite3
 from collections import Counter
 from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 from pathlib import Path
 
 #: Goes up when passages are split or tokenized differently.
-VERSION = 1
+VERSION = 2
 
 
 def cache_path() -> Path:
@@ -58,7 +59,7 @@ def _connect(path: Path) -> sqlite3.Connection:
             db.execute("CREATE TABLE docs (id INTEGER PRIMARY KEY, folder TEXT UNIQUE, sig TEXT, "
                        "count INTEGER, words INTEGER)")
             db.execute("CREATE TABLE passages (id INTEGER PRIMARY KEY, doc INTEGER, start REAL, kind TEXT, "
-                       "text TEXT)")
+                       "text TEXT, key BLOB)")
             db.execute("CREATE INDEX passages_doc ON passages (doc)")
             db.execute("CREATE VIRTUAL TABLE terms USING fts5 (tokens, tokenize = \"unicode61 remove_diacritics 0\")")
             db.execute(f"PRAGMA user_version = {VERSION}")
@@ -71,13 +72,22 @@ def _drop(db: sqlite3.Connection, doc_id: int) -> None:
     db.execute("DELETE FROM docs WHERE id = ?", (doc_id,))
 
 
-def candidates(docs: list, words: Iterable[str], build: Callable, tokenize: Callable) -> tuple[list, int, int] | None:
-    """(passages of *docs* sharing a word with *words*, tokens filled in; passages in all of *docs*;
-    their words in total). None when the cache can't be used."""
-    words = list(words)
+@dataclass
+class Row:
+    """One passage, as listing() gives it."""
+
+    doc: object
+    start: float | None
+    kind: str
+    text: str
+    key: bytes  # changes with its meeting's title or its text
+
+
+def _try(work: Callable):
+    """*work*() on the cache, once more from nothing when it's damaged; None when it can't be used."""
     for attempt in (1, 2):
         try:
-            return _candidates(docs, words, build, tokenize)
+            return work()
         except (sqlite3.OperationalError, OSError):  # busy, or a full or read-only disk
             return None
         except sqlite3.DatabaseError:
@@ -93,47 +103,83 @@ def candidates(docs: list, words: Iterable[str], build: Callable, tokenize: Call
     return None
 
 
+def candidates(docs: list, words: Iterable[str], build: Callable, tokenize: Callable) -> tuple[list, int, int] | None:
+    """(passages of *docs* sharing a word with *words*, tokens filled in; passages in all of *docs*;
+    their words in total). None when the cache can't be used."""
+    words = list(words)
+    return _try(lambda: _candidates(docs, words, build, tokenize))
+
+
+def listing(docs: list) -> list[Row] | None:
+    """Every passage of *docs*, in the order of *docs*. None when the cache can't be used."""
+    return _try(lambda: _listing(docs))
+
+
+def _listing(docs: list) -> list[Row]:
+    from ownscribe.meeting_qa import build_passages, tokenize
+
+    db = _connect(cache_path())
+    try:
+        by_id = _refresh(db, docs, build_passages, tokenize)[0]
+        rows: dict[int, list[Row]] = {}
+        for doc_id, start, kind, text, key in db.execute(
+                "SELECT doc, start, kind, text, key FROM passages ORDER BY id"):
+            if doc_id in by_id:
+                rows.setdefault(doc_id, []).append(Row(by_id[doc_id], start, kind, text, key))
+        return [row for doc_id in by_id for row in rows.get(doc_id, [])]
+    finally:
+        db.close()
+
+
+def _refresh(db: sqlite3.Connection, docs: list, build: Callable, tokenize: Callable) -> tuple[dict, int, int]:
+    """Reads what changed. Returns ({row ID: doc}, passages in all of *docs*, their words in total)."""
+    from ownscribe.meaning import passage_key
+
+    known = {folder: (i, sig, count, total)
+             for i, folder, sig, count, total in db.execute("SELECT id, folder, sig, count, words FROM docs")}
+    by_id: dict[int, object] = {}
+    passages_total = words_total = 0
+    with db:
+        for doc in docs:
+            key, sig = str(doc.folder), _signature(doc)
+            row = known.get(key)
+            if row is None or row[1] != sig:
+                if row is not None:
+                    _drop(db, row[0])
+                try:
+                    built = build(doc)
+                except OSError:
+                    continue
+                cursor = db.execute("INSERT INTO docs (folder, sig, count, words) VALUES (?, ?, 0, 0)", (key, sig))
+                doc_id, total = cursor.lastrowid, 0
+                title = tokenize(doc.title) * 2  # title words count double
+                for p in built:
+                    tokens = tokenize(p.text) + title
+                    total += len(tokens)
+                    pid = db.execute("INSERT INTO passages (doc, start, kind, text, key) VALUES (?, ?, ?, ?, ?)",
+                                     (doc_id, p.start, p.kind, p.text, passage_key(doc.title, p.text))).lastrowid
+                    db.execute("INSERT INTO terms (rowid, tokens) VALUES (?, ?)", (pid, " ".join(tokens)))
+                db.execute("UPDATE docs SET count = ?, words = ? WHERE id = ?", (len(built), total, doc_id))
+                row = (doc_id, sig, len(built), total)
+                known[key] = row
+            by_id[row[0]] = doc
+            passages_total += row[2]
+            words_total += row[3]
+        # Renamed or deleted since: their words go too.
+        asked = {str(d.folder) for d in docs}
+        for folder, row in known.items():
+            if folder not in asked and not os.path.exists(folder):
+                _drop(db, row[0])
+    return by_id, passages_total, words_total
+
+
 def _candidates(docs: list, words: list[str], build: Callable, tokenize: Callable) -> tuple[list, int, int]:
     from ownscribe.meeting_qa import Passage
 
     wanted = sorted({w for w in words if w})
     db = _connect(cache_path())
     try:
-        known = {folder: (i, sig, count, total)
-                 for i, folder, sig, count, total in db.execute("SELECT id, folder, sig, count, words FROM docs")}
-        by_id: dict[int, object] = {}
-        passages_total = words_total = 0
-        with db:
-            for doc in docs:
-                key, sig = str(doc.folder), _signature(doc)
-                row = known.get(key)
-                if row is None or row[1] != sig:
-                    if row is not None:
-                        _drop(db, row[0])
-                    try:
-                        built = build(doc)
-                    except OSError:
-                        continue
-                    cursor = db.execute("INSERT INTO docs (folder, sig, count, words) VALUES (?, ?, 0, 0)", (key, sig))
-                    doc_id, total = cursor.lastrowid, 0
-                    title = tokenize(doc.title) * 2  # title words count double
-                    for p in built:
-                        tokens = tokenize(p.text) + title
-                        total += len(tokens)
-                        pid = db.execute("INSERT INTO passages (doc, start, kind, text) VALUES (?, ?, ?, ?)",
-                                         (doc_id, p.start, p.kind, p.text)).lastrowid
-                        db.execute("INSERT INTO terms (rowid, tokens) VALUES (?, ?)", (pid, " ".join(tokens)))
-                    db.execute("UPDATE docs SET count = ?, words = ? WHERE id = ?", (len(built), total, doc_id))
-                    row = (doc_id, sig, len(built), total)
-                    known[key] = row
-                by_id[row[0]] = doc
-                passages_total += row[2]
-                words_total += row[3]
-            # Renamed or deleted since: their words go too.
-            asked = {str(d.folder) for d in docs}
-            for folder, row in known.items():
-                if folder not in asked and not os.path.exists(folder):
-                    _drop(db, row[0])
+        by_id, passages_total, words_total = _refresh(db, docs, build, tokenize)
         if not wanted or not by_id:
             return [], passages_total, words_total
         match = " OR ".join(f'"{w}"' for w in wanted)

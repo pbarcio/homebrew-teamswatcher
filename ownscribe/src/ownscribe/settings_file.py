@@ -42,6 +42,7 @@ EDITABLE: dict[str, type] = {
     "summarization.template": str,
     "summarization.model": str,
     "summarization.context_size": int,
+    "search.by_meaning": bool,
 }
 
 _SECTION_RE = re.compile(r"^\s*\[([^\[\]]+)\]\s*(#.*)?$")

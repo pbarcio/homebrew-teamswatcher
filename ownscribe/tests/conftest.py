@@ -135,3 +135,12 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
             item.add_marker(pytest.mark.skip(reason="hardware tests disabled in CI"))
         if "macos" in item.keywords and sys.platform != "darwin":
             item.add_marker(pytest.mark.skip(reason="macOS-only test"))
+
+
+@pytest.fixture(autouse=True)
+def _no_embedding_model(request, tmp_path_factory, monkeypatch):
+    """Keep the meaning index out of the real ~/.cache, and tests from loading its model. Tests that
+    search by meaning give their own Embedder and turn model_ready back on."""
+    path = tmp_path_factory.mktemp("meaning") / "meaning.db"
+    monkeypatch.setattr("ownscribe.meaning.cache_path", lambda: path)
+    monkeypatch.setattr("ownscribe.meaning.model_ready", lambda: False)
