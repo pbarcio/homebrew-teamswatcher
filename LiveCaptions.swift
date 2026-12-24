@@ -1460,7 +1460,7 @@ struct CaptionStream: View {
                             .font(.system(size: size))
                     }
                     ForEach(rows) { row in
-                        CaptionRowView(row: row, meLabel: model.meLabel, themLabel: model.themLabel,
+                        CaptionRowView(model: model, row: row, meLabel: model.meLabel, themLabel: model.themLabel,
                                        textSize: size, translationFirst: translationFirst,
                                        reduceMotion: reduceMotion, compact: compact)
                             .transition(reduceMotion ? .opacity
@@ -1534,6 +1534,7 @@ struct NameLineMenu: View {
 
 @available(macOS 26.0, *)
 struct CaptionRowView: View {
+    let model: LiveCaptionsModel
     let row: LiveCaptionsModel.Row
     let meLabel: String
     let themLabel: String
@@ -1541,6 +1542,14 @@ struct CaptionRowView: View {
     let translationFirst: Bool
     let reduceMotion: Bool
     let compact: Bool
+
+    /// Their first name: the whole one is in the tooltip.
+    private var who: some View {
+        Text(row.isMe ? meLabel : row.name?.split(separator: " ").first.map(String.init) ?? themLabel)
+            .font(.system(size: textSize * 0.8, weight: .semibold))
+            .lineLimit(1).minimumScaleFactor(0.7)
+            .foregroundColor(row.isMe ? Theme.accent : .orange)
+    }
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -1550,9 +1559,13 @@ struct CaptionRowView: View {
                         .font(.system(size: textSize * 0.6))
                         .symbolEffect(.variableColor.iterative, options: .repeating)
                 }
-                Text(row.isMe ? meLabel : row.name ?? themLabel)
-                    .lineLimit(1)
-                    .font(.system(size: textSize * 0.8, weight: .semibold))
+                if row.isMe || row.live {
+                    who
+                } else {
+                    Menu { NameLineMenu(model: model, row: row) } label: { who }
+                        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+                        .help(row.name.map { "\($0). Click to change." } ?? "Say who's talking")
+                }
             }
             .foregroundColor(row.isMe ? Theme.accent : .orange)
             .frame(width: textSize * (compact ? 4 : 4.6), alignment: .trailing)
@@ -1579,7 +1592,6 @@ struct CaptionRowView: View {
                             .font(.system(size: textSize * 0.9))
                             .italic()
                             .foregroundColor(.secondary)
-                            .textSelection(.enabled)
                             .contentTransition(.opacity)
                             .transition(.opacity)
                     }
@@ -1588,11 +1600,14 @@ struct CaptionRowView: View {
             .animation(reduceMotion ? nil : .easeIn(duration: 0.35), value: row.translation)
             .animation(.easeOut(duration: 0.3), value: row.live)
             .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
         }
+        .contentShape(Rectangle())
+        .contextMenu { NameLineMenu(model: model, row: row) }
     }
 
     /// While a line is still being heard, its words appear one by one; once it's final it's
-    /// ordinary selectable text.
+    /// ordinary text, copied from its menu.
     @ViewBuilder
     private func spoken(size: Double, color: Color) -> some View {
         if row.live {
@@ -1612,7 +1627,6 @@ struct CaptionRowView: View {
             Text(row.text)
                 .font(.system(size: size))
                 .foregroundColor(color)
-                .textSelection(.enabled)
         }
     }
 }

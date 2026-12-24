@@ -2145,13 +2145,13 @@ struct SidebarList: View, Equatable {
                                 .monospacedDigit().font(.ui(.caption))
                         }
                     }
-                    .foregroundColor(.red)
+                    .foregroundColor(state.selection == LibraryModel.liveID ? .white : .red)
                 } icon: {
-                    Image(systemName: "record.circle").foregroundColor(.red)
+                    Image(systemName: "record.circle").foregroundColor(state.selection == LibraryModel.liveID ? .white : .red)
                         .symbolEffect(.pulse, options: .repeating)
                 }
                 .tag(LibraryModel.liveID)
-                .listRowBackground(RoundedRectangle(cornerRadius: 6).fill(Color.red.opacity(0.12)).padding(.horizontal, 8))
+                .listRowBackground(RoundedRectangle(cornerRadius: 6).fill(state.selection == LibraryModel.liveID ? Color.red : Color.red.opacity(0.12)).padding(.horizontal, 8))
             }
             Section {
                 Label("Home", systemImage: "house").tag(LibraryModel.homeID)
