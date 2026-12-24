@@ -37,18 +37,19 @@ func makeMainMenu() -> NSMenu {
     }
 
     menu("File") { m in
-        m.add("Record a Call", #selector(AppDelegate.manualStart), "n")
-        m.add("Record In Person", #selector(AppDelegate.recordRoom), "n", [.command, .shift])
-        m.add("Record a Voice Memo", #selector(AppDelegate.recordMemo), "n", [.command, .option])
-        m.add("Stop Recording", #selector(AppDelegate.manualStop), ".")
+        // The same shortcuts as in the menu bar icon's menu.
+        m.add("Start Recording", #selector(AppDelegate.manualStart), "r")
+        m.add("Start In-Person Meeting", #selector(AppDelegate.recordRoom), "r", [.command, .shift])
+        m.add("Record Voice Memo", #selector(AppDelegate.recordMemo), "r", [.command, .option])
+        m.add("Stop Recording", #selector(AppDelegate.manualStop))  // no shortcut: a slip would end the recording
         m.addItem(.separator())
-        m.add("Import Recording…", #selector(AppDelegate.importRecording), "o")
-        m.add("Import Voice Memo…", #selector(AppDelegate.importVoiceMemo), "o", [.command, .shift])
+        m.add("Import Recording…", #selector(AppDelegate.importRecording), "i")
+        m.add("Import Voice Memo…", #selector(AppDelegate.importVoiceMemo))
         m.addItem(.separator())
         m.add("Copy Summary", #selector(AppDelegate.copyMeeting), "c", [.command, .shift])
         m.add("Export as PDF…", #selector(AppDelegate.exportMeetingPDF), "e", [.command, .shift])
         m.add("Print…", #selector(AppDelegate.printMeeting), "p")
-        m.add("Show Meeting in Finder", #selector(AppDelegate.showMeetingInFinder), "r", [.command, .shift])
+        m.add("Show Meeting in Finder", #selector(AppDelegate.showMeetingInFinder))
         m.addItem(.separator())
         m.add("Close Window", #selector(NSWindow.performClose(_:)), "w")
     }
@@ -81,7 +82,7 @@ func makeMainMenu() -> NSMenu {
         m.add("Smaller Text", #selector(AppDelegate.smallerText), "-")
         m.add("Actual Size", #selector(AppDelegate.actualSizeText), "0")
         m.addItem(.separator())
-        m.add("Reload Meetings", #selector(AppDelegate.reloadMeetings), "r")
+        m.add("Reload Meetings", #selector(AppDelegate.reloadMeetings))
         m.add("Show or Hide Sidebar", #selector(NSSplitViewController.toggleSidebar(_:)), "s", [.command, .control])
         m.add("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control])
     }
@@ -99,7 +100,7 @@ func makeMainMenu() -> NSMenu {
         m.add("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m")
         m.add("Zoom", #selector(NSWindow.performZoom(_:)))
         m.addItem(.separator())
-        m.add("TeamsWatcher", #selector(AppDelegate.openLibrary), "0", [.command, .option])
+        m.add("TeamsWatcher", #selector(AppDelegate.openLibrary), "o")
         m.addItem(.separator())
         m.add("Bring All to Front", #selector(NSApplication.arrangeInFront(_:)))
     }

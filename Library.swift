@@ -2093,6 +2093,15 @@ struct PlayingTranscript: View {
 
 // MARK: - Views
 
+/// Each page has its own heading, so the title isn't shown again above it (it still names the window
+/// in the Window menu and Mission Control).
+private struct NoToolbarTitle: ViewModifier {
+    func body(content: Content) -> some View {
+        // Without the title, the toolbar's buttons need a spacer (macOS 26) to stay on the right.
+        if #available(macOS 26, *) { content.toolbar(removing: .title) } else { content }
+    }
+}
+
 /// What the sidebar shows, apart from the meetings themselves.
 struct SidebarState: Equatable {
     var selection: String?
@@ -2334,24 +2343,26 @@ struct LibraryView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Theme.bg)
             .navigationTitle(pageTitle)
+            .modifier(NoToolbarTitle())
+            .toolbar {
+                if #available(macOS 26, *) { ToolbarSpacer(.flexible) }
+                ToolbarItem {
+                    Menu {
+                        Button("Import Recording…") { model.chooseFilesToImport(memo: false) }
+                        Button("Import Voice Memo…") { model.chooseFilesToImport(memo: true) }
+                    } label: {
+                        Image(systemName: "square.and.arrow.down").accessibilityLabel("Import")
+                    }
+                    .help("Transcribe and summarize an audio or video file. You can also drop files on this window.")
+                    .disabled(model.busyMessage != nil)
+                }
+                ToolbarItem {
+                    Button { model.reload() } label: { Image(systemName: "arrow.clockwise").accessibilityLabel("Reload the meetings") }
+                        .help("Reload the meetings")
+                }
+            }
         }
         .searchable(text: $model.searchText, placement: .sidebar, prompt: "Search meetings")
-        .toolbar {
-            ToolbarItem {
-                Menu {
-                    Button("Import Recording…") { model.chooseFilesToImport(memo: false) }
-                    Button("Import Voice Memo…") { model.chooseFilesToImport(memo: true) }
-                } label: {
-                    Image(systemName: "square.and.arrow.down").accessibilityLabel("Import")
-                }
-                .help("Transcribe and summarize an audio or video file. You can also drop files on this window.")
-                .disabled(model.busyMessage != nil)
-            }
-            ToolbarItem {
-                Button { model.reload() } label: { Image(systemName: "arrow.clockwise").accessibilityLabel("Reload the meetings") }
-                    .help("Reload the meetings")
-            }
-        }
         .onAppear { model.releaseAudio = { [weak audio] in audio?.release() } }
         .sheet(isPresented: Binding(get: { !model.pendingEmails.isEmpty },
                                     set: { if !$0 { model.pendingEmails = [] } })) {

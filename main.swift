@@ -2143,7 +2143,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             content.onMedia = { [weak model] urls in model?.importFiles(urls) }
             w.contentView = content
             w.title = "TeamsWatcher"
-            w.titleVisibility = .hidden  // each page has its own heading
             w.isReleasedWhenClosed = false
             w.collectionBehavior.insert(.fullScreenPrimary)
             w.setContentSize(NSSize(width: 1080, height: 720))

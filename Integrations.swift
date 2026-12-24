@@ -328,6 +328,8 @@ enum MeetingExport {
         info.bottomMargin = 54
         info.leftMargin = 54
         info.rightMargin = 54
+        info.isVerticallyCentered = false
+        info.isHorizontallyCentered = false
         info.horizontalPagination = .fit
         info.verticalPagination = .automatic
         let width = info.paperSize.width - info.leftMargin - info.rightMargin

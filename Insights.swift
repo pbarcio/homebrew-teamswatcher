@@ -79,7 +79,7 @@ private let isoMinutes: DateFormatter = {
 
 let shortDay: DateFormatter = {
     let f = DateFormatter()
-    f.dateFormat = "EEE d MMM"
+    f.setLocalizedDateFormatFromTemplate("EEE MMM d")
     return f
 }()
 
@@ -304,7 +304,7 @@ struct PeopleView: View {
             } else {
                 HStack(spacing: 0) {
                     VStack(spacing: 0) {
-                        TextField("Filter by name, company or project", text: $query)
+                        TextField("Filter people", text: $query)
                             .textFieldStyle(.roundedBorder)
                             .padding(8)
                         List(people, selection: $selected) { person in
@@ -331,6 +331,7 @@ struct PeopleView: View {
                                 }
                             }
                         }
+                        .scrollContentBackground(.hidden)
                     }
                     .frame(width: 230)
                     Divider()
@@ -538,7 +539,7 @@ struct PersonInfoEditor: View {
                                 id: \.self) { Text($0).tag($0) }
                     }
                     .labelsHidden()
-                    .frame(maxWidth: 280)
+                    .fixedSize()
                     if info.project.isEmpty, let suggestedProject, !suggestedProject.isEmpty {
                         Button("Use \(suggestedProject)") {
                             var changed = store.info(name)
@@ -581,6 +582,9 @@ private struct PersonDetail: View {
     var merge: (String) -> Void = { _ in }
     var rename: () -> Void = {}
     @ObservedObject private var details = PeopleStore.shared
+    /// Someone you meet every week has hundreds of meetings: the latest few, until you ask for the rest.
+    @State private var allMeetings = false
+    @State private var allOpen = false
 
     /// The project most of their meetings are in.
     private var mostCommonProject: String? {
@@ -595,7 +599,9 @@ private struct PersonDetail: View {
             entry.actions.filter { !$0.done && ($0.owner ?? "").lowercased() == key }.map { (entry, $0) }
         }
         let decisions = person.meetings.prefix(6).flatMap { entry in entry.decisions.map { (entry, $0) } }
-        let topics = Array(person.meetings.prefix(6).flatMap { $0.chapters.map(\.title) }.prefix(12))
+        var seen = Set<String>()
+        let topics = Array(person.meetings.prefix(6).flatMap { $0.chapters.map(\.title) }
+            .filter { seen.insert($0.lowercased()).inserted }.prefix(12))
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 VStack(alignment: .leading, spacing: 4) {
@@ -622,17 +628,18 @@ private struct PersonDetail: View {
                 }
                 if !open.isEmpty {
                     section("Open with \(person.name)") {
-                        ForEach(open, id: \.1.id) { entry, action in
+                        ForEach(allOpen ? open : Array(open.prefix(10)), id: \.1.id) { entry, action in
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(action.text).textSelection(.enabled)
                                 HStack(spacing: 6) {
-                                    if let due = action.due_date ?? action.due { Text(DueText.short(due)) }
+                                    if let due = action.due_date ?? action.due { Text(DueText.label(due)) }
                                     MeetingLink(model: model, folder: entry.folder, label: entry.dayTitle, at: action.at)
                                 }
                                 .font(.ui(.caption))
                                 .foregroundColor(.secondary)
                             }
                         }
+                        if !allOpen, open.count > 10 { showAll(open.count) { allOpen = true } }
                     }
                 }
                 if !topics.isEmpty {
@@ -665,9 +672,10 @@ private struct PersonDetail: View {
                     }
                 }
                 section("Meetings") {
-                    ForEach(person.meetings) { entry in
+                    ForEach(allMeetings ? person.meetings : Array(person.meetings.prefix(15))) { entry in
                         MeetingLink(model: model, folder: entry.folder, label: entry.dayTitle)
                     }
+                    if !allMeetings, person.meetings.count > 15 { showAll(person.meetings.count) { allMeetings = true } }
                 }
             }
             .padding(18)
@@ -680,6 +688,12 @@ private struct PersonDetail: View {
             Text(title).font(.ui(.headline))
             content()
         }
+    }
+
+    private func showAll(_ count: Int, _ show: @escaping () -> Void) -> some View {
+        Button("Show All \(count)", action: show)
+            .font(.ui(.callout))
+            .padding(.top, 4)
     }
 
     /// Emails from or to this person (by name), newest first.

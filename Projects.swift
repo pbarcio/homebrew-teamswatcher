@@ -107,6 +107,13 @@ struct ProjectStatusView: View {
 
     // MARK: Weekly Update
 
+    private var tabs: some View {
+        Picker("Page", selection: $tab) {
+            ForEach(Tab.allCases) { Text($0.rawValue).tag($0) }
+        }
+        .labelsHidden()
+    }
+
     /// This project's status email, or the week across every meeting (what was the Weekly Digest).
     private var weeklyUpdate: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -168,12 +175,11 @@ struct ProjectStatusView: View {
                 .fixedSize()
             }
             if !project.isEmpty { chips }
-            Picker("", selection: $tab) {
-                ForEach(Tab.allCases) { Text($0.rawValue).tag($0) }
+            // In a narrow window the seven tabs become a menu, rather than pushing the page off both edges.
+            ViewThatFits(in: .horizontal) {
+                tabs.pickerStyle(.segmented).fixedSize()
+                tabs.pickerStyle(.menu).fixedSize()
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .fixedSize()
         }
         .padding(.horizontal, 20)
         .padding(.top, 16)

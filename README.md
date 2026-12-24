@@ -221,6 +221,16 @@ The sidebar lists every meeting, grouped by date, project or type (click a heade
 - **Ask** (see [Ask](#ask)).
 - **People** (see [Across meetings](#across-meetings)) and **Project Status** (see [Projects](#projects)).
 
+**The menu bar at the top of the screen** has everything, with its shortcut, while a window is open:
+
+| Menu | What's in it |
+|---|---|
+| File | Record (⌘R), import (⌘I), **Copy Summary** (⇧⌘C), **Export as PDF** (⇧⌘E), **Print** (⌘P) |
+| Edit | Find in the transcript (⌘F), search all meetings (⌥⌘F) |
+| View | A meeting's tabs (⌘1–⌘4), text size, the sidebar (⌃⌘S), full screen (⌃⌘F) |
+| Go | Every page (⇧⌘H Home, ⇧⌘I Inbox, ⇧⌘A Ask, ⇧⌘T I Owe, ⇧⌘W Waiting On, ⇧⌘P People, ⇧⌘J Project Status), previous and next meeting (⌘[ and ⌘]) |
+| Help | This page, the welcome tour, what's new, logs, and **Copy Support Details**: versions and permissions to paste when something's wrong (nothing about your meetings) |
+
 **A meeting's page** has four tabs (⌘1–⌘4). Chips under the title show the date, length, project, who was there and what's open. Share it with **Copy Summary**, **Save as PDF**, **Word Document** or **Add Action Items to Reminders**. When the audio was kept, a playback bar shows who talked when, with bookmarks and action items as pins.
 
 - **Summary:** cards for the overview, key points, decisions and open questions, with action items alongside (right-click or ⋯ to correct one, **Add one it missed** below) and chapters below. **Last time** shows what a recurring meeting left open the week before. **Template** rewrites it as another kind of meeting.
@@ -358,7 +368,7 @@ Everything is set in the app: **Settings** at the bottom of the sidebar, or ⌘,
 | **Recording** | What's written after each call, which apps start a recording, options during a call, the calendar, filing email from Mail and how far back, call prep and weekly digest, shortcuts in any app |
 | **People & Language** | Your name, telling voices apart, remembered voices, languages and translation, Spell These Correctly, the Whisper model |
 | **Notes** | The recordings folder, meeting names, the notes file and an extra copy, projects, Review Older Meetings, Quality, skipping short calls, Tidy |
-| **About** | Appearance (light by default), whether TeamsWatcher shows in the Dock and ⌘Tab, version and updates, logs, the welcome tour |
+| **About** | Appearance (light by default), whether TeamsWatcher shows in the Dock and ⌘Tab, opening at login, version and updates, how much space meetings and AI models take, logs, the welcome tour |
 
 Settings are stored in `~/.config/teamswatcher/config.json` and `~/.config/ownscribe/config.toml`. Updates never overwrite your changes to the latter; new defaults are saved alongside as `config.toml.new`.
 
