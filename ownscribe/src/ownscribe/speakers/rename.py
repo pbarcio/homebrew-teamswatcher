@@ -214,6 +214,9 @@ def rename_speakers(
             for speaker in merged:
                 if not speaker.get("named") or speaker.get("label") == record.get("them"):
                     continue
+                # Only voices you named: a guess isn't learned from until you've confirmed it.
+                if speaker.get("recognized"):
+                    continue
                 # A few seconds make a poor print, and would blur the person's others.
                 if float(speaker.get("seconds") or 0) < MIN_SECONDS_TO_REMEMBER:
                     continue

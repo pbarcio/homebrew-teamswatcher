@@ -162,7 +162,8 @@ final class LiveTranscriber: @unchecked Sendable {
         let analyzer = SpeechAnalyzer(modules: [transcriber],
                                       options: .init(priority: .userInitiated, modelRetention: .whileInUse))
         // Names and terms from "Spell these correctly", so they're heard right.
-        let terms = Vocabulary.terms
+        let me = NSFullUserName().split(separator: " ").first.map(String.init)  // for "For you"
+        let terms = [me].compactMap { $0 } + Vocabulary.terms
         if !terms.isEmpty {
             let context = AnalysisContext()
             context.contextualStrings[.general] = Array(terms.prefix(100))
@@ -263,11 +264,103 @@ final class LiveTranscriber: @unchecked Sendable {
     }
 }
 
+// MARK: - Voices
+
+/// Names their lines by voice while the call goes on, with `ownscribe voices live` (speakers/live.py):
+/// from remembered voices, and from lines you named. Only a help during the call; it can fail quietly.
+final class LiveVoices {
+    /// A line's id and who's talking, on the main thread.
+    var onName: ((UUID, String) -> Void)?
+
+    private let queue = DispatchQueue(label: "TeamsWatcher live voices", qos: .utility)
+    private let lock = NSLock()
+    private var chunks: [(end: Date, samples: [Float])] = []
+    private var process: Process?
+    private var input: FileHandle?
+
+    func start(_ path: String, invited: [String]) {
+        queue.async { [self] in
+            guard process == nil, FileManager.default.isExecutableFile(atPath: path) else { return }
+            let process = Process(), into = Pipe(), out = Pipe()
+            process.executableURL = URL(fileURLWithPath: path)
+            process.arguments = ["voices", "live"]
+            process.standardInput = into
+            process.standardOutput = out
+            process.standardError = FileHandle.nullDevice
+            _ = fcntl(into.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
+            var pending = Data()
+            out.fileHandleForReading.readabilityHandler = { [weak self] handle in
+                let data = handle.availableData
+                guard !data.isEmpty else { handle.readabilityHandler = nil; return }
+                pending.append(data)
+                while let end = pending.firstIndex(of: 10) {
+                    let row = pending[pending.startIndex..<end]
+                    pending = Data(pending[(end + 1)...])
+                    guard let answer = try? JSONSerialization.jsonObject(with: row) as? [String: String],
+                          let id = answer["id"].flatMap(UUID.init(uuidString:)), let name = answer["name"] else { continue }
+                    DispatchQueue.main.async { self?.onName?(id, name) }
+                }
+            }
+            do { try process.run() } catch { return }
+            self.process = process
+            input = into.fileHandleForWriting
+            send(["invited": invited])
+        }
+    }
+
+    func stop() {
+        lock.withLock { chunks = [] }
+        queue.async { [self] in
+            try? input?.close()  // it ends when there's nothing more to read
+            input = nil
+            process = nil
+        }
+    }
+
+    /// Called from the audio server's thread. Keeps the last minute.
+    func feed(_ samples: [Float]) {
+        let now = Date()
+        lock.withLock {
+            chunks.append((now, samples))
+            if let first = chunks.first, now.timeIntervalSince(first.end) > 75 {
+                chunks.removeAll { now.timeIntervalSince($0.end) > 60 }
+            }
+        }
+    }
+
+    /// Asks whose voice a finished line is. Words show up a little after they're spoken.
+    func ask(_ id: UUID, from: Date, to: Date) {
+        let heard = lock.withLock {
+            chunks.filter { $0.end >= from.addingTimeInterval(-1) && $0.end <= to }.flatMap(\.samples)
+        }
+        guard heard.count > 32000 else { return }
+        let last = Array(heard.suffix(16000 * 20))
+        queue.async { [self] in
+            send(["id": id.uuidString, "samples": last.count], last.withUnsafeBytes { Data($0) })
+        }
+    }
+
+    func named(_ id: UUID, _ name: String) {
+        queue.async { [self] in send(["id": id.uuidString, "is": name]) }
+    }
+
+    private func send(_ request: [String: Any], _ audio: Data = Data()) {
+        guard let input, var data = try? JSONSerialization.data(withJSONObject: request) else { return }
+        data.append(10)
+        data.append(audio)
+        do { try input.write(contentsOf: data) } catch {
+            log("Live voices stopped: \(error.localizedDescription)")
+            self.input = nil
+        }
+    }
+}
+
 // MARK: - Questions for you
 
-/// Whether a line someone else said asks something of you: a question or request that says
-/// "you" or your name. Runs on every finished line, so it's plain text matching, no model.
-func isAskedOfMe(_ text: String, names: [String]) -> Bool {
+/// Whether a line someone else said asks something of you. In a group, "you" could be anyone: it takes
+/// your name, in the line or just before it (*justNamed*). With one other person (*alone*), a question or
+/// request is yours. Runs on every finished line, so it's plain text matching, no model.
+func isAskedOfMe(_ text: String, names: [String], alone: Bool = true, justNamed: Bool = false) -> Bool {
     let lower = text.lowercased()
     let t = " " + lower.replacingOccurrences(of: #"[.,!;:¿?¡]"#, with: " $0 ", options: .regularExpression) + " "
     let words = lower.split { !$0.isLetter && $0 != "'" }.count
@@ -285,6 +378,7 @@ func isAskedOfMe(_ text: String, names: [String]) -> Bool {
                     "me mandas", "nos mandas"]
     let request = requests.contains { has($0) }
     if named && (question || request || mentionsYou) { return true }
+    guard alone || justNamed else { return false }
     if request && (question || has("please") || has("send") || has("by")) { return words >= 4 }
     return question && mentionsYou && words >= 5
 }
@@ -306,6 +400,11 @@ final class LiveCaptionsModel: ObservableObject {
         let isMe: Bool
         let text: String
         var translation: String?
+        /// When its first words were heard (`at` is when it was finished).
+        var began = Date()
+        /// Who it is, by their voice or because you said so.
+        var name: String?
+        var namedByYou = false
     }
 
     /// A line as shown: finished, or still being heard (live).
@@ -316,12 +415,66 @@ final class LiveCaptionsModel: ObservableObject {
         let translation: String?
         let live: Bool
         var asked = false
+        var name: String?
+    }
+
+    /// People to offer when naming who said a line: those invited, then names used in this call.
+    var invited: () -> [String] = { [] }
+    /// You said who was talking between two moments. Returns false when nothing is recording.
+    var onName: ((Date, Date, String) -> Bool)?
+    private var began: [UInt8: Date] = [:]
+
+    var nameChoices: [String] {
+        (invited() + lines.compactMap(\.name)).reduce(into: [String]()) { list, name in
+            if !list.contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) { list.append(name) }
+        }
+    }
+
+    /// Says who's talking in a line. The rest of what they said gets the name after the call, when
+    /// voices are told apart.
+    func name(_ id: UUID, _ name: String) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, let index = lines.firstIndex(where: { $0.id == id }), !lines[index].isMe else { return }
+        guard onName?(lines[index].began, lines[index].at, name) == true else { return NSSound.beep() }
+        lines[index].name = name
+        lines[index].namedByYou = true
+        voices.named(id, name)
+    }
+
+    /// Recognizes their voices as they talk.
+    let voices = LiveVoices()
+
+    private func recognized(_ id: UUID, _ name: String) {
+        guard let index = lines.firstIndex(where: { $0.id == id }), !lines[index].namedByYou else { return }
+        lines[index].name = name
+    }
+
+    /// Asks for a name that isn't in the list.
+    func askName(_ id: UUID) {
+        let alert = NSAlert()
+        alert.messageText = "Who's talking?"
+        alert.informativeText = "After the call, everything this person said gets their name."
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 230, height: 24))
+        field.placeholderString = "Name"
+        alert.accessoryView = field
+        alert.addButton(withTitle: "Save")
+        alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = field
+        alert.window.sharingType = .none  // you may be sharing your screen
+        NSApp.activate()
+        if alert.runModal() == .alertFirstButtonReturn { name(id, field.stringValue) }
     }
 
     @Published var lines: [Line] = []
     /// Questions and requests for you, newest last; dismissed ones are removed.
     @Published var asks: [PinnedAsk] = []
     private var askedIDs: Set<UUID> = []
+    /// When someone last said your name, until you talk.
+    private var lastNamedMe: Date?
+    private func saysMyName(_ text: String) -> Bool {
+        let words = Set(text.lowercased().split { !$0.isLetter }.map(String.init))
+        return myNames.contains { words.contains($0.lowercased()) }
+    }
     /// Your names (first name, and the label you chose), to spot questions that name you.
     var myNames: [String] = []
     /// A question for you was just heard.
@@ -364,7 +517,7 @@ final class LiveCaptionsModel: ObservableObject {
     func transcriptText() -> String {
         var out = lines.map { line -> String in
             let t = Int(max(0, line.at.timeIntervalSince(recordingStart)))
-            var row = String(format: "[%d:%02d] ", t / 60, t % 60) + (line.isMe ? meLabel : themLabel) + ": " + line.text
+            var row = String(format: "[%d:%02d] ", t / 60, t % 60) + (line.isMe ? meLabel : line.name ?? themLabel) + ": " + line.text
             if let translation = line.translation, !translation.isEmpty { row += " (→ \(translation))" }
             return row
         }
@@ -393,6 +546,7 @@ final class LiveCaptionsModel: ObservableObject {
     init(language: String, translateTo: String) {
         self.language = language
         self.translateTo = translateTo
+        voices.onName = { [weak self] id, name in self?.recognized(id, name) }
     }
 
     var sourceCode: String { liveLanguageCode(language) }
@@ -402,7 +556,7 @@ final class LiveCaptionsModel: ObservableObject {
     /// is finished (so it settles in place instead of being replaced).
     var rows: [Row] {
         var out = lines.map { Row(id: $0.id, isMe: $0.isMe, text: $0.text, translation: $0.translation, live: false,
-                                  asked: askedIDs.contains($0.id)) }
+                                  asked: askedIDs.contains($0.id), name: $0.name) }
         for source in partial.keys.sorted() {
             guard let text = partial[source], !text.isEmpty else { continue }
             out.append(Row(id: partialIDs[source] ?? UUID(), isMe: source == 0, text: text,
@@ -418,12 +572,21 @@ final class LiveCaptionsModel: ObservableObject {
             let id = partialIDs.removeValue(forKey: source) ?? UUID()
             // Show the last in-progress translation until the finished one replaces it.
             let interim = partialTranslation.removeValue(forKey: source)
+            defer { began[source] = nil }
             partialDirty.remove(source)
             if !clean.isEmpty {
-                lines.append(Line(id: id, isMe: source == 0, text: clean, translation: interim))
+                lines.append(Line(id: id, isMe: source == 0, text: clean, translation: interim,
+                                  began: began[source] ?? Date()))
                 if lines.count > 1000 { lines.removeFirst(lines.count - 1000) }
                 translate(lines[lines.count - 1].id)
-                if source != 0, isAskedOfMe(clean, names: myNames) {
+                if source != 0 { voices.ask(id, from: began[source] ?? Date(), to: Date()) }
+                let justNamed = lastNamedMe.map { Date().timeIntervalSince($0) < 12 } ?? false
+                if source == 0 {
+                    lastNamedMe = nil  // you've answered
+                } else if saysMyName(clean) {
+                    lastNamedMe = Date()
+                }
+                if source != 0, isAskedOfMe(clean, names: myNames, alone: invited().count == 1, justNamed: justNamed) {
                     let ask = PinnedAsk(id: id, at: Date(), text: clean)
                     askedIDs.insert(id)
                     asks.append(ask)
@@ -433,6 +596,7 @@ final class LiveCaptionsModel: ObservableObject {
             }
         } else {
             partial[source] = clean.isEmpty ? nil : clean
+            began[source] = clean.isEmpty ? nil : began[source] ?? Date()
             if clean.isEmpty {
                 partialIDs[source] = nil
             } else if partialIDs[source] == nil {
@@ -632,7 +796,7 @@ final class LiveCaptionsController: NSObject, NSWindowDelegate {
             panel.isReleasedWhenClosed = false
             panel.minSize = NSSize(width: 360, height: 360)
             // Captions and notes are private: keep them out of screen sharing and recordings.
-            panel.sharingType = .none
+            panel.sharingType = Privacy.sharing
             panel.contentView = NSHostingView(rootView: LivePanelView(
                 model: model,
                 companion: companion,
@@ -721,6 +885,7 @@ final class LiveCaptionsController: NSObject, NSWindowDelegate {
         recallTimer = nil
         companion.catchUp = nil
         stopTranscribers()
+        model.voices.stop()
     }
 
     /// Called from the audio server's thread.
@@ -729,6 +894,7 @@ final class LiveCaptionsController: NSObject, NSWindowDelegate {
         let transcriber = transcribers[source]
         lock.unlock()
         transcriber?.feed(samples)
+        if source == 1, transcriber != nil { model.voices.feed(samples) }
     }
 
     private func startIfNeeded() {
@@ -742,6 +908,7 @@ final class LiveCaptionsController: NSObject, NSWindowDelegate {
         lock.lock()
         transcribers = [0: me, 1: them]
         lock.unlock()
+        model.voices.start(companion.ownscribePath, invited: model.invited())
 
         let requested = Locale(identifier: model.language)
         let name = liveLanguageName(model.language)
@@ -1343,6 +1510,28 @@ struct CaptionStream: View {
     }
 }
 
+/// Right-click a line to say who's talking.
+@available(macOS 26.0, *)
+struct NameLineMenu: View {
+    let model: LiveCaptionsModel
+    let row: LiveCaptionsModel.Row
+
+    var body: some View {
+        if !row.isMe, !row.live {
+            Section("Who's Talking?") {
+                ForEach(model.nameChoices.prefix(20), id: \.self) { name in
+                    Button(name) { model.name(row.id, name) }
+                }
+                Button("Someone Else…") { model.askName(row.id) }
+            }
+        }
+        Button("Copy") {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(row.text + (row.translation.map { "\n" + $0 } ?? ""), forType: .string)
+        }
+    }
+}
+
 @available(macOS 26.0, *)
 struct CaptionRowView: View {
     let row: LiveCaptionsModel.Row
@@ -1361,7 +1550,8 @@ struct CaptionRowView: View {
                         .font(.system(size: textSize * 0.6))
                         .symbolEffect(.variableColor.iterative, options: .repeating)
                 }
-                Text(row.isMe ? meLabel : themLabel)
+                Text(row.isMe ? meLabel : row.name ?? themLabel)
+                    .lineLimit(1)
                     .font(.system(size: textSize * 0.8, weight: .semibold))
             }
             .foregroundColor(row.isMe ? Theme.accent : .orange)
@@ -1781,9 +1971,19 @@ struct LivePanelView: View {
     private func captionRow(_ row: LiveCaptionsModel.Row) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 5) {
-                Text(row.isMe ? model.meLabel : model.themLabel)
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundColor(row.isMe ? meColor : themColor)
+                if row.isMe || row.live {
+                    Text(row.isMe ? model.meLabel : model.themLabel)
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundColor(row.isMe ? meColor : themColor)
+                } else {
+                    Menu {
+                        NameLineMenu(model: model, row: row)
+                    } label: {
+                        Text(row.name ?? model.themLabel).font(.system(size: 12, weight: .bold)).foregroundColor(themColor)
+                    }
+                    .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+                    .help("Say who's talking")
+                }
                 if row.asked {
                     Image(systemName: "person.wave.2.fill").font(.system(size: 10)).foregroundColor(themColor)
                         .help("Asked of you")
@@ -1795,16 +1995,16 @@ struct LivePanelView: View {
                 .font(.system(size: textSize))
                 .lineSpacing(2)
                 .foregroundColor(row.live ? liveColor : textColor)
-                .textSelection(.enabled)
             if let second {
                 Text(second)
                     .font(.system(size: textSize * 0.875))
                     .italic()
                     .foregroundColor(subtleColor)
-                    .textSelection(.enabled)
-            }
+                }
         }
         .fixedSize(horizontal: false, vertical: true)
+        .contentShape(Rectangle())
+        .contextMenu { NameLineMenu(model: model, row: row) }
     }
 
     private var answerCard: some View {

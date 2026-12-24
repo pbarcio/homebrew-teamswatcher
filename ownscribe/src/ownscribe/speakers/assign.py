@@ -53,6 +53,27 @@ def voice_for(seg: Segment, voices: list[Voice]) -> Voice | None:
     return min(candidates, key=lambda v: _distance(seg.start, seg.end, v.turns))
 
 
+def _clean(name: str) -> str:
+    from ownscribe.speakers.rename import clean_name
+
+    return clean_name(name)
+
+
+def named_voices(voices: list[Voice], moments) -> dict[int, str]:
+    """The voices you named during the call: for each {"from", "to", "name"} moment (seconds), whoever
+    talked most then. Captions come a little after the words, so it looks a second back."""
+    found: dict[int, str] = {}
+    for moment in moments if isinstance(moments, list) else []:
+        try:
+            start, end, name = float(moment["from"]) - 1.0, float(moment["to"]), _clean(moment["name"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        heard = [(o, v.index) for v in voices if (o := _overlap(start, end, v.turns)) > 0]
+        if heard and name:
+            found[max(heard)[1]] = name  # named twice: the last one counts
+    return found
+
+
 def _samples(segments: list[Segment]) -> list[dict]:
     """A few of the longest things someone said, in the order they said them."""
     useful = [s for s in segments if len(s.text.split()) >= 4] or segments
@@ -69,13 +90,16 @@ def assign_voices(
     keep_embeddings: bool = False,
     match_threshold: float | None = None,
     attendees: list[str] | None = None,
+    named: dict[int, str] | None = None,
 ) -> list[SpeakerInfo]:
     """Relabel the "them" lines of *result* by voice; return who's who.
 
     Remembered voices (when a *library* is given) are labeled with their names. Other
     voices become "Speaker 1", "Speaker 2", ... in order of first appearance, except
     that a lone unrecognized voice keeps *them_label*, as before voices were told apart.
+    *named* gives the voices you named during the call; that beats any match.
     """
+    named = named or {}
     theirs = [seg for seg in result.segments if seg.speaker == them_label]
     if not theirs or not voices:
         return []
@@ -95,7 +119,12 @@ def assign_voices(
         invited = library.invited(attendees or [])
         matches = {v.index: library.match(v.embedding, invited=invited, **kwargs) for v in used}
 
-    unknown = [v for v in used if not (matches.get(v.index) and matches[v.index].confident)]
+    # Someone you pointed out isn't also another voice, unless you said so.
+    pointed_out = set(named.values())
+    for index, match in matches.items():
+        if index in named or (match and match.name in pointed_out):
+            matches[index] = None
+    unknown = [v for v in used if v.index not in named and not (matches.get(v.index) and matches[v.index].confident)]
     numbered = {v.index: f"Speaker {n}" for n, v in enumerate(unknown, start=1)}
     if len(unknown) == 1 and len(used) == 1:
         numbered[unknown[0].index] = them_label
@@ -105,7 +134,7 @@ def assign_voices(
         segs = by_voice[voice.index]
         match = matches.get(voice.index)
         confident = bool(match and match.confident)
-        label = match.name if confident else numbered[voice.index]
+        label = named.get(voice.index) or (match.name if confident else numbered[voice.index])
         for seg in segs:
             seg.speaker = label
             for word in seg.words:
@@ -114,7 +143,7 @@ def assign_voices(
             label=label,
             seconds=round(sum(s.end - s.start for s in segs), 1),
             samples=_samples(segs),
-            named=confident,
+            named=confident or voice.index in named,
             recognized=confident,
             score=round(match.score, 3) if match else None,
             suggestion=match.name if match and not confident else None,

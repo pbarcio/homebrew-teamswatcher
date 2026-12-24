@@ -223,6 +223,8 @@ struct Config: Codable, Equatable {
     var lightByDefault = true
     /// The Live Captions panel stays dark (readable over a meeting) whatever the appearance.
     var liveCaptionsDark = true
+    /// Keep captions, notes and the window during a call out of screen sharing (and so screenshots).
+    var hideFromSharing = true
     /// In the Dock and ⌘Tab: "whileOpen" (while a TeamsWatcher window is open), "always" or "never".
     var dockIcon = "whileOpen"
 
@@ -272,6 +274,7 @@ struct Config: Codable, Equatable {
         if let v = try c.decodeIfPresent(Bool.self, forKey: .menuBarTimer) { menuBarTimer = v }
         if let v = try c.decodeIfPresent(Bool.self, forKey: .quietMenuIcon) { quietMenuIcon = v }
         if let v = try c.decodeIfPresent(Bool.self, forKey: .liveCaptionsDark) { liveCaptionsDark = v }
+        if let v = try c.decodeIfPresent(Bool.self, forKey: .hideFromSharing) { hideFromSharing = v }
         if let v = try c.decodeIfPresent(String.self, forKey: .dockIcon) { dockIcon = v }
         // Settings from the Teams-only version.
         let legacy = try decoder.container(keyedBy: LegacyKeys.self)
@@ -560,6 +563,24 @@ fi
 exit $status
 """
 
+/// Whether windows that show what's said in a call can be seen in screen sharing. macOS can't tell a
+/// screenshot from sharing, so they're missing from those too.
+enum Privacy {
+    static var hide = true
+    static var sharing: NSWindow.SharingType { hide ? .none : .readOnly }
+
+    /// Changes windows that are open already.
+    static func apply(hide: Bool) {
+        guard hide != self.hide else { return }
+        let before = sharing
+        self.hide = hide
+        for window in NSApp.windows where window.sharingType == before && (window is NSPanel || window === delegate.libraryWindow) {
+            if window === delegate.libraryWindow, delegate.current == nil { continue }
+            window.sharingType = sharing
+        }
+    }
+}
+
 // MARK: - Meeting titles from window titles
 
 /// Titles of the visible, normal windows of running apps whose bundle ID starts with one
@@ -586,7 +607,7 @@ func windowTitles(bundlePrefixes: [String]) -> [String] {
 let genericTitleParts: Set<String> = [
     "microsoft teams", "microsoft teams (work or school)", "microsoft teams classic", "teams",
     "zoom", "zoom meeting", "zoom workplace", "zoom.us", "webex", "cisco webex meetings", "webex meetings",
-    "meeting", "meeting compact view", "call", "calling", "sharing control bar", "screen sharing",
+    "window", "meeting", "meeting compact view", "call", "calling", "sharing control bar", "screen sharing",
     "teams nrc", "microsoft teams nrc",  // a background window of Teams', open during any call
     "notification", "microsoft teams notification", "slack", "huddle", "lobby", "pre-join",
 ]
@@ -705,6 +726,8 @@ final class Session {
     var bookmarks: [Date] = []
     /// Notes typed in Live Captions during the call: when typing started, and the text.
     var notes: [(Date, String)] = []
+    /// Who you said was talking, and when (named in the live captions).
+    var namedMoments: [(from: Date, to: Date, name: String)] = []
     /// Receives live audio from the helper for Live Captions.
     var liveServer: LiveAudioServer?
     /// "call", "room" (an in-person meeting) or "memo" (a voice memo).
@@ -779,6 +802,11 @@ final class Session {
         if !bookmarks.isEmpty { options["bookmarks"] = bookmarks.map { $0.timeIntervalSince1970 } }
         if !notes.isEmpty {
             options["notes"] = notes.map { ["at": $0.0.timeIntervalSince1970, "text": $0.1] as [String: Any] }
+        }
+        if !namedMoments.isEmpty {
+            options["named"] = namedMoments.map {
+                ["from": $0.from.timeIntervalSince1970, "to": $0.to.timeIntervalSince1970, "name": $0.name] as [String: Any]
+            }
         }
         if let data = try? JSONSerialization.data(withJSONObject: options) {
             SafeFile.write(data, to: optionsURL)  // ownscribe reads it during the call too
@@ -1025,6 +1053,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
         default: NSApp.appearance = nil
         }
+        Privacy.apply(hide: config.hideFromSharing)
         if #available(macOS 26, *), let controller = liveCaptionsController as? LiveCaptionsController {
             controller.keepDark = config.liveCaptionsDark
         }
@@ -1602,7 +1631,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         libraryModel?.liveStarted = session.started
         libraryModel?.liveActive = true
         // Live captions and notes stay out of screen sharing while a call is recorded.
-        libraryWindow?.sharingType = .none
+        libraryWindow?.sharingType = Privacy.sharing
         if #available(macOS 26, *) { live.model.meetingTitle = session.meetingTitle }
         sampleMeetingTitle(session)
         showBriefIfAny(session)
@@ -2183,10 +2212,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             if !w.setFrameUsingName("TeamsWatcherLibrary") { w.center() }
             return w
         }()
-        window.sharingType = current != nil ? .none : .readOnly
+        window.sharingType = current != nil ? Privacy.sharing : .readOnly
         libraryWindow = window
-        NSApp.activate()
+        bringForward(window)
+    }
+
+    /// Shows *window* in front of other apps' windows. A click in the menu bar icon's menu doesn't make
+    /// this the active app, and macOS may turn down a menu bar app that asks, leaving the window behind.
+    func bringForward(_ window: NSWindow) {
         window.makeKeyAndOrderFront(nil)
+        window.orderFrontRegardless()
+        updateDockIcon()  // an app in the Dock may come forward
+        NSApp.activate()
+        DispatchQueue.main.async {  // once the menu has closed
+            guard !NSApp.isActive, window.isVisible else { return }
+            NSRunningApplication.current.activate(options: .activateAllWindows)
+            window.makeKeyAndOrderFront(nil)
+        }
     }
 
     /// Opens the TeamsWatcher window on the live call page.
@@ -2436,6 +2478,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         controller.onOpenFull = { [weak self] in self?.openLiveInLibrary() }
         controller.onBookmark = { [weak self] in self?.bookmarkMoment() }
         controller.model.meetingTitle = current?.meetingTitle
+        controller.model.invited = { [weak self] in self?.current?.attendees ?? [] }
+        controller.model.onName = { [weak self] from, to, name in
+            guard let self, let session = self.current else { return false }
+            session.namedMoments.append((from, to, name))
+            self.writeOptions(session)
+            return true
+        }
         controller.companion.onNote = { [weak self] at, text in
             guard let self, let session = self.current else { return false }
             session.notes.append((at, text))

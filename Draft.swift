@@ -298,7 +298,7 @@ final class DraftController: NSObject, NSWindowDelegate {
         panel.isFloatingPanel = true
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
-        panel.sharingType = .none  // client email doesn't show up in screen sharing
+        panel.sharingType = Privacy.sharing  // client email doesn't show up in screen sharing
         panel.delegate = self
         panel.setFrameAutosaveName("TeamsWatcherDraft")
         if !panel.setFrameUsingName("TeamsWatcherDraft") { panel.center() }

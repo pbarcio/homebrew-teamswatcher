@@ -108,6 +108,7 @@ final class SettingsModel: ObservableObject {
     @Published var menuBarTimer = false
     @Published var quietMenuIcon = false
     @Published var liveCaptionsDark = true
+    @Published var hideFromSharing = true
     @Published var projects: [ProjectRule] = []
     @Published var startDebounceSeconds = 10.0
     @Published var stopGraceSeconds = 30.0
@@ -200,6 +201,7 @@ final class SettingsModel: ObservableObject {
         menuBarTimer = config.menuBarTimer
         quietMenuIcon = config.quietMenuIcon
         liveCaptionsDark = config.liveCaptionsDark
+        hideFromSharing = config.hideFromSharing
         startDebounceSeconds = config.startDebounceSeconds
         stopGraceSeconds = config.stopGraceSeconds
         let builtInNames = Set(MeetingApp.defaults.map { $0.name })
@@ -240,6 +242,7 @@ final class SettingsModel: ObservableObject {
         set(\.menuBarTimer, menuBarTimer)
         set(\.quietMenuIcon, quietMenuIcon)
         set(\.liveCaptionsDark, liveCaptionsDark)
+        set(\.hideFromSharing, hideFromSharing)
         set(\.startDebounceSeconds, startDebounceSeconds)
         set(\.stopGraceSeconds, stopGraceSeconds)
         set(\.meetingApps, meetingApps.map { $0.app })
@@ -609,6 +612,10 @@ struct RecordingTab: View {
                         Text("Show Live Captions when a recording starts")
                         Text("Captions, notes and questions about the call, on this Mac.")
                     }
+                }
+                Toggle(isOn: $model.hideFromSharing) {
+                    Text("Hide TeamsWatcher when I share my screen")
+                    Text("During a call. macOS also leaves it out of screenshots; turn this off to take one.")
                 }
                 Toggle(isOn: $model.bookmarkShortcut) {
                     LabeledContent("Bookmark shortcut", value: bookmarkShortcutLabel)

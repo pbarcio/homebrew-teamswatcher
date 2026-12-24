@@ -417,3 +417,82 @@ def test_rematch_suggests_in_earlier_recordings(tmp_path):
     s1 = read_record(folder)["speakers"][0]
     assert s1["suggestion"] == "Wendy" and s1["suggestion_source"] == "voice" and not s1["named"]
     assert rematch_folders([folder], library) == []  # already suggested
+
+
+def _random_prints(count, seed=3):
+    rng = np.random.default_rng(seed)
+    out = []
+    for _ in range(count):
+        v = rng.normal(size=64).astype(np.float32)
+        out.append(v / np.linalg.norm(v))
+    return out
+
+
+def _named(folder, **speakers):
+    folder.mkdir(parents=True)
+    (folder / "Transcript.md").write_text("# Transcript\n\n**Speaker 1** [00:01]\nHi.\n")
+    (folder / "speakers.json").write_text(json.dumps({"version": 1, "me": "Me", "them": "Them", "speakers": [
+        {"label": label.replace("_", " "), "seconds": 60, "embedding": v.tolist(), **extra}
+        for label, (v, extra) in speakers.items()]}))
+    return folder
+
+
+def test_correcting_a_name_takes_the_voice_with_it(tmp_path):
+    (a, b) = _random_prints(2)
+    folder = _named(tmp_path / "m", Speaker_1=(a, {}), Speaker_2=(b, {}))
+    library = VoiceLibrary(tmp_path / "v.json")
+    rename_speakers(folder, {"Speaker 1": "Sam", "Speaker 2": "Dana"}, remember=True, library=library)
+    rename_speakers(folder, {"Sam": "Sam Fox"}, remember=True, library=library)
+    assert library.names == ["Dana", "Sam Fox"]
+    assert [len(library.prints(n)) for n in library.names] == [1, 1]  # not saved twice
+
+
+def test_a_guess_is_not_learned_from_until_confirmed(tmp_path):
+    (a, b) = _random_prints(2)
+    folder = _named(tmp_path / "m", Speaker_1=(a, {}), Dana=(b, {"named": True, "recognized": True}))
+    library = VoiceLibrary(tmp_path / "v.json")
+    rename_speakers(folder, {"Speaker 1": "Sam"}, remember=True, library=library)
+    assert library.names == ["Sam"]
+
+
+def test_earlier_corrections_put_the_library_right(tmp_path):
+    (a, b, c) = _random_prints(3)
+    one = _named(tmp_path / "one", Sam_Fox=(a, {"named": True}), Dana=(b, {"named": True}))
+    library = VoiceLibrary(tmp_path / "v.json")
+    prints = {"Sam": [a, c], "Sam Fox": [a], "Dana": [b, b], "Old": [b]}
+    library._people = {n: {"name": n, "prints": [[round(float(x), 6) for x in v] for v in vs]}
+                       for n, vs in prints.items()}
+    assert library.follow_names([one]) > 0
+    # c comes from a recording that's gone: it stays where it was.
+    assert {n: len(library.prints(n)) for n in library.names} == {"Sam": 1, "Sam Fox": 1, "Dana": 1}
+    assert np.dot(library.prints("Sam")[0], c) > 0.999
+    assert library.follow_names([one]) == 0
+
+
+def test_one_person_under_two_names_is_still_recognized(tmp_path):
+    (a, other) = _random_prints(2)
+    library = VoiceLibrary(tmp_path / "v.json")
+    near = a + 0.02 * other
+    library._people = {"Sam": {"name": "Sam", "prints": [a.tolist()]},
+                       "Sam Fox": {"name": "Sam Fox", "prints": [(near / np.linalg.norm(near)).tolist()]}}
+    apart = other - np.dot(other, a) * a
+    heard = 0.56 * a + (1 - 0.56**2) ** 0.5 * apart / np.linalg.norm(apart)
+    assert library.match(heard).confident
+
+
+def test_a_line_named_during_the_call_names_that_voice(tmp_path):
+    from ownscribe.speakers.assign import named_voices
+
+    a, b = _random_prints(2)
+    voices = [Voice(0, [(0.0, 5.0), (20.0, 40.0)], a), Voice(1, [(5.0, 20.0)], b)]
+    named = named_voices(voices, [{"from": 7.0, "to": 12.0, "name": "Dana"}, {"from": 90, "to": 95, "name": "Nobody"},
+                                  {"bad": 1}])
+    assert named == {1: "Dana"}
+    result = TranscriptResult(segments=[Segment("Hello there.", 1.0, 4.0, speaker="Them"),
+                                        Segment("Good morning.", 7.0, 12.0, speaker="Them")])
+    library = VoiceLibrary(tmp_path / "v.json")
+    library.add("Robin", b)  # a remembered match that's wrong
+    library.add("Dana", a)
+    infos = assign_voices(result, voices, "Them", library=library, named=named)
+    assert [s.speaker for s in result.segments] == ["Speaker 1", "Dana"]
+    assert infos[1].named and not infos[1].recognized

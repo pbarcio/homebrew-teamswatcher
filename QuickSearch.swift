@@ -321,7 +321,7 @@ final class QuickSearchController: NSObject, NSWindowDelegate {
         panel.isOpaque = false
         panel.hasShadow = true
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
-        panel.sharingType = .none  // never shows up in screen sharing
+        panel.sharingType = Privacy.sharing  // never shows up in screen sharing
         panel.delegate = self
         panel.contentView = NSHostingView(rootView: QuickSearchView(model: model, choose: { [weak self] in
             self?.choose($0)

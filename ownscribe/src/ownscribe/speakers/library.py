@@ -34,6 +34,8 @@ INVITED_BONUS = 0.08
 _MAX_PRINTS_PER_PERSON = 12
 #: A voice heard for less than this isn't remembered: a few seconds make a poor print.
 MIN_SECONDS_TO_REMEMBER = 15.0
+#: Two prints this alike are the same one, saved twice.
+_SAME_PRINT = 0.9995
 
 
 def library_path() -> Path:
@@ -107,7 +109,9 @@ class VoiceLibrary:
             return None
         scores.sort(reverse=True)
         adjusted, best, name = scores[0]
-        runner_up = scores[1][0] if len(scores) > 1 else -1.0
+        # "Sam" and "Sam Fox" may be one person remembered twice: they don't cast doubt on each other.
+        rivals = [s for s, _, other in scores[1:] if not _same_person(_name_key(name), _name_key(other))]
+        runner_up = rivals[0] if rivals else -1.0
         clear = adjusted - runner_up >= _MATCH_MARGIN or adjusted >= threshold + _CLEAR_LEAD
         if adjusted >= threshold and clear:
             return Match(name, best, confident=True)
@@ -126,15 +130,68 @@ class VoiceLibrary:
         return found
 
     def add(self, name: str, embedding: np.ndarray) -> None:
-        """Remember *embedding* as *name* (keeping the most recent few prints per person)."""
+        """Remember *embedding* as *name* (keeping the most recent few prints per person). A print is
+        one person's: naming a voice again takes it from whoever had it before."""
         name = name.strip()
         if not name:
             return
+        self._take_out(embedding)
         person = self._people.setdefault(name, {"name": name, "prints": []})
         person["prints"] = [*person.get("prints", []), [round(float(x), 6) for x in embedding]][
             -_MAX_PRINTS_PER_PERSON:
         ]
         person["updated"] = datetime.now().isoformat(timespec="seconds")
+
+    def _take_out(self, embedding: np.ndarray) -> None:
+        for other in list(self._people):
+            prints = self.prints(other)
+            kept = [i for i, p in enumerate(prints) if float(np.dot(p, embedding)) < _SAME_PRINT]
+            if len(kept) == len(prints):
+                continue
+            if kept:
+                person = self._people[other]
+                person["prints"] = [person["prints"][i] for i in kept]
+            else:
+                del self._people[other]
+
+    def follow_names(self, folders: list[Path]) -> int:
+        """Puts right prints left under a name you've since corrected, or saved more than once: each
+        belongs to whoever its recording says is speaking. Returns how many were moved or dropped."""
+        from ownscribe.speakers.assign import read_record
+
+        now: list[tuple[np.ndarray, str]] = []
+        for folder in folders:
+            record = read_record(folder) or {}
+            for s in record.get("speakers", []):
+                label = (s.get("label") or "").strip()
+                if s.get("embedding") and s.get("named") and not s.get("recognized") and label != record.get("them"):
+                    now.append((np.asarray(s["embedding"], dtype=np.float32), label))
+        known = np.stack([v for v, _ in now]) if now else None
+        before = {n: len(self.prints(n)) for n in self._people}
+        fixed: dict[str, list] = {}
+        for name in self._people:
+            for vector, raw in zip(self.prints(name), self._people[name]["prints"], strict=True):
+                owner = name
+                if known is not None and known.shape[1] == len(vector):
+                    alike = known @ vector
+                    if (best := int(np.argmax(alike))) >= 0 and alike[best] >= _SAME_PRINT:
+                        owner = now[best][1]
+                mine = fixed.setdefault(owner, [])
+                if not any(float(np.dot(vector, p)) >= _SAME_PRINT for p, _ in mine):
+                    mine.append((vector, raw))
+        moved = 0
+        for name in set(before) | set(fixed):
+            old = {json.dumps(p) for p in self._people.get(name, {}).get("prints", [])}
+            moved += len({json.dumps(raw) for _, raw in fixed.get(name, [])} - old)
+        dropped = sum(before.values()) - sum(len(p) for p in fixed.values())
+        if not moved and not dropped:
+            return 0
+        self._people = {
+            name: {**self._people.get(name, {"updated": datetime.now().isoformat(timespec="seconds")}),
+                   "name": name, "prints": [raw for _, raw in prints][-_MAX_PRINTS_PER_PERSON:]}
+            for name, prints in fixed.items()
+        }
+        return moved + dropped
 
     def report(self) -> dict:
         """How well remembered voices are told apart: for each print, its score against the
@@ -202,6 +259,12 @@ def _name_key(value: str) -> str:
         text = f"{first} {last}"
     text = re.sub(r"\(.*?\)", " ", text)
     return " ".join(re.sub(r"[^\w\s'-]", " ", text).split())
+
+
+def same_person(a: str, b: str) -> bool:
+    """Whether two remembered names may be one person ("Robin" and "Robin Hale")."""
+    a, b = _name_key(a), _name_key(b)
+    return a == b or _same_person(a, b)
 
 
 def _same_person(a: str, b: str) -> bool:

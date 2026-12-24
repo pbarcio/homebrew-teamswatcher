@@ -307,7 +307,7 @@ final class DictationController {
         panel.hasShadow = true
         panel.ignoresMouseEvents = true
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
-        panel.sharingType = .none
+        panel.sharingType = Privacy.sharing
         panel.contentView = NSHostingView(rootView: DictationHUD(model: model))
         return panel
     }

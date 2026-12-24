@@ -1725,6 +1725,21 @@ def voices_check(ctx: click.Context, as_json: bool) -> None:
                    f"{report['suggested_threshold']}}}')")
 
 
+@voices.command("live", hidden=True)
+@click.pass_context
+def voices_live(ctx: click.Context) -> None:
+    """Names live captions by voice (see speakers/live.py). Used by TeamsWatcher."""
+    from ownscribe.speakers.library import VoiceLibrary
+    from ownscribe.speakers.live import LiveVoices, embedder, serve
+    from ownscribe.speakers.models import ensure_models
+
+    models = ensure_models(download=False)
+    if models is None:
+        raise SystemExit(1)
+    library = VoiceLibrary() if ctx.obj["config"].speakers.remember_voices else None
+    serve(LiveVoices(embedder(models), library), sys.stdin.buffer, lambda row: click.echo(row))
+
+
 @voices.command("rematch")
 @click.option("--json", "as_json", is_flag=True)
 @click.pass_context
@@ -1738,7 +1753,10 @@ def voices_rematch(ctx: click.Context, as_json: bool) -> None:
 
     config = ctx.obj["config"]
     library = VoiceLibrary()
-    found = rematch_folders(meeting_folders(config.output.resolved_dir), library,
+    folders = meeting_folders(config.output.resolved_dir)
+    if library.follow_names(folders):
+        library.save()
+    found = rematch_folders(folders, library,
                             threshold=config.speakers.match_threshold) if library.names else []
     if as_json:
         click.echo(json.dumps({"suggested": found}, ensure_ascii=False))

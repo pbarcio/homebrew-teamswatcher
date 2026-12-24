@@ -332,21 +332,41 @@ def _split_voices(config: Config, result, audio_path: Path, out_dir: Path | None
         models = ensure_models()
         voices = find_voices(them_track, models, config.speakers.cluster_threshold)
         remember = config.speakers.remember_voices
+        library = VoiceLibrary() if remember else None
+        if library is not None and library.names:
+            from ownscribe.correct import meeting_folders
+
+            with contextlib.suppress(OSError, ValueError):
+                if library.follow_names(meeting_folders(config.output.resolved_dir)):
+                    library.save()
         attendees: list[str] = []
+        named: dict[int, str] = {}
         if out_dir is not None:
             from ownscribe.meeting_info import read_info
+            from ownscribe.speakers.assign import named_voices
 
             with contextlib.suppress(OSError):
-                found = read_info(out_dir).get("attendees")
+                info = read_info(out_dir)
+                found = info.get("attendees")
                 attendees = [a for a in found if isinstance(a, str)] if isinstance(found, list) else []
+                named = named_voices(voices, info.get("named"))
+        if library is not None and named:
+            from ownscribe.speakers.library import MIN_SECONDS_TO_REMEMBER
+
+            for voice in voices:
+                if voice.index in named and voice.embedding is not None and voice.seconds >= MIN_SECONDS_TO_REMEMBER:
+                    library.add(named[voice.index], voice.embedding)
+            with contextlib.suppress(OSError):
+                library.save()
         return assign_voices(
             result,
             voices,
             them_label,
-            library=VoiceLibrary() if remember else None,
+            library=library,
             keep_embeddings=remember,
             match_threshold=config.speakers.match_threshold,
             attendees=attendees,
+            named=named,
         )
     except Exception:
         logging.getLogger(__name__).warning("Could not tell the speakers apart", exc_info=True)
@@ -630,6 +650,7 @@ class RuntimeExtras:
     notes: list[tuple[float, str]] = field(default_factory=list)  # (Unix time, text) typed during the call
     attendees: list[str] = field(default_factory=list)  # invited, from the calendar event
     invite: str = ""  # the calendar event's description (agenda, Outlook invite text)
+    named: list[tuple[float, float, str]] = field(default_factory=list)  # (Unix from, to, who was talking)
     discard: bool = False  # the user threw the call away: delete it, transcribe nothing
 
 
@@ -687,6 +708,10 @@ def _apply_runtime_options(config: Config, data: dict | None = None) -> RuntimeE
         extras.attendees = [a.strip() for a in data["attendees"] if isinstance(a, str) and a.strip()]
     if isinstance(data.get("invite"), str):
         extras.invite = data["invite"].strip()[:6000]
+    for moment in data["named"] if isinstance(data.get("named"), list) else []:
+        with contextlib.suppress(AttributeError, KeyError, TypeError, ValueError):
+            if name := moment["name"].strip():
+                extras.named.append((float(moment["from"]), float(moment["to"]), name))
     if isinstance(data.get("notes"), list):
         for note in data["notes"]:
             if not isinstance(note, dict):
@@ -705,9 +730,11 @@ def _bookmarks(extras: RuntimeExtras, start_time: float) -> list[float]:
         + [Mark(stamp - start_time, text) for stamp, text in extras.notes]
 
 
-def _save_invite(out_dir: Path, extras: RuntimeExtras) -> None:
-    """Keeps who was invited and the invite's text in meeting.json."""
-    if not extras.attendees and not extras.invite:
+def _save_invite(out_dir: Path, extras: RuntimeExtras, start_time: float | None = None) -> None:
+    """Keeps who was invited, the invite's text and who you said was talking in meeting.json."""
+    named = [{"from": round(a - start_time, 1), "to": round(b - start_time, 1), "name": name}
+             for a, b, name in extras.named] if start_time is not None else []
+    if not extras.attendees and not extras.invite and not named:
         return
     from ownscribe.meeting_info import update_info
 
@@ -716,6 +743,8 @@ def _save_invite(out_dir: Path, extras: RuntimeExtras) -> None:
         values["attendees"] = extras.attendees
     if extras.invite:
         values["invite"] = extras.invite
+    if named:
+        values["named"] = named
     with contextlib.suppress(OSError):
         update_info(out_dir, **values)
 
@@ -896,7 +925,7 @@ def run_pipeline(config: Config) -> None:
         claim.release()
         return
     bookmarks = _bookmarks(extras, start_time)
-    _save_invite(out_dir, extras)
+    _save_invite(out_dir, extras, start_time)
     if getattr(recorder, "silence_timed_out", False):
         click.echo("\n\nRecording auto-stopped after silence timeout.")
     else:
@@ -1658,7 +1687,7 @@ def _finish_recording(config: Config, claim: unfinished.Claim, audio: Path, skip
         return None
     started = facts.get("started")
     bookmarks = _bookmarks(extras, started) if isinstance(started, int | float) else []
-    _save_invite(claim.folder, extras)
+    _save_invite(claim.folder, extras, started if isinstance(started, int | float) else None)
     folder = _do_transcribe_and_summarize(config, audio, claim.folder, meeting_title=extras.title,
                                           bookmarks=bookmarks, skip_short=skip_short and _skips_short(config))
     claim.finish(*([folder] if folder else []))

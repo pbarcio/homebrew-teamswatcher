@@ -278,7 +278,9 @@ Reading the selection and pasting need Accessibility permission (**Settings › 
 During a call, **Live Captions** (⌥⌘L) opens a floating panel, and **Live now** in the sidebar shows the call on a full page. Both are hidden from screen sharing.
 
 - **Captions and translation:** each side's lines as they're spoken, with a translation underneath.
-- **For you:** when someone asks you something ("Can you send the slides by Monday?"), it's pinned at the top with **Help Me Answer**, or sent as a notification if the page is hidden.
+- **Names as they talk:** with **Remember voices** on, people you've named before are named in the captions when their voice is a clear match. Lines under two seconds stay "Them".
+- **Say who's talking:** on the live page, right-click a line (or click the name above it) and pick someone. Their other lines follow, and the finished transcript uses the name.
+- **For you:** when someone asks you something by name ("Robin, can you send the slides by Monday?"), or anything in a one-on-one, it's pinned at the top with **Help Me Answer**, or sent as a notification if the page is hidden.
 - **What did I miss?** catches you up on the last few minutes or the whole call; the lightbulb suggests questions to ask.
 - **From earlier meetings:** past meetings about what's being discussed.
 - **Notes:** type a note and press Return to save it as a bookmark.

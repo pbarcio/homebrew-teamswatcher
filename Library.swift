@@ -3895,7 +3895,7 @@ final class QuickAddController: NSObject, NSWindowDelegate {
         panel.isFloatingPanel = true
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
-        panel.sharingType = .none
+        panel.sharingType = Privacy.sharing
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.delegate = self
         let root = URL(fileURLWithPath: rootPath)
