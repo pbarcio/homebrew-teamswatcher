@@ -1022,6 +1022,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         NotificationCenter.default.addObserver(forName: .twReportProblem, object: nil, queue: .main) { [weak self] _ in
             self?.reportProblem()
         }
+        BackupModel.shared.ownscribe = { [weak self] in self?.config.ownscribeCommand ?? "" }
         BackupModel.shared.isBusy = { [weak self] in
             guard let self else { return true }
             return self.current != nil || !self.processing.isEmpty || self.recoverStarted != nil || self.backfill.running

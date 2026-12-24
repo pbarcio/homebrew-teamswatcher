@@ -14,7 +14,8 @@ final class BackupModel: ObservableObject {
     @Published private(set) var problem: String?
     @Published private(set) var last = UserDefaults.standard.object(forKey: "lastBackup") as? Date
 
-    var ownscribePath = ""
+    /// The ownscribe to run, asked for each time because settings can change it.
+    var ownscribe: () -> String = { "" }
     /// Whether a call is being recorded or written up, so files are still changing.
     var isBusy: () -> Bool = { false }
     /// The settings and meetings on disk have changed: read them again.
@@ -140,8 +141,13 @@ final class BackupModel: ObservableObject {
     private func run(_ args: [String], done: @escaping ([String: Any]?) -> Void) {
         stopped = false
         percent = nil
+        let path = ownscribe()
+        guard FileManager.default.isExecutableFile(atPath: path) else {
+            problem = "Part of TeamsWatcher is missing. Install the app again, then try this again."
+            return done(nil)
+        }
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: ownscribePath)
+        process.executableURL = URL(fileURLWithPath: path)
         process.arguments = args
         process.environment = ProcessInfo.processInfo.environment.merging(["PATH": shellPath, "PYTHONUNBUFFERED": "1"]) { $1 }
         let out = Pipe()
