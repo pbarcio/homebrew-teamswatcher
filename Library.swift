@@ -2255,6 +2255,7 @@ struct SidebarList: View, Equatable {
             }
         }
         .listStyle(.sidebar)
+        .listItemTint(Theme.accent)
         .onDeleteCommand {
             if let meeting = model.selectedMeeting { model.moveToTrash(meeting) }
         }

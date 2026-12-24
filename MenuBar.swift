@@ -173,6 +173,7 @@ extension AppDelegate: NSMenuItemValidation {
     @objc func showAbout() {
         NSApp.activate()
         NSApp.orderFrontStandardAboutPanel(options: [
+            .version: "",  // the build number, which is the same as the version
             .credits: NSAttributedString(
                 string: "Records, transcribes and summarizes your calls.\nEverything stays on this Mac.",
                 attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor,

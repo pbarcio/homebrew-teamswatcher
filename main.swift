@@ -3038,5 +3038,6 @@ let app = NSApplication.shared
 let delegate = AppDelegate()
 app.delegate = delegate
 app.setActivationPolicy(.accessory)
+NSWindow.allowsAutomaticWindowTabbing = false  // one window per page: no tab commands in the menus
 app.mainMenu = makeMainMenu()
 app.run()
