@@ -18,6 +18,9 @@ ln -s /Applications "$stage/Applications"
 mkdir -p dist; dmg="dist/TeamsWatcher-$version.dmg"
 hdiutil create -quiet -ov -volname "TeamsWatcher" -srcfolder "$stage" -format ULMO "$dmg"
 codesign --force --timestamp --sign "$id" "$dmg"
+# hdiutil's helper sometimes keeps the image locked, and notarytool then waits for ever without a word.
+for i in {1..15}; do hdiutil verify -quiet "$dmg" && break; sleep 2; done
+hdiutil verify -quiet "$dmg" || { echo "$dmg can't be read. Is something holding it? lsof $dmg" >&2; exit 1; }
 if [[ "${1:-}" == "--notarize" ]]; then
   profile="${TEAMSWATCHER_NOTARY_PROFILE:-teamswatcher-notary}"
   xcrun notarytool submit "$dmg" --keychain-profile "$profile" --wait | tee "$stage/notary.txt"
