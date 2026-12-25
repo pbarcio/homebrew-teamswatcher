@@ -295,7 +295,7 @@ struct AskIntro: View {
         Answers come from the local model on this Mac and link to the call, email or commitment they're based on. \
         Ask in your own words, and follow up with things like "who owns that?". You can name a time, \
         like "yesterday", "last week" or "on Monday". If setup couldn't download the model, \
-        the first question does (about 21 GB).
+        the first question does (about \(Int((Double(SummaryModelOption.recommended.bytes) / 1e9).rounded())) GB).
         """
 
     static let meetingBlurb = """

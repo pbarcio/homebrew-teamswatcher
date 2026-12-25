@@ -285,7 +285,7 @@ struct ProjectStatusView: View {
                             HStack {
                                 MeetingLink(model: model, folder: entry.folder, label: entry.dayTitle)
                                 Spacer()
-                                Text("\(Int(entry.duration / 60)) min").font(.ui(.caption)).foregroundColor(.secondary)
+                                Text(MeetingRow.length(entry.duration) ?? "").font(.ui(.caption)).foregroundColor(.secondary)
                             }
                         }
                     }
@@ -545,7 +545,7 @@ struct ProjectStatusView: View {
     }
 
     private func meetingRow(_ entry: IndexEntry) -> some View {
-        let when = shortDay.string(from: entry.date) + " · \(Int(entry.duration / 60)) min"
+        let when = [shortDay.string(from: entry.date), MeetingRow.length(entry.duration)].compactMap { $0 }.joined(separator: " · ")
         let summary = counts(entry)
         return VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline) {

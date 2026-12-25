@@ -387,14 +387,15 @@ struct QuickSearchView: View {
                     LazyVStack(alignment: .leading, spacing: 2) {
                         ForEach(Array(model.results.enumerated()), id: \.element.id) { index, result in
                             row(result, selected: index == model.selected)
-                                .id(index)
                                 .contentShape(Rectangle())
                                 .onTapGesture { choose(result) }
                         }
                     }
                     .padding(6)
                 }
-                .onChange(of: model.selected) { _, value in proxy.scrollTo(value) }
+                .onChange(of: model.selected) { _, value in
+                    if model.results.indices.contains(value) { proxy.scrollTo(model.results[value].id) }
+                }
             }
             Divider()
             HStack(spacing: 14) {

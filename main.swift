@@ -2553,8 +2553,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         controller.keepDark = config.liveCaptionsDark
         controller.listenAllCall = config.liveListenAllCall
         controller.recallEnabled = config.liveRecall
-        let firstName = NSFullUserName().split(separator: " ").first.map(String.init) ?? ""
-        controller.model.myNames = [firstName, NSUserName()].filter { $0.count > 1 }
         controller.model.onAsk = { [weak self, weak controller] ask in
             guard let self, let controller, !controller.pageVisible || !NSApp.isActive else { return }
             self.notify("Asked of you", ask.text, openLive: true)

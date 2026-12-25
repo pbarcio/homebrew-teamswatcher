@@ -473,10 +473,8 @@ final class LiveCaptionsModel: ObservableObject {
     private var lastNamedMe: Date?
     private func saysMyName(_ text: String) -> Bool {
         let words = Set(text.lowercased().split { !$0.isLetter }.map(String.init))
-        return myNames.contains { words.contains($0.lowercased()) }
+        return MyName.spoken.contains { words.contains($0.lowercased()) }
     }
-    /// Your names (first name, and the label you chose), to spot questions that name you.
-    var myNames: [String] = []
     /// A question for you was just heard.
     var onAsk: ((PinnedAsk) -> Void)?
     /// Words still being recognized, per side (0 you, 1 them).
@@ -566,7 +564,8 @@ final class LiveCaptionsModel: ObservableObject {
     }
 
     func update(source: UInt8, text: String, final: Bool) {
-        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        // A cough or a click can come through as a lone "." or "-".
+        let clean = text.contains { $0.isLetter || $0.isNumber } ? text.trimmingCharacters(in: .whitespacesAndNewlines) : ""
         if final {
             partial[source] = nil
             let id = partialIDs.removeValue(forKey: source) ?? UUID()
@@ -586,7 +585,7 @@ final class LiveCaptionsModel: ObservableObject {
                 } else if saysMyName(clean) {
                     lastNamedMe = Date()
                 }
-                if source != 0, isAskedOfMe(clean, names: myNames, alone: invited().count == 1, justNamed: justNamed) {
+                if source != 0, isAskedOfMe(clean, names: MyName.spoken, alone: invited().count == 1, justNamed: justNamed) {
                     let ask = PinnedAsk(id: id, at: Date(), text: clean)
                     askedIDs.insert(id)
                     asks.append(ask)

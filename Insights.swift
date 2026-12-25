@@ -598,6 +598,10 @@ private struct PersonDetail: View {
         let open = person.meetings.flatMap { entry in
             entry.actions.filter { !$0.done && ($0.owner ?? "").lowercased() == key }.map { (entry, $0) }
         }
+        // The ones that aren't from a meeting: typed in, or found in an email.
+        let elsewhere = model.waitingOn.filter {
+            !$0.isMeeting && model.isActive($0) && ($0.owner ?? "").lowercased() == key
+        }
         let decisions = person.meetings.prefix(6).flatMap { entry in entry.decisions.map { (entry, $0) } }
         var seen = Set<String>()
         let topics = Array(person.meetings.prefix(6).flatMap { $0.chapters.map(\.title) }
@@ -626,8 +630,19 @@ private struct PersonDetail: View {
                         .padding(.top, 2)
                     }
                 }
-                if !open.isEmpty {
+                if !open.isEmpty || !elsewhere.isEmpty {
                     section("Open with \(person.name)") {
+                        ForEach(elsewhere, id: \.key) { item in
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(item.text).textSelection(.enabled)
+                                HStack(spacing: 6) {
+                                    if let due = item.dueDate ?? item.due { Text(DueText.label(due)) }
+                                    Text(model.sourceLabel(item, format: shortDay))
+                                }
+                                .font(.ui(.caption))
+                                .foregroundColor(.secondary)
+                            }
+                        }
                         ForEach(allOpen ? open : Array(open.prefix(10)), id: \.1.id) { entry, action in
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(action.text).textSelection(.enabled)
@@ -1040,6 +1055,12 @@ enum MyName {
                                                 + (values["transcription.hotwords"] as? String ?? ""))
             done?()
         }
+    }
+
+    /// What people call you on a call: the first name from Settings, and the Mac account's.
+    static var spoken: [String] {
+        let first = [value, NSFullUserName()].compactMap { $0.split(separator: " ").first.map(String.init) }
+        return (first + [NSUserName()]).filter { $0.count > 1 && !["me", "myself", "you"].contains($0.lowercased()) }
     }
 
     /// Whether an action item's owner is you ("Robin", "Robin Hale", "me").
