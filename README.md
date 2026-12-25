@@ -2,7 +2,7 @@
 
 A Mac menu bar app that records your meetings, turns them into notes, and keeps track of who owes what, entirely on your Mac.
 
-When Microsoft Teams, Zoom or Webex opens your microphone, TeamsWatcher starts recording. When the call ends, it writes a transcript with the people labeled, a summary, action items, chapters and a follow-up email draft. Action items, emails you drag in and things you type become one list of commitments per project. It uses a bundled fork of [ownscribe](ownscribe/FORK.md). No audio or text is sent to any outside service.
+When Microsoft Teams, Zoom or Webex opens your microphone, TeamsWatcher starts recording. When the call ends, it writes a transcript with the people labeled, a summary, action items, chapters and a follow-up email draft. Action items, emails you drag in and things you type become one list of commitments per project. No audio or text is sent to any outside service, unless you [connect an AI app](#claude-and-other-ai-apps-mcp) yourself. It's built on a fork of [ownscribe](ownscribe/FORK.md).
 
 Requires an Apple Silicon Mac with macOS 14.2 or later (live captions and dictation need macOS 26).
 
@@ -10,9 +10,42 @@ Requires an Apple Silicon Mac with macOS 14.2 or later (live captions and dictat
 
 ## Install
 
-**The app:** download the disk image from the [latest release](https://github.com/pbarcio/homebrew-teamswatcher/releases/latest), open it, drag TeamsWatcher to Applications, eject it, and open TeamsWatcher from Applications. A setup window asks for the permissions and downloads the AI models (about 6.5 GB, or 23 GB with 32 GB of memory or more). Calls you record before that's done are kept, and written up when it is. It needs an Apple Silicon Mac with macOS 14.2 or later, and nothing else. Updates come through the app. Coming from Homebrew? See [Switching](#switching-from-the-homebrew-version-to-the-self-contained-app).
+1. Download the disk image from the [latest release](https://github.com/pbarcio/homebrew-teamswatcher/releases/latest) and open it.
+2. Drag TeamsWatcher to Applications, then eject the disk image.
+3. Open TeamsWatcher from Applications. A setup window asks for the permissions and downloads the AI models: about 6.5 GB, or 23 GB with 32 GB of memory or more. Calls you record before that's done are kept, and written up when it is.
 
-**With Homebrew** (still 0.9.0): you need Xcode Command Line Tools first (`xcode-select --install`), because Homebrew builds the app on your Mac.
+<img src="docs/images/setup.png" alt="The setup window: permissions and one download" width="480">
+
+Nothing else is needed. A short welcome tour opens the first time (**Settings › About › Show Again** brings it back). Coming from Homebrew? See [Switching](#switching-from-the-homebrew-version).
+
+## Updating
+
+TeamsWatcher checks weekly and tells you when an update is out (**Settings › About › Check Now** checks straight away). Press **Update Now**: it downloads the new version, waits until any call has finished processing, and reopens. Your permissions, settings and models stay. If your own account put the app in Applications, no administrator password is needed.
+
+If a version before 0.11.0 says "Install this one by hand", download the latest disk image and drag it to Applications as above. From then on it updates itself.
+
+### Switching from the Homebrew version
+
+Your recordings, settings, remembered voices and downloaded models carry over.
+
+1. When no call is recording or processing, quit and remove the old app. Don't use `teamswatcher-uninstall` here: it also deletes your settings.
+
+   ```
+   osascript -e 'quit app "TeamsWatcher"'; sleep 2; rm -rf /Applications/TeamsWatcher.app ~/Applications/TeamsWatcher.app
+   ```
+
+2. Clear the old app's permissions, so macOS asks again for the new one (**Ask Again** in the setup window does this too):
+
+   ```
+   tccutil reset Microphone net.barcio.teamswatcher
+   tccutil reset ScreenCapture net.barcio.teamswatcher
+   ```
+
+3. Install the app as above, and allow the permissions in the setup window.
+
+### The older Homebrew version
+
+Homebrew still installs 0.9.0, which lacks much of what's on this page. It builds the app on your Mac, so it needs Xcode Command Line Tools first (`xcode-select --install`).
 
 ```
 brew tap pbarcio/teamswatcher
@@ -21,47 +54,12 @@ brew install pbarcio/teamswatcher/teamswatcher
 teamswatcher-setup
 ```
 
-`teamswatcher-setup` installs the ownscribe fork, writes `~/.config/ownscribe/config.toml` (backing up any existing file), downloads the Whisper model, puts TeamsWatcher in /Applications, starts it and adds it to Login Items. To install from a git checkout instead, run `./install.sh`.
-
-**One-time permissions:** choose **Start Recording** from the menu bar icon, allow **Microphone**, **Screen & System Audio Recording** and notifications, then **Stop and Transcribe** and reopen TeamsWatcher. A short welcome tour opens the first time (**Settings › About › Show Again** brings it back).
-
-## Updating
-
-TeamsWatcher checks weekly and tells you when an update is out (**Settings › About › Check Now** checks straight away). It waits until any call has finished processing, installs, and restarts if needed. From Terminal: `brew update && brew upgrade teamswatcher && teamswatcher-setup`. If it says the tap isn't trusted, run `brew trust pbarcio/teamswatcher` once.
-
-**Keep permissions across updates.** Every build is signed with the best certificate in your login keychain, so macOS keeps the Accessibility, Microphone, Screen Recording and Calendar permissions:
-
-1. A **Developer ID Application** certificate, if you have an Apple developer account. It has to be in the keychain of the Mac you build on, with its private key: on the Mac that has it, export it from Keychain Access (**My Certificates**) as a .p12 file, open that on the other Mac, then delete the file. Check with `security find-identity -v -p codesigning`. Builds also get the hardened runtime and a secure timestamp, so they can be notarized.
-2. Otherwise a self-signed **TeamsWatcher Local Signing** certificate, made once with `~/src/homebrew-teamswatcher/tools/make-signing-cert.sh`.
-3. Otherwise ad hoc, and macOS asks again after each update.
-
-Setup says which one it used, and why when it isn't the first. It re-signs an installed copy when a better certificate turns up. Allow the permissions one last time after that, and choose **Always Allow** if codesign asks for the key. Over SSH the login keychain is locked: run `security unlock-keychain ~/Library/Keychains/login.keychain-db` first, or run setup in Terminal on the Mac. To force one certificate, set `TEAMSWATCHER_SIGN_ID` to its name or SHA-1.
-
-**To hand someone a copy** that opens without a warning, notarize it: `tools/notarize.sh`. It sends the installed app to Apple, staples the ticket and leaves a zip in `dist/`. It reads the notarytool keychain profile `teamswatcher-notary` (made once with `xcrun notarytool store-credentials`; set `TEAMSWATCHER_NOTARY_PROFILE` for another). A copy built on a Mac doesn't need it.
-
-### Switching from the Homebrew version to the self-contained app
-
-The self-contained app is a disk image on the [Releases page](https://github.com/pbarcio/homebrew-teamswatcher/releases) and needs no Homebrew or Xcode. Your recordings, settings, remembered voices and downloaded models carry over.
-
-1. When no call is recording or processing, quit and remove the old app. Don't use `teamswatcher-uninstall` here: it also deletes your settings.
-
-   ```
-   osascript -e 'quit app "TeamsWatcher"'; sleep 2; rm -rf /Applications/TeamsWatcher.app ~/Applications/TeamsWatcher.app
-   ```
-
-2. Clear the old app's permissions, so macOS asks again for the new one (from 0.10.0, **Ask Again** in the setup window does this too):
-
-   ```
-   tccutil reset Microphone net.barcio.teamswatcher
-   tccutil reset ScreenCapture net.barcio.teamswatcher
-   ```
-
-3. Open the disk image, drag TeamsWatcher to Applications, eject it, and open TeamsWatcher from Applications. Allow the permissions in the setup window.
+`teamswatcher-setup` installs the ownscribe fork, writes `~/.config/ownscribe/config.toml` (backing up any existing file), downloads the models, puts TeamsWatcher in /Applications, starts it and adds it to Login Items. Then choose **Start Recording** from the menu bar icon, allow **Microphone**, **Screen & System Audio Recording** and notifications, choose **Stop and Transcribe**, and reopen TeamsWatcher.
 
 ## What you get for each call
 
 - **A transcript that shows who's talking.** Your mic and the call audio are recorded separately, so your lines carry your name. Other voices are told apart (Speaker 1, Speaker 2…) and often named from the conversation ("Thanks, Sarah"). See [Who's talking](#whos-talking).
-- **A summary** by the local model (Qwen 3.6 35B-A3B): overview, key points, decisions and open questions, in a style picked from the meeting's name (one-on-one, stand-up, client call, project check-in or general). With the calendar on, the invite's agenda is given to it as context.
+- **A summary** by a model that runs on your Mac: overview, key points, decisions and open questions, in a style picked from the meeting's name (one-on-one, stand-up, client call, project check-in or general). With the calendar on, the invite's agenda is given to it as context.
 - **Action items** with who, by when and the moment they were agreed. They feed [I Owe and Waiting On](#commitments-i-owe-and-waiting-on).
 - **Chapters:** each topic with a line on what was said.
 - **A follow-up email draft** to send the others.
@@ -71,8 +69,10 @@ The self-contained app is a disk image on the [Releases page](https://github.com
 
 Two menu options are remembered between calls:
 
-- **Create Summary** (on): the summary, action items, chapters and email. The first call downloads the model (about 21 GB), which needs about 24 GB of free memory while it runs. On a Mac with less than 32 GB of memory, setup uses a smaller model instead (Llama 3.1 8B, about 5 GB).
+- **Create Summary** (on): the summary, action items, chapters and email.
 - **Keep Audio** (off): keeps the recording, for playback and audio clips.
+
+**The summary model** is picked for your Mac: Qwen 3.6 35B (21 GB) with 32 GB of memory or more, Llama 3.1 8B (5 GB) with less. Change it in **Settings › Recording › Summary model**. It also lists action items, drafts emails and answers questions.
 
 Calls under two minutes with almost nothing said (test calls, dropped joins) go to the Trash; turn that off in **Settings › Notes**.
 
@@ -104,7 +104,7 @@ Calls under two minutes with almost nothing said (test calls, dropped joins) go 
 
 Everything someone promised, from calls, emails or typed in, in two lists across every project.
 
-![I Owe: commitments grouped by due date, with a Looks done? suggestion and a blocked item](docs/images/commitments.png)
+![I Owe: what you owe, grouped by project, with a Looks done? suggestion](docs/images/commitments.png)
 
 - **I Owe:** yours, plus items nobody has been given yet.
 - **Waiting On:** what others owe you.
@@ -126,6 +126,8 @@ Nothing is ever ticked off or closed for you.
 
 ## Inbox
 
+![The Inbox: a Looks done? suggestion and new items, with their keys at the bottom](docs/images/inbox.png)
+
 Everything that needs sorting, in one list, with a count in the sidebar:
 
 - **Looks done?** items a later meeting or email seems to settle.
@@ -145,6 +147,8 @@ Everything that needs sorting, in one list, with a count in the sidebar:
 | Z | Undo a decision about an item |
 
 ## Home
+
+![Home: the latest call, today's calls and what's due](docs/images/home.png)
 
 **Home** is what needs you now.
 
@@ -196,7 +200,7 @@ A project's page covers the last 7, 30 or 90 days or all time:
 
 ## The menu
 
-![The TeamsWatcher menu during a call](docs/images/menu.png)
+<img src="docs/images/menu.png" alt="The TeamsWatcher menu during a call" width="420">
 
 The top of the menu shows what's happening, your last call, action items due and your next meeting.
 
@@ -208,7 +212,7 @@ The top of the menu shows what's happening, your last call, action items due and
 | Record Voice Memo (⌥⌘R) | Talk through an idea; it's written up as notes and to-dos |
 | Pause Auto-Start › | For 1 hour, until tomorrow, until this call ends, or until you turn it back on |
 
-During a call the icon turns red and the menu adds **Live Captions** (⌥⌘L), **Bookmark This Moment** (⌃⌥B), **Stop and Transcribe** and **Discard This Call…**. **Settings › Recording** can show the call's time beside the icon, or keep the icon plain.
+During a call the icon turns red, its voice moves, and the menu adds **Live Captions** (⌥⌘L), **Bookmark This Moment** (⌃⌥B), **Stop and Transcribe** and **Discard This Call…**. **Settings › Recording** can show the call's time beside the icon, or keep the icon plain. While a call is written up, the notes in the icon write themselves. It stays still if your Mac is set to reduce motion.
 
 ## The meetings window
 
@@ -229,7 +233,7 @@ The sidebar lists every meeting, grouped by date, project or type (click a heade
 | Edit | Find in the transcript (⌘F), search all meetings (⌥⌘F) |
 | View | A meeting's tabs (⌘1–⌘4), text size, the sidebar (⌃⌘S), full screen (⌃⌘F) |
 | Go | Every page (⇧⌘H Home, ⇧⌘I Inbox, ⇧⌘A Ask, ⇧⌘T I Owe, ⇧⌘W Waiting On, ⇧⌘P People, ⇧⌘J Project Status), previous and next meeting (⌘[ and ⌘]) |
-| Help | This page, the welcome tour, what's new, logs, **Report a Problem** (see [Reporting a problem](#reporting-a-problem)), and **Copy Support Details**: versions and permissions to paste when something's wrong (nothing about your meetings) |
+| Help | This page, the welcome tour, what's new, **AI Tools and Commands** (see [Claude and other AI apps](#claude-and-other-ai-apps-mcp)), logs, **Report a Problem** (see [Reporting a problem](#reporting-a-problem)), and **Copy Support Details**: versions and permissions to paste when something's wrong (nothing about your meetings) |
 
 **A meeting's page** has four tabs (⌘1–⌘4). Chips under the title show the date, length, project, who was there and what's open. Share it with **Copy Summary**, **Save as PDF**, **Word Document** or **Add Action Items to Reminders**. When the audio was kept, a playback bar shows who talked when, with bookmarks and action items as pins.
 
@@ -238,7 +242,7 @@ The sidebar lists every meeting, grouped by date, project or type (click a heade
 - **Follow-up Email:** the email you'd send after the call: decisions, next steps with who and when, and what's still open. Redraft it **More Detailed** (the full picture for someone who missed it, about 20 seconds), **Shorter**, **More Formal** or **Friendlier**, then **Copy** or **Open as Email**. TeamsWatcher never sends anything.
 - **Ask:** questions about this meeting.
 
-![The transcript with its chapters bar, and the menu for selected lines](docs/images/transcript.png)
+![The transcript with its chapters bar, who talked how much, and a bookmark](docs/images/transcript.png)
 
 ![A follow-up email draft](docs/images/followup.png)
 
@@ -257,7 +261,7 @@ Built from what's already saved, so these open instantly and need no model:
 
 These work in any app and never show when you share your screen. Turn each on or off in **Settings › Recording › Shortcuts in any app**.
 
-![Quick search over every meeting, with filters](docs/images/search.png)
+<img src="docs/images/search.png" alt="Quick search over every meeting, narrowed to one project" width="660">
 
 | Shortcut | What it does |
 |---|---|
@@ -273,7 +277,7 @@ Reading the selection and pasting need Accessibility permission (**Settings › 
 
 ## Live Captions
 
-![A live call: captions with translation, a question for you, and a catch-up](docs/images/live.png)
+![A live call: captions with names, a question for you pinned at the top, and a passage from an earlier meeting](docs/images/live.png)
 
 During a call, **Live Captions** (⌥⌘L) opens a floating panel, and **Live now** in the sidebar shows the call on a full page. Both are hidden from screen sharing.
 
@@ -304,12 +308,13 @@ From Terminal: `ownscribe backup FILE [--audio]` and `ownscribe restore FILE`.
 
 Ask across your calls, emails and commitments ("what did we decide about the go-live date?", "what do I owe Dana?"). The local model answers from the best-matching passages and cites them; click a source to open the call at that moment, the email or the commitment. Answers take a few seconds to half a minute. The picker beside the question limits it to one project.
 
-- **By meaning.** Ask also finds passages that say the same thing in other words: a question about the budget finds "it'll cost forty thousand". This uses a small model on this Mac (EmbeddingGemma, about 330 MB, downloaded once in the background). The first time, it reads all your calls, which can take several minutes; after that, only new ones. Turn it off in **Settings › Notes**.
-- **Follow-ups.** Ask "who owns that?" or "shorter please" and it knows what you mean. Under the question you see what it looked for. The pencil button starts a new conversation.
+![Ask: a question, a follow-up, and the calls and commitments the answers come from](docs/images/ask.png)
 
-- Name a time to narrow it: "yesterday", "last week", "my last 3 meetings".
-- Matching is by words, so use the words that were said.
-- Each question stands alone, and answers can be wrong: check the sources.
+- **By meaning.** Ask finds the words you use and passages that say the same thing in other words: a question about the budget finds "it'll cost forty thousand". This uses a small model on this Mac (EmbeddingGemma, about 330 MB, downloaded once in the background). The first time, it reads all your calls, which can take several minutes; after that, only new ones. Turn it off in **Settings › Notes**.
+- **Follow-ups.** Ask "who owns that?" or "shorter please" and it knows what you mean. Under the question you see what it looked for. The pencil button starts a new conversation.
+- **A time.** Name one to narrow it: "yesterday", "last week", "my last 3 meetings".
+
+Answers can be wrong: check the sources.
 
 ## Who's talking
 
@@ -344,7 +349,13 @@ Teams, Zoom and Webex are on by default. Slack huddles and browsers (Chrome, Edg
 
 ## From Terminal
 
-Everything is in the app, but `ownscribe` (in `~/.local/bin`) can do much of it too:
+Everything is in the app, but its command-line tool, `ownscribe`, can do much of it too. It's inside the app, so give it a short name first (add this line to `~/.zshrc` to keep it):
+
+```
+alias ownscribe=/Applications/TeamsWatcher.app/Contents/Resources/runtime/bin/ownscribe
+```
+
+The Homebrew version puts `ownscribe` in `~/.local/bin` instead. `ownscribe reference` opens a page with every command; these are the most useful:
 
 | Command | What it does |
 |---|---|
@@ -360,9 +371,10 @@ Everything is in the app, but `ownscribe` (in `~/.local/bin`) can do much of it 
 | `ownscribe update --project Northwind` | Draft the weekly update |
 | `ownscribe export-markdown ~/Documents/Projects [--project Northwind]` | Markdown export |
 | `ownscribe backfill --plan`, then `ownscribe backfill` | Review Older Meetings |
+| `ownscribe backup FILE [--audio]`, `ownscribe restore FILE` | Backup and restore |
 | `ownscribe recover` | Write up recordings that were cut off (TeamsWatcher does this by itself) |
 
-## Claude and other AI agents (MCP)
+## Claude and other AI apps (MCP)
 
 Claude and other AI apps can search and read your meetings, if you connect them in **Settings › About › AI Apps and Commands**:
 
@@ -370,19 +382,21 @@ Claude and other AI apps can search and read your meetings, if you connect them 
 - **Claude Code:** press **Copy Command** and run it in Terminal. **Copy Settings** is for other apps that use MCP.
 - **Open Reference** lists every AI tool, which you can try on your own meetings there, and every Terminal command. Also in the **Help** menu, or `ownscribe reference`.
 
+![The reference: every AI tool, to try on your own meetings](docs/images/reference.png)
+
 Tools: `list_meetings`, `search_meetings`, `get_meeting`, `list_action_items`, `list_decisions`, `list_people`, `list_topics`, `project_status`, `weekly_digest` and `meeting_brief`. Prompts: **brief** (before a meeting), **recall** (what did we say about…) and **week** (your week).
 
 The server never changes anything, but **whatever Claude reads from your meetings is sent to Claude**. Don't use it for calls that must stay on the Mac.
 
 ## Settings
 
-![Settings](docs/images/settings.png)
+![Settings › Recording](docs/images/settings.png)
 
 Everything is set in the app: **Settings** at the bottom of the sidebar, or ⌘,. Changes take effect when you press **Save** (⌘S). Look at another page first and they're kept, with a dot beside Settings until you save.
 
 | Tab | What's there |
 |---|---|
-| **Recording** | What's written after each call, which apps start a recording, options during a call, the calendar, filing email from Mail and how far back, call prep and weekly digest, shortcuts in any app |
+| **Recording** | What's written after each call, the summary model, which apps start a recording, options during a call, the calendar, filing email from Mail and how far back, call prep and weekly digest, shortcuts in any app |
 | **People & Language** | Your name, telling voices apart, remembered voices, languages and translation, Spell These Correctly, the Whisper model |
 | **Notes** | The recordings folder, meeting names, the notes file and an extra copy, projects, Review Older Meetings, Quality, skipping short calls, Tidy |
 | **About** | Appearance (light by default), whether TeamsWatcher shows in the Dock and ⌘Tab, opening at login, version and updates, backup and restore, connecting AI apps, how much space meetings and AI models take, reporting a problem, logs, the welcome tour |
@@ -391,7 +405,7 @@ Settings are stored in `~/.config/teamswatcher/config.json` and `~/.config/ownsc
 
 ## Troubleshooting
 
-- **"No audio was captured," or only your side is in the transcript.** In System Settings › Privacy & Security › Screen & System Audio Recording, turn TeamsWatcher off and on, then reopen it. This is common after an update when builds are signed ad hoc (see [Updating](#updating)).
+- **"No audio was captured," or only your side is in the transcript.** In System Settings › Privacy & Security › Screen & System Audio Recording, turn TeamsWatcher off and on, then reopen it. With the Homebrew version this is common after an update (see [Signing](#signing)).
 - **Testing it.** In Teams, Settings › Devices › Make a test call records like a real meeting.
 - **A call wasn't detected, or got the wrong name.** During a call, choose **Settings › About › Log Audio Processes**. The meeting app should be listed with `in=true`, along with its window titles.
 - **A shortcut does nothing.** Another app may use it (the log says so at startup). The menu items still work.
@@ -401,16 +415,20 @@ Settings are stored in `~/.config/teamswatcher/config.json` and `~/.config/ownsc
 
 ## Uninstall
 
-```
-teamswatcher-uninstall
-brew uninstall teamswatcher
-```
+Quit TeamsWatcher and drag it from Applications to the Trash. Your recordings in `~/ownscribe` stay. To remove the rest as well, delete these folders:
 
-Your recordings in `~/ownscribe` are kept.
+| Folder | What's in it |
+|---|---|
+| `~/.config/teamswatcher`, `~/.config/ownscribe` | Settings and projects |
+| `~/.local/share/ownscribe` | Remembered voices |
+| `~/.cache/ownscribe`, `~/.cache/huggingface` | AI models and search indexes (other AI tools may use the second one too) |
+| `~/Library/Logs/TeamsWatcher` | Logs |
+
+With the Homebrew version, run `teamswatcher-uninstall`, then `brew uninstall teamswatcher`.
 
 ## Privacy and consent
 
-Audio, transcripts, summaries and emails never leave the Mac unless you copy the notes to a synced folder, upload them yourself or connect an AI agent over MCP. The only downloads are the Whisper, summary and speaker models, once each.
+Audio, transcripts, summaries and emails never leave the Mac unless you copy the notes to a synced folder, upload them yourself or connect an AI app. The only downloads are the AI models (transcription, summaries, voices and search), once each, and TeamsWatcher's own updates.
 
 Tell people when you're transcribing a call, especially clients; some places and companies require everyone's consent. Remembered voiceprints are biometric data in many places: tell people, follow your company's rules, and use **Forget All Remembered Voices…** when someone asks.
 
@@ -420,18 +438,42 @@ Tell people when you're transcribing a call, especially clients; some places and
 
 | Path | What it is |
 |---|---|
-| `*.swift`, `Info.plist`, `build.sh` | The menu bar app: `main.swift` (menu, hotkeys, notifications), `Library.swift` (meetings window, commitments), `Home.swift`, `Inbox.swift`, `Prep.swift` (before a call), `CallNames.swift`, `Projects.swift` (project pages, Plan), `Integrations.swift` (calendar, Reminders), `Insights.swift`, `LiveCaptions.swift`, `Speakers.swift`, `Ask.swift`, `QuickSearch.swift`, `Draft.swift`, `Dictation.swift`, `Settings.swift`, `Welcome.swift`, `Backup.swift`, `Report.swift`, `MenuIcon.swift`, `Reference.swift`, `Setup.swift` and `Updater.swift` (self-contained app only) |
+| `*.swift`, `Info.plist`, `build.sh` | The menu bar app: `main.swift` (menu, hotkeys, notifications), `MenuBar.swift` (the menus at the top of the screen), `Library.swift` (meetings window, commitments), `MeetingViews.swift`, `Emails.swift`, `Home.swift`, `Inbox.swift`, `Prep.swift` (before a call), `CallNames.swift`, `Projects.swift` (project pages, Plan), `Integrations.swift` (calendar, Reminders), `Insights.swift`, `LiveCaptions.swift`, `Speakers.swift`, `Ask.swift`, `QuickSearch.swift`, `Draft.swift`, `Dictation.swift`, `Settings.swift`, `Welcome.swift`, `Backup.swift`, `Report.swift`, `MenuIcon.swift`, `Reference.swift`, `Setup.swift` and `Updater.swift` (self-contained app only) |
 | `ownscribe/` | The ownscribe fork: transcription, speakers, summaries, action items, commitments, emails, plans, `ask`, `update`, `correct`, Markdown export, the MCP server. See `ownscribe/FORK.md`. |
 | `ownscribe-config.toml` | Default transcription settings installed by setup |
 | `teamswatcher-setup`, `install.sh`, `uninstall.sh` | Setup and removal |
 | `Formula/teamswatcher.rb` | The Homebrew formula (this repo is its own tap) |
-| `release.sh` | Publishes a release |
+| `release.sh` | Publishes a Homebrew release |
 | `tools/bundle-app.sh`, `make-dmg.sh`, `publish-dmg.sh` | The self-contained app, its disk image and its GitHub release |
 | `docs/build-plan.md` | The phased plan for commitments, Home, email and project features |
-| `tools/screenshots/` | The README pictures, drawn with made-up data in `screens.html` and rendered to `docs/images/` by `node tools/screenshots/render.js` |
+| `tools/screenshots/library.py` | Makes the made-up library the README pictures were taken with (see below) |
 | `AppIcon.png`, `AppIcon-small.png`, `tools/make_icon.py` | The app icon, a simpler one for the smallest sizes, and the script that draws both |
 
-**Publishing a release:** commit, push, then `./release.sh 0.10.0` (the next version). It tags the commit, points the formula at the release and pushes; users get it from Check for Updates. The repo must stay public and named `homebrew-teamswatcher`.
+The self-contained app is on the `bundled-app` branch. `main` still has the Homebrew version, 0.9.0.
+
+**Publishing the app:** set the version in `Info.plist` and commit, then run these in order, trying the disk image before the last one. People are offered the new version as soon as it's published.
+
+```
+tools/bundle-app.sh                 # the app with everything it needs inside (--reuse keeps Python from last time)
+tools/make-dmg.sh --notarize        # dist/TeamsWatcher-<version>.dmg, checked by Apple
+tools/publish-dmg.sh <version> "What's new"
+```
+
+**Publishing the Homebrew version:** commit, push, then `./release.sh <version>`. It tags the commit, points the formula at the release and pushes. The repo must stay public and named `homebrew-teamswatcher`.
+
+**README pictures** are of the real app, with made-up calls. Make the library in a new folder with `ownscribe/.venv/bin/python tools/screenshots/library.py FOLDER`, then open the app on it, with both variables so it can't touch your own data: `HOME=FOLDER CFFIXED_USER_HOME=FOLDER build.noindex/bundle/TeamsWatcher.app/Contents/MacOS/TeamsWatcher`. Quit your own copy first. `screencapture -o -l<window number>` takes one window without its shadow.
+
+### Signing
+
+Every build is signed with the best certificate in your login keychain, so macOS keeps the Accessibility, Microphone, Screen Recording and Calendar permissions across updates:
+
+1. A **Developer ID Application** certificate, if you have an Apple developer account. It has to be in the keychain of the Mac you build on, with its private key: on the Mac that has it, export it from Keychain Access (**My Certificates**) as a .p12 file, open that on the other Mac, then delete the file. Check with `security find-identity -v -p codesigning`. Builds also get the hardened runtime and a secure timestamp, so they can be notarized.
+2. Otherwise a self-signed **TeamsWatcher Local Signing** certificate, made once with `tools/make-signing-cert.sh`.
+3. Otherwise ad hoc, and macOS asks again after each update.
+
+Setup says which one it used, and why when it isn't the first. It re-signs an installed copy when a better certificate turns up. Allow the permissions one last time after that, and choose **Always Allow** if codesign asks for the key. Over SSH the login keychain is locked: run `security unlock-keychain ~/Library/Keychains/login.keychain-db` first, or run setup in Terminal on the Mac. To force one certificate, set `TEAMSWATCHER_SIGN_ID` to its name or SHA-1.
+
+Notarizing reads the notarytool keychain profile `teamswatcher-notary` (made once with `xcrun notarytool store-credentials`; set `TEAMSWATCHER_NOTARY_PROFILE` for another). `tools/notarize.sh` does the same for an installed Homebrew build, and leaves a zip in `dist/`.
 
 **Tests:** `cd ownscribe && uv run pytest` and `uv run ruff check src tests`. The Swift app has no automated tests, so check `./build.sh` before releasing.
 
